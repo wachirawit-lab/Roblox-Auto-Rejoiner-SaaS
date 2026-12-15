@@ -6,6 +6,8 @@ import ctypes
 import json
 import os
 import re
+import shutil
+import string
 import subprocess
 import threading
 import time
@@ -1511,3 +1513,135 @@ class RobloxMonitor:
                 "cpu": min(100, u_cpu),
             },
         }
+
+    @staticmethod
+    def list_fixed_drives_gb() -> List[Tuple[str, float, float]]:
+        """Return list of (drive_letter like 'C:', free_gb, total_gb) for local fixed drives."""
+        DRIVE_FIXED = 3
+        kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetDriveTypeW.restype = wintypes.UINT
+        drives: List[Tuple[str, float, float]] = []
+        for ch in string.ascii_uppercase:
+            root = f"{ch}:\\"
+            try:
+                if kernel32.GetDriveTypeW(root) == DRIVE_FIXED:
+                    usage = shutil.disk_usage(root)
+                    free_gb = round(usage.free / (1024 ** 3), 1)
+                    total_gb = round(usage.total / (1024 ** 3), 1)
+                    drives.append((f"{ch}:", free_gb, total_gb))
+            except Exception:
+                continue
+        return drives
+
+    @staticmethod
+    def apply_pagefile_setting(
+        work_dir: Path,
+        size_gb: int,
+        drive: str = "C:",
+    ) -> Tuple[bool, str]:
+        """
+        Configure Windows Pagefile (Virtual RAM) via elevated PowerShell (UAC prompt).
+        Pass size_gb=0 to restore Windows Automatic Managed Pagefile.
+        Returns (ok, message).
+        """
+        drive_clean = drive.strip().rstrip("\\").upper()
+        if not re.match(r"^[A-Z]:$", drive_clean):
+            return False, f"ชื่อไดรฟ์ไม่ถูกต้อง: {drive}"
+
+        if size_gb > 0:
+            try:
+                free_gb = shutil.disk_usage(f"{drive_clean}\\").free / (1024 ** 3)
+            except Exception as exc:
+                return False, f"ไม่สามารถตรวจสอบพื้นที่ว่างไดรฟ์ {drive_clean}: {exc}"
+            required_free = size_gb + 10
+            if free_gb < required_free:
+                return (
+                    False,
+                    f"พื้นที่ว่างบนไดรฟ์ {drive_clean} ไม่เพียงพอ (ว่าง {free_gb:.1f} GB — ควรมีว่างอย่างน้อย {required_free} GB สำหรับ Pagefile {size_gb} GB)",
+                )
+
+        work_dir.mkdir(parents=True, exist_ok=True)
+        script_path = work_dir / "setup_pagefile.ps1"
+        result_path = work_dir / "pagefile_result.txt"
+        if result_path.exists():
+            try:
+                result_path.unlink()
+            except Exception:
+                pass
+
+        res_escaped = str(result_path).replace("'", "''")
+        if size_gb <= 0:
+            ps_code = (
+                "$ErrorActionPreference = 'Stop'\n"
+                "try {\n"
+                "    $cs = Get-CimInstance -ClassName Win32_ComputerSystem\n"
+                "    Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true }\n"
+                f"    Set-Content -Path '{res_escaped}' -Value 'OK|AUTO' -Encoding UTF8\n"
+                "} catch {\n"
+                f"    Set-Content -Path '{res_escaped}' -Value ('ERR|' + $_.Exception.Message) -Encoding UTF8\n"
+                "    exit 1\n"
+                "}\n"
+            )
+        else:
+            size_mb = int(size_gb) * 1024
+            pf_name = f"{drive_clean}\\pagefile.sys"
+            ps_code = (
+                "$ErrorActionPreference = 'Stop'\n"
+                "try {\n"
+                "    $cs = Get-CimInstance -ClassName Win32_ComputerSystem\n"
+                "    if ($cs.AutomaticManagedPagefile) {\n"
+                "        Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $false }\n"
+                "    }\n"
+                "    $existing = Get-CimInstance -ClassName Win32_PageFileSetting -ErrorAction SilentlyContinue\n"
+                "    $matched = $false\n"
+                "    foreach ($pf in $existing) {\n"
+                f"        if ($pf.Name -ieq '{pf_name}') {{\n"
+                f"            Set-CimInstance -InputObject $pf -Property @{{ InitialSize = {size_mb}; MaximumSize = {size_mb} }}\n"
+                "            $matched = $true\n"
+                "        } else {\n"
+                "            Remove-CimInstance -InputObject $pf -ErrorAction SilentlyContinue\n"
+                "        }\n"
+                "    }\n"
+                "    if (-not $matched) {\n"
+                f"        New-CimInstance -ClassName Win32_PageFileSetting -Property @{{ Name = '{pf_name}'; InitialSize = {size_mb}; MaximumSize = {size_mb} }} | Out-Null\n"
+                "    }\n"
+                f"    Set-Content -Path '{res_escaped}' -Value 'OK|{size_gb}GB|{drive_clean}' -Encoding UTF8\n"
+                "} catch {\n"
+                f"    Set-Content -Path '{res_escaped}' -Value ('ERR|' + $_.Exception.Message) -Encoding UTF8\n"
+                "    exit 1\n"
+                "}\n"
+            )
+
+        script_path.write_text(ps_code, encoding="utf-8")
+
+        # Launch elevated PowerShell via ShellExecuteW ("runas")
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        shell32.ShellExecuteW.argtypes = [
+            wintypes.HWND,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            ctypes.c_int,
+        ]
+        shell32.ShellExecuteW.restype = wintypes.HINSTANCE
+
+        params = f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script_path}"'
+        ret = shell32.ShellExecuteW(None, "runas", "powershell.exe", params, str(work_dir), 0)
+        if ret <= 32:
+            return False, "ยกเลิกการขอสิทธิ์ผู้ดูแลระบบ (UAC) หรือไม่สามารถเปิด PowerShell แบบ Admin ได้"
+
+        # Wait up to 15 seconds for elevated script to write result_path
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if result_path.is_file():
+                text = result_path.read_text(encoding="utf-8", errors="ignore").strip()
+                if text.startswith("OK|"):
+                    if size_gb <= 0:
+                        return True, "คืนค่า Pagefile เป็นแบบอัตโนมัติ (Windows Managed) เรียบร้อยแล้ว"
+                    return True, f"ตั้งค่า Pagefile (Virtual RAM) เป็น {size_gb} GB บนไดรฟ์ {drive_clean} เรียบร้อยแล้ว"
+                if text.startswith("ERR|"):
+                    return False, f"ตั้งค่า Pagefile ไม่สำเร็จ: {text[4:]}"
+            time.sleep(0.3)
+
+        return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"

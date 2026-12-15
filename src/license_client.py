@@ -13,7 +13,8 @@ import webbrowser
 import winreg
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional, Tuple
+from pathlib import Path
+from typing import Callable, Optional, Tuple
 
 from config import APP_VERSION
 
@@ -196,3 +197,126 @@ class LicenseClient:
     def open_portal(self, path: str = "/dashboard") -> None:
         if self.api_base_url:
             webbrowser.open(f"{self.api_base_url}{path}")
+
+    def fetch_latest_release(self, timeout: float = 10.0) -> Tuple[Optional[ReleaseInfo], str]:
+        """Fetch latest Desktop release metadata from /api/releases/latest."""
+        if not self.api_base_url:
+            return None, "ยังไม่ได้ตั้งค่า Server URL"
+        url = f"{self.api_base_url}/api/releases/latest"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": f"RobloxAutoRejoiner/{APP_VERSION}", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        except Exception as exc:
+            return None, f"เชื่อมต่อเซิร์ฟเวอร์อัปเดตไม่สำเร็จ: {exc}"
+
+        if not data.get("ok"):
+            return None, str(data.get("error") or "โหลดข้อมูลเวอร์ชันล่าสุดไม่สำเร็จ")
+        rel_raw = data.get("release")
+        if not isinstance(rel_raw, dict) or not rel_raw.get("download_url"):
+            return None, "ยังไม่มีไฟล์อัปเดตบนเซิร์ฟเวอร์"
+
+        dl_url = str(rel_raw["download_url"]).strip()
+        if dl_url.startswith("/"):
+            dl_url = f"{self.api_base_url}{dl_url}"
+
+        return (
+            ReleaseInfo(
+                version=str(rel_raw.get("version") or APP_VERSION),
+                download_url=dl_url,
+                sha256=str(rel_raw.get("sha256") or "").strip().lower(),
+                changelog=str(rel_raw.get("changelog") or ""),
+                is_mandatory=bool(rel_raw.get("is_mandatory")),
+            ),
+            "OK",
+        )
+
+    def download_installer(
+        self,
+        download_url: str,
+        dest_path: Path,
+        expected_sha256: str = "",
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+        timeout: float = 30.0,
+    ) -> Tuple[bool, str]:
+        """Stream-download Setup.exe with progress callback, sanity checks, and optional SHA-256 verification."""
+        url = download_url.strip()
+        if url.startswith("/") and self.api_base_url:
+            url = f"{self.api_base_url}{url}"
+
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        part_path = dest_path.with_suffix(dest_path.suffix + ".part")
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": f"RobloxAutoRejoiner/{APP_VERSION}"},
+            method="GET",
+        )
+
+        hasher = hashlib.sha256()
+        downloaded = 0
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                with part_path.open("wb") as fh:
+                    while True:
+                        if cancel_check and cancel_check():
+                            fh.close()
+                            try:
+                                part_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
+                            return False, "ยกเลิกการดาวน์โหลดแล้ว"
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        hasher.update(chunk)
+                        downloaded += len(chunk)
+                        if progress_cb:
+                            progress_cb(downloaded, total)
+        except Exception as exc:
+            try:
+                part_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return False, f"ดาวน์โหลดไฟล์อัปเดตไม่สำเร็จ: {exc}"
+
+        if downloaded < 512 * 1024:
+            try:
+                part_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return False, f"ไฟล์ที่ดาวน์โหลดมีขนาดเล็กผิดปกติ ({downloaded} bytes) กรุณาลองใหม่"
+
+        # Verify PE header ('MZ') so we never execute an HTML error page
+        try:
+            with part_path.open("rb") as fh:
+                magic = fh.read(2)
+            if magic != b"MZ":
+                part_path.unlink(missing_ok=True)
+                return False, "ไฟล์ที่ดาวน์โหลดไม่ใช่ตัวติดตั้ง Windows (.exe) ที่ถูกต้อง"
+        except Exception as exc:
+            return False, f"ตรวจสอบไฟล์ไม่สำเร็จ: {exc}"
+
+        if expected_sha256:
+            actual = hasher.hexdigest().lower()
+            if actual != expected_sha256.strip().lower():
+                try:
+                    part_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return False, "ค่า SHA-256 ของไฟล์ไม่ตรงกับที่เซิร์ฟเวอร์ระบุ (ไฟล์อาจเสียหาย)"
+
+        try:
+            if dest_path.exists():
+                dest_path.unlink()
+            part_path.rename(dest_path)
+        except Exception as exc:
+            return False, f"บันทึกไฟล์ตัวติดตั้งไม่สำเร็จ: {exc}"
+
+        return True, str(dest_path)

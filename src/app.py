@@ -20,7 +20,7 @@ from config import (
     load_config,
     save_config,
 )
-from license_client import LicenseClient, LicenseVerifyResult, is_newer_version
+from license_client import LicenseClient, LicenseVerifyResult, ReleaseInfo, is_newer_version
 from ram_controller import AccountItem, RAMController, RAMError, enable_dpi_awareness, resolve_ram_exe
 from roblox_monitor import AccountMonitorState, RobloxMonitor
 from telegram_notifier import TelegramNotifier
@@ -140,8 +140,12 @@ class RobloxRejoinerApp:
             command=self.browse_ram_folder,
         )
         settings_menu.add_command(
-            label="จัดการ License Key & เช็คอัปเดต...",
+            label="จัดการ License Key & Server...",
             command=self.open_license_dialog,
+        )
+        settings_menu.add_command(
+            label="ตรวจสอบและติดตั้งอัปเดตอัตโนมัติ...",
+            command=self.open_update_dialog,
         )
         settings_menu.add_command(
             label="ตั้งค่า Telegram (Bot Token / Chat ID)...",
@@ -159,6 +163,10 @@ class RobloxRejoinerApp:
         settings_menu.add_command(
             label="คำนวณจำนวนหน้าจอที่เปิดได้สูงสุด...",
             command=self.open_max_windows_calculator,
+        )
+        settings_menu.add_command(
+            label="ตั้งค่า Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)...",
+            command=self.open_pagefile_dialog,
         )
         settings_menu.add_command(
             label="คู่มือการตั้งค่าและการใช้งาน...",
@@ -537,16 +545,17 @@ class RobloxRejoinerApp:
         )
         self.btn_verify_license.pack(side="left", padx=(6, 6), pady=6)
 
-        self._make_btn(
+        self.btn_check_update = self._make_btn(
             lic_bar,
-            "ตั้งค่า / อัปเดต",
-            self.open_license_dialog,
-            bg=BG_INPUT,
-            hover=BG_HOVER,
-            font=("Segoe UI", 8),
-            padx=8,
+            "อัปเดต",
+            self.open_update_dialog,
+            bg="#155E63",
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=9,
             pady=3,
-        ).pack(side="left", padx=(0, 6), pady=6)
+        )
+        self.btn_check_update.pack(side="left", padx=(0, 6), pady=6)
 
         self._make_btn(
             lic_bar,
@@ -836,6 +845,19 @@ class RobloxRejoinerApp:
             hover=BG_HOVER,
             font=("Segoe UI", 8),
             padx=8,
+            pady=4,
+        ).pack(side="left")
+
+        opt_btns3 = tk.Frame(inner, bg=BG_CARD)
+        opt_btns3.pack(fill="x", pady=(0, 4))
+        self._make_btn(
+            opt_btns3,
+            "Setup Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)",
+            self.open_pagefile_dialog,
+            bg="#4A3516",
+            hover=ACCENT_AMBER,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
             pady=4,
         ).pack(side="left")
 
@@ -1641,8 +1663,9 @@ class RobloxRejoinerApp:
                     )
                     if res.latest_release and is_newer_version(res.latest_release.version):
                         rel = res.latest_release
+                        self.root.after(0, lambda v=rel.version: self._highlight_update_button(v))
                         self.log(
-                            f"🆕 พบเวอร์ชันใหม่ v{rel.version} — กด 'ตั้งค่า / อัปเดต' เพื่อดาวน์โหลด",
+                            f"🆕 พบเวอร์ชันใหม่ v{rel.version} — กดปุ่ม 'อัปเดต' ด้านบนเพื่อดาวน์โหลดและติดตั้งอัตโนมัติ",
                             "warn",
                         )
                 else:
@@ -1717,8 +1740,9 @@ class RobloxRejoinerApp:
                     self.root.after(0, lambda m=reason: self._on_license_revoked(m))
                 elif res.latest_release and is_newer_version(res.latest_release.version):
                     rel = res.latest_release
+                    self.root.after(0, lambda v=rel.version: self._highlight_update_button(v))
                     self.log(
-                        f"🆕 พบเวอร์ชันใหม่ v{rel.version} — เปิดเมนู 'ตั้งค่า → จัดการ License Key & เช็คอัปเดต' เพื่อดาวน์โหลด",
+                        f"🆕 พบเวอร์ชันใหม่ v{rel.version} — กดปุ่ม 'อัปเดต' ด้านบนเพื่อดาวน์โหลดและติดตั้งอัตโนมัติ",
                         "warn",
                     )
             threading.Thread(target=_hb, daemon=True).start()
@@ -1836,13 +1860,15 @@ class RobloxRejoinerApp:
                         )
                         self.log(f"✅ ตรวจสอบ License สำเร็จ (เหลือ {res.days_left} วัน | หมดอายุ: {exp_str})", "success")
                         if res.latest_release and is_newer_version(res.latest_release.version):
+                            self._highlight_update_button(res.latest_release.version)
                             if messagebox.askyesno(
                                 "พบเวอร์ชันใหม่",
                                 f"พบเวอร์ชันใหม่ v{res.latest_release.version} (ปัจจุบัน v{APP_VERSION})\n\n"
-                                f"{res.latest_release.changelog}\n\nต้องการเปิดลิงก์ดาวน์โหลดตอนนี้หรือไม่?",
+                                f"{res.latest_release.changelog}\n\nต้องการเปิดหน้าต่างอัปเดตอัตโนมัติตอนนี้หรือไม่?",
                             ):
-                                import webbrowser
-                                webbrowser.open(res.latest_release.download_url)
+                                dlg.destroy()
+                                self.root.after(100, self.open_update_dialog)
+                                return
                         dlg.after(900, dlg.destroy)
                     else:
                         msg = "License หมดอายุแล้ว กรุณาต่ออายุ" if (res.ok and res.is_expired_now()) else res.message
@@ -1867,6 +1893,329 @@ class RobloxRejoinerApp:
             self._make_btn(btn_row, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
         else:
             dlg.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _highlight_update_button(self, new_version: str) -> None:
+        if hasattr(self, "btn_check_update") and self.btn_check_update.winfo_exists():
+            self.btn_check_update.configure(
+                text=f"อัปเดต v{new_version}",
+                bg=ACCENT_AMBER,
+                activebackground="#F5B041",
+            )
+
+    def _launch_installer_and_exit(self, installer_path: Path) -> None:
+        """
+        Spawn a detached PowerShell helper that waits for this process to exit,
+        runs the downloaded Inno Setup installer silently, and relaunches the updated app.
+        """
+        import subprocess
+        import sys
+
+        updates_dir = get_config_dir() / "updates"
+        updates_dir.mkdir(parents=True, exist_ok=True)
+        ps_path = updates_dir / "apply_update.ps1"
+
+        current_pid = os.getpid()
+        if getattr(sys, "frozen", False):
+            relaunch_exe = str(Path(sys.executable).resolve())
+        else:
+            relaunch_exe = str(
+                Path(os.environ.get("LOCALAPPDATA", ""))
+                / "Programs"
+                / "RobloxAutoRejoiner"
+                / "RobloxAutoRejoiner.exe"
+            )
+
+        inst_esc = str(installer_path).replace("'", "''")
+        exe_esc = relaunch_exe.replace("'", "''")
+        ps_code = (
+            "$ErrorActionPreference = 'SilentlyContinue'\n"
+            f"$oldPid = {current_pid}\n"
+            "$deadline = (Get-Date).AddSeconds(12)\n"
+            "while ((Get-Date) -lt $deadline) {\n"
+            "    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }\n"
+            "    Start-Sleep -Milliseconds 300\n"
+            "}\n"
+            "if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {\n"
+            "    Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue\n"
+            "    Start-Sleep -Milliseconds 600\n"
+            "}\n"
+            f"$setup = '{inst_esc}'\n"
+            "$argsList = @('/SP-', '/SILENT', '/CLOSEAPPLICATIONS', '/FORCECLOSEAPPLICATIONS', '/NORESTART')\n"
+            "$p = Start-Process -FilePath $setup -ArgumentList $argsList -PassThru -Wait\n"
+            "Start-Sleep -Milliseconds 800\n"
+            "$candidates = @(\n"
+            f"    '{exe_esc}',\n"
+            '    (Join-Path $env:LOCALAPPDATA "Programs\\RobloxAutoRejoiner\\RobloxAutoRejoiner.exe"),\n'
+            '    (Join-Path $env:ProgramFiles "RobloxAutoRejoiner\\RobloxAutoRejoiner.exe")\n'
+            ")\n"
+            "foreach ($c in $candidates) {\n"
+            "    if ($c -and (Test-Path $c)) {\n"
+            "        Start-Process -FilePath $c\n"
+            "        break\n"
+            "    }\n"
+            "}\n"
+        )
+        ps_path.write_text(ps_code, encoding="utf-8")
+
+        DETACHED_PROCESS = 0x00000008
+        CREATE_NEW_PROCESS_GROUP = 0x00000200
+        CREATE_NO_WINDOW = 0x08000000
+        subprocess.Popen(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(ps_path),
+            ],
+            cwd=str(updates_dir),
+            creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+            close_fds=True,
+        )
+
+        # Save config, stop workers cleanly, and exit so Setup.exe can replace files immediately
+        try:
+            self.stop_event.set()
+            self._save_current_config()
+            self.telegram.close()
+            self.root.destroy()
+        except Exception:
+            pass
+        os._exit(0)
+
+    def open_update_dialog(self) -> None:
+        """Check latest release, download Setup.exe with progress bar, close app, and auto-install."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("อัปเดตโปรแกรมอัตโนมัติ — Roblox Auto Rejoiner")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 540, 355
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text="🚀 อัปเดตโปรแกรมอัตโนมัติ (Auto-Updater)",
+            font=("Segoe UI", 12, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=f"เวอร์ชันปัจจุบันบนเครื่องนี้: v{APP_VERSION}",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(2, 10))
+
+        info_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        info_box.pack(fill="both", expand=True, pady=(0, 10))
+
+        lbl_ver = tk.Label(
+            info_box,
+            text="กำลังตรวจสอบเวอร์ชันล่าสุดจากเซิร์ฟเวอร์...",
+            font=("Segoe UI", 10, "bold"),
+            fg=ACCENT_BLUE_HOVER,
+            bg=BG_MAIN,
+            anchor="w",
+        )
+        lbl_ver.pack(fill="x", padx=12, pady=(10, 4))
+
+        lbl_log = tk.Label(
+            info_box,
+            text="",
+            font=("Segoe UI", 9),
+            fg=FG_TEXT,
+            bg=BG_MAIN,
+            justify="left",
+            anchor="nw",
+            wraplength=475,
+        )
+        lbl_log.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+
+        prog_var = tk.DoubleVar(value=0.0)
+        prog_bar = ttk.Progressbar(body, variable=prog_var, maximum=100.0, mode="determinate")
+        prog_bar.pack(fill="x", pady=(0, 4))
+
+        lbl_progress = tk.Label(body, text="พร้อมตรวจสอบอัปเดต", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD, anchor="w")
+        lbl_progress.pack(fill="x", pady=(0, 10))
+
+        btn_row = tk.Frame(body, bg=BG_CARD)
+        btn_row.pack(fill="x")
+
+        state_box: Dict[str, object] = {"release": None, "downloading": False, "cancelled": False}
+
+        def _on_close_dlg() -> None:
+            state_box["cancelled"] = True
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        dlg.protocol("WM_DELETE_WINDOW", _on_close_dlg)
+
+        def _start_download_and_install() -> None:
+            rel = state_box.get("release")
+            if not isinstance(rel, ReleaseInfo) or state_box["downloading"]:
+                return
+            if self.is_running:
+                if not messagebox.askyesno(
+                    "กำลังทำงานอยู่",
+                    "โปรแกรมกำลังรันเฝ้าระวังอยู่ การอัปเดตจะปิดโปรแกรมนี้ชั่วคราว (หน้าต่าง Roblox ที่เปิดอยู่จะไม่ถูกปิด)\nต้องการดำเนินการอัปเดตต่อหรือไม่?",
+                    parent=dlg,
+                ):
+                    return
+
+            state_box["downloading"] = True
+            state_box["cancelled"] = False
+            btn_install.configure(state="disabled", text="กำลังดาวน์โหลด...")
+            btn_recheck.configure(state="disabled")
+            prog_var.set(0.0)
+            lbl_progress.configure(text="กำลังเชื่อมต่อและดาวน์โหลดไฟล์ตัวติดตั้ง...", fg=ACCENT_BLUE_HOVER)
+
+            updates_dir = get_config_dir() / "updates"
+            dest = updates_dir / f"RobloxAutoRejoiner_Setup_v{rel.version}.exe"
+
+            def _progress(dl: int, total: int) -> None:
+                def _ui() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    dl_mb = dl / (1024 * 1024)
+                    if total > 0:
+                        pct = min(100.0, (dl * 100.0) / total)
+                        tot_mb = total / (1024 * 1024)
+                        prog_var.set(pct)
+                        lbl_progress.configure(
+                            text=f"กำลังดาวน์โหลด Setup.exe... {dl_mb:.2f} / {tot_mb:.2f} MB ({pct:.0f}%)",
+                            fg=ACCENT_BLUE_HOVER,
+                        )
+                    else:
+                        lbl_progress.configure(
+                            text=f"กำลังดาวน์โหลด Setup.exe... {dl_mb:.2f} MB",
+                            fg=ACCENT_BLUE_HOVER,
+                        )
+                self.root.after(0, _ui)
+
+            def _worker() -> None:
+                ok, res_msg = self.license_client.download_installer(
+                    download_url=rel.download_url,
+                    dest_path=dest,
+                    expected_sha256=rel.sha256,
+                    progress_cb=_progress,
+                    cancel_check=lambda: bool(state_box["cancelled"]),
+                )
+
+                def _finish() -> None:
+                    state_box["downloading"] = False
+                    if not ok:
+                        if dlg.winfo_exists():
+                            btn_install.configure(state="normal", text="ดาวน์โหลด & ติดตั้งอัปเดตอัตโนมัติ")
+                            btn_recheck.configure(state="normal")
+                            lbl_progress.configure(text=f"❌ {res_msg}", fg=ACCENT_RED_HOVER)
+                        self.log(f"❌ อัปเดตไม่สำเร็จ: {res_msg}", "error")
+                        return
+
+                    if dlg.winfo_exists():
+                        prog_var.set(100.0)
+                        lbl_progress.configure(
+                            text="✅ ดาวน์โหลดเสร็จแล้ว! กำลังปิดโปรแกรมเดิมและติดตั้งอัปเดตอัตโนมัติ...",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                    self.log(f"🚀 ดาวน์โหลดตัวอัปเดต v{rel.version} สำเร็จ — กำลังปิดโปรแกรมและติดตั้งอัตโนมัติ...", "success")
+                    self.root.after(500, lambda: self._launch_installer_and_exit(dest))
+
+                self.root.after(0, _finish)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _check_latest() -> None:
+            if state_box["downloading"]:
+                return
+            lbl_ver.configure(text="กำลังตรวจสอบเวอร์ชันล่าสุดจากเซิร์ฟเวอร์...", fg=ACCENT_BLUE_HOVER)
+            lbl_log.configure(text="")
+            lbl_progress.configure(text="กำลังเชื่อมต่อเซิร์ฟเวอร์...", fg=FG_MUTED)
+            btn_install.configure(state="disabled")
+
+            def _worker() -> None:
+                rel, msg = self.license_client.fetch_latest_release()
+
+                def _show() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    if not rel:
+                        lbl_ver.configure(text="❌ ไม่สามารถตรวจสอบเวอร์ชันล่าสุดได้", fg=ACCENT_RED_HOVER)
+                        lbl_log.configure(text=msg)
+                        lbl_progress.configure(text="ลองกดตรวจสอบใหม่อีกครั้ง", fg=ACCENT_AMBER)
+                        return
+
+                    state_box["release"] = rel
+                    newer = is_newer_version(rel.version)
+                    if newer:
+                        self._highlight_update_button(rel.version)
+                        lbl_ver.configure(text=f"🆕 พบเวอร์ชันใหม่ v{rel.version} พร้อมอัปเดต!", fg=ACCENT_GREEN_HOVER)
+                        btn_install.configure(state="normal", text=f"ดาวน์โหลด & อัปเดตเป็น v{rel.version} ทันที")
+                        lbl_progress.configure(
+                            text="กดปุ่มด้านล่าง ระบบจะดาวน์โหลด ปิดโปรแกรมเดิม ติดตั้ง และเปิดใหม่ให้อัตโนมัติ",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                    else:
+                        lbl_ver.configure(
+                            text=f"✅ เวอร์ชันล่าสุดบนเซิร์ฟเวอร์คือ v{rel.version} (ติดตั้งซ้ำ/รีเฟรชอัปเดตได้)",
+                            fg=ACCENT_BLUE_HOVER,
+                        )
+                        btn_install.configure(state="normal", text=f"ดาวน์โหลด & ติดตั้ง v{rel.version} ล่าสุดทันที")
+                        lbl_progress.configure(
+                            text="หากมีการอัปเดตแพตช์ย่อยในเวอร์ชันเดิม สามารถกดติดตั้งทับอัตโนมัติได้ทันที",
+                            fg=FG_MUTED,
+                        )
+                    lbl_log.configure(text=rel.changelog or "อัปเดตปรับปรุงความเสถียรและแก้ไขบั๊กล่าสุด")
+
+                self.root.after(0, _show)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        btn_install = self._make_btn(
+            btn_row,
+            "ดาวน์โหลด & ติดตั้งอัปเดตอัตโนมัติ",
+            _start_download_and_install,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            padx=12,
+            pady=6,
+        )
+        btn_install.pack(side="left")
+        btn_install.configure(state="disabled")
+
+        btn_recheck = self._make_btn(
+            btn_row,
+            "เช็คใหม่",
+            _check_latest,
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
+            padx=10,
+            pady=6,
+        )
+        btn_recheck.pack(side="left", padx=(8, 0))
+
+        self._make_btn(
+            btn_row,
+            "ปิด",
+            _on_close_dlg,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            padx=12,
+            pady=6,
+        ).pack(side="right")
+
+        _check_latest()
 
     def _schedule_security_scan(self) -> None:
         """Continuously detect any Roblox Security prompt across ALL live Roblox windows."""
@@ -2193,20 +2542,221 @@ class RobloxRejoinerApp:
             _apply_max_mode,
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            padx=12,
+            padx=10,
             pady=6,
         ).pack(side="left")
+        self._make_btn(
+            btn_row,
+            "Setup Pagefile (16/32/64 GB)",
+            lambda: (dlg.destroy(), self.open_pagefile_dialog()),
+            bg="#4A3516",
+            hover=ACCENT_AMBER,
+            padx=10,
+            pady=6,
+        ).pack(side="left", padx=(6, 0))
         self._make_btn(
             btn_row,
             "คำนวณใหม่",
             _populate,
             bg=BG_INPUT,
             hover=ACCENT_BLUE,
-            padx=12,
+            padx=10,
             pady=6,
-        ).pack(side="left", padx=(8, 0))
+        ).pack(side="left", padx=(6, 0))
         self._make_btn(
             btn_row,
+            "ปิด",
+            dlg.destroy,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            padx=12,
+            pady=6,
+        ).pack(side="right")
+
+        _populate()
+
+    def open_pagefile_dialog(self) -> None:
+        """Dialog to configure Windows Pagefile (Virtual RAM): 16 GB / 32 GB / 64 GB or Auto."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Setup Pagefile — เพิ่ม Virtual RAM (16 / 32 / 64 GB)")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 580, 445
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text="💾 ตั้งค่า Pagefile (เพิ่ม Virtual RAM บน SSD)",
+            font=("Segoe UI", 12, "bold"),
+            fg=ACCENT_AMBER,
+            bg=BG_CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text="ช่วยขยายหน่วยความจำเสมือน (Commit Limit) ให้เปิด Roblox หลายจอได้มากขึ้นโดยไม่เด้ง/แครช",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(2, 10))
+
+        # Current RAM & Pagefile Info
+        rep = self.monitor.get_hardware_capacity_report()
+        drives = self.monitor.list_fixed_drives_gb() or [("C:", 0.0, 0.0)]
+
+        info_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        info_box.pack(fill="x", pady=(0, 10))
+        tk.Label(
+            info_box,
+            text=(
+                f"RAM จริง (Physical) : {rep['total_ram_gb']} GB\n"
+                f"Pagefile ปัจจุบัน    : ~{rep['pagefile_gb']} GB (Commit รวม {rep['total_commit_gb']} GB)"
+            ),
+            font=("Consolas", 9),
+            fg=FG_TEXT,
+            bg=BG_MAIN,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=12, pady=8)
+
+        # Drive selection row
+        drv_row = tk.Frame(body, bg=BG_CARD)
+        drv_row.pack(fill="x", pady=(0, 10))
+        tk.Label(drv_row, text="เลือกไดรฟ์ SSD ที่เก็บ Pagefile:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left", padx=(0, 8))
+
+        var_drive = tk.StringVar(value=drives[0][0])
+        for d_letter, free_gb, total_gb in drives:
+            tk.Radiobutton(
+                drv_row,
+                text=f"{d_letter} (ว่าง {free_gb} / {total_gb} GB)",
+                variable=var_drive,
+                value=d_letter,
+                bg=BG_CARD,
+                fg=FG_TEXT,
+                activebackground=BG_CARD,
+                activeforeground=FG_TEXT,
+                selectcolor=BG_MAIN,
+                font=("Segoe UI", 9),
+                highlightthickness=0,
+                cursor="hand2",
+            ).pack(side="left", padx=(0, 10))
+
+        # Preset Size Cards (16 GB / 32 GB / 64 GB)
+        tk.Label(body, text="เลือกขนาด Pagefile (Virtual RAM) ที่ต้องการตั้งค่า:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=(0, 6))
+
+        cards = tk.Frame(body, bg=BG_CARD)
+        cards.pack(fill="x", pady=(0, 10))
+        cards.grid_columnconfigure(0, weight=1, uniform="pf")
+        cards.grid_columnconfigure(1, weight=1, uniform="pf")
+        cards.grid_columnconfigure(2, weight=1, uniform="pf")
+
+        lbl_status = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, wraplength=540, justify="left", anchor="w")
+
+        def _apply_size(size_gb: int) -> None:
+            drv = var_drive.get()
+            if size_gb > 0:
+                if not messagebox.askyesno(
+                    "ยืนยันการตั้งค่า Pagefile",
+                    f"ต้องการตั้งค่า Pagefile (Virtual RAM) ขนาด {size_gb} GB บนไดรฟ์ {drv} ใช่หรือไม่?\n\n"
+                    "• Windows จะเด้งหน้าต่างขอสิทธิ์ผู้ดูแลระบบ (UAC) กรุณากด Yes\n"
+                    "• หลังปรับเสร็จ แนะนำให้ Restart เครื่อง 1 ครั้งเพื่อให้มีผลสมบูรณ์",
+                    parent=dlg,
+                ):
+                    return
+            else:
+                if not messagebox.askyesno(
+                    "คืนค่า Pagefile อัตโนมัติ",
+                    "ต้องการคืนค่า Pagefile ให้ Windows จัดการอัตโนมัติ (System Managed) ใช่หรือไม่?",
+                    parent=dlg,
+                ):
+                    return
+
+            lbl_status.configure(text="กำลังขอสิทธิ์ผู้ดูแลระบบ (UAC) และตั้งค่า Pagefile...", fg=ACCENT_BLUE_HOVER)
+
+            def _worker() -> None:
+                ok, msg = self.monitor.apply_pagefile_setting(get_config_dir(), size_gb=size_gb, drive=drv)
+
+                def _done() -> None:
+                    self.log(f"💾 {msg}", "success" if ok else "error")
+                    if dlg.winfo_exists():
+                        lbl_status.configure(
+                            text=("✅ " + msg + " — แนะนำให้ Restart เครื่อง 1 ครั้ง") if ok else ("❌ " + msg),
+                            fg=ACCENT_GREEN_HOVER if ok else ACCENT_RED_HOVER,
+                        )
+                    if ok:
+                        restart_now = messagebox.askyesno(
+                            "ตั้งค่า Pagefile สำเร็จ — แนะนำให้ Restart เครื่อง",
+                            f"{msg}\n\n"
+                            "⚠️ แนะนำให้รีสตาร์ทเครื่อง (Restart Windows) 1 ครั้ง เพื่อให้ค่า Pagefile ใหม่เริ่มทำงานเต็มประสิทธิภาพ\n\n"
+                            "ต้องการรีสตาร์ทเครื่องตอนนี้เลยหรือไม่? (กด No เพื่อรีสตาร์ทเองภายหลัง)",
+                            parent=dlg if dlg.winfo_exists() else self.root,
+                        )
+                        if restart_now:
+                            import subprocess
+                            subprocess.Popen(["shutdown", "/r", "/t", "5"], creationflags=0x08000000)
+                            self.log("🔄 กำลังรีสตาร์ท Windows ใน 5 วินาที...", "warn")
+
+                self.root.after(0, _done)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        presets = [
+            (0, 16, "16 GB", "เหมาะสำหรับ RAM 8–16 GB\n(เปิด ~10–14 จอ)", ACCENT_BLUE_HOVER, "#1B334D"),
+            (1, 32, "32 GB (แนะนำ)", "เหมาะสำหรับเปิด 15–30 จอ\nสมดุลที่สุดสำหรับ SSD", ACCENT_GREEN_HOVER, "#1A3D2D"),
+            (2, 64, "64 GB", "สายเปิดหนัก 30–100 จอ\n(ต้องมีพื้นที่ว่าง ≥ 74 GB)", "#A29BFE", "#2E254B"),
+        ]
+        for col, gb, title, desc, accent, btn_bg in presets:
+            c = tk.Frame(cards, bg=BG_MAIN, highlightbackground=accent, highlightthickness=1)
+            c.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 0 if col == 2 else 5))
+            tk.Label(c, text=title, font=("Segoe UI", 10, "bold"), fg=accent, bg=BG_MAIN).pack(pady=(10, 4))
+            tk.Label(c, text=desc, font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN, justify="center").pack(padx=6, pady=(0, 8))
+            self._make_btn(
+                c,
+                f"ตั้งเป็น {gb} GB",
+                lambda s=gb: _apply_size(s),
+                bg=btn_bg,
+                hover=accent,
+                font=("Segoe UI", 8, "bold"),
+                padx=10,
+                pady=5,
+            ).pack(fill="x", padx=10, pady=(0, 10))
+
+        # Restart recommendation notice
+        warn_box = tk.Frame(body, bg="#2C2212", highlightbackground=ACCENT_AMBER, highlightthickness=1)
+        warn_box.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            warn_box,
+            text="⚠️ คำแนะนำสำคัญ: หลังกดตั้งค่า Pagefile เสร็จแล้ว แนะนำให้ Restart เครื่อง 1 ครั้ง\nเพื่อให้ Windows สร้างไฟล์ pagefile.sys ขนาดใหม่และเปิดใช้งาน Virtual RAM ได้เต็มที่",
+            font=("Segoe UI", 8, "bold"),
+            fg="#FDE68A",
+            bg="#2C2212",
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=10, pady=7)
+
+        lbl_status.pack(fill="x", pady=(0, 6))
+
+        foot = tk.Frame(body, bg=BG_CARD)
+        foot.pack(fill="x")
+        self._make_btn(
+            foot,
+            "คืนค่าอัตโนมัติ (Windows Auto)",
+            lambda: _apply_size(0),
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=6,
+        ).pack(side="left")
+        self._make_btn(
+            foot,
             "ปิด",
             dlg.destroy,
             bg=BG_INPUT,
@@ -2214,8 +2764,6 @@ class RobloxRejoinerApp:
             padx=14,
             pady=6,
         ).pack(side="right")
-
-        _populate()
 
     def open_user_guide_dialog(self) -> None:
         """Open a clean, scrollable Thai setup & troubleshooting guide for customers."""
@@ -2299,6 +2847,7 @@ class RobloxRejoinerApp:
                 "4. การเปิดหลายจอให้เสถียร & ประหยัด RAM (โหมด 100 จอ)",
                 "• กดปุ่ม 'คำนวณจอสูงสุด' ด้านบน เพื่อวิเคราะห์สเปคเครื่อง (RAM, Pagefile, CPU, การ์ดจอ) ว่าเครื่องนี้เปิดได้กี่จอ\n"
                 "• เลื่อนแผงด้านขวาลงมาที่หัวข้อ '5. ประหยัด RAM & โหมดเปิดหลายจอ'\n"
+                "• กดปุ่ม 'Setup Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)' เพื่อขยายหน่วยความจำเสมือนบน SSD (แนะนำ 32 GB หรือ 64 GB แล้ว Restart เครื่อง 1 ครั้งหลังปรับเสร็จ)\n"
                 "• กดปุ่ม 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' เพื่อปรับกราฟิก Roblox ต่ำสุดอัตโนมัติ (มีผลกับจอที่เปิดใหม่)\n"
                 "• แนะนำให้ติ๊กถูก 'ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ' และ 'พับจอ Roblox ลง Taskbar อัตโนมัติ' เพื่อลดโหลดการ์ดจอ\n"
                 "• ตั้งค่า 'หน่วงระหว่างไอดี' ประมาณ 10–15 วินาที เพื่อไม่ให้ CPU พุ่ง 100% ตอนเปิดพร้อมกัน",
