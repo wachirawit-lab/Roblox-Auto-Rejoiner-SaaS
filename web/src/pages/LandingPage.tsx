@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2, Cpu, Download, ShieldCheck, Zap } from "lucide-react";
+import { Bell, CheckCircle2, Cpu, Download, ExternalLink, ShieldCheck, Zap } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
 
@@ -202,6 +202,29 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
               </button>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Required Companion App: Roblox Account Manager */}
+      <section className="mt-12 rounded-2xl border border-slate-800 bg-[#151922] p-6">
+        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h3 className="text-base font-bold text-white">โปรแกรมที่ต้องติดตั้งควบคู่กัน</h3>
+            <p className="mt-1 text-sm text-slate-400">
+              Roblox Auto Rejoiner ทำงานร่วมกับ{" "}
+              <strong className="text-slate-200">Roblox Account Manager (RAM)</strong>{" "}
+              สามารถดาวน์โหลดเวอร์ชันทางการได้จาก GitHub ด้านข้าง
+            </p>
+          </div>
+          <a
+            href="https://github.com/ic3w0lf22/roblox-account-manager/releases"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:border-blue-500/60 hover:bg-slate-700"
+          >
+            <ExternalLink className="h-4 w-4 text-blue-400" />
+            ดาวน์โหลด Roblox Account Manager
+          </a>
         </div>
       </section>
     </div>

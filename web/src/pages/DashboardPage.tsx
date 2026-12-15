@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, CreditCard, Download, KeyRound, Laptop, RefreshCw } from "lucide-react";
+import { Check, Copy, CreditCard, Download, ExternalLink, KeyRound, Laptop, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
@@ -190,16 +190,30 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName) => void }
             )}
           </div>
 
-          {data?.latest_release?.download_url && (
+          <div className="mt-5 space-y-2.5">
+            {data?.latest_release?.download_url && (
+              <a
+                href={data.latest_release.download_url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500"
+              >
+                <Download className="h-4 w-4" /> ดาวน์โหลดตัวติดตั้ง Setup.exe
+              </a>
+            )}
             <a
-              href={data.latest_release.download_url}
+              href="https://github.com/ic3w0lf22/roblox-account-manager/releases"
               target="_blank"
               rel="noreferrer"
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-blue-500/60 hover:bg-slate-800 hover:text-white"
             >
-              <Download className="h-4 w-4" /> ดาวน์โหลดตัวติดตั้ง Setup.exe
+              <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
+              ดาวน์โหลด Roblox Account Manager (GitHub)
             </a>
-          )}
+            <p className="text-center text-[11px] text-slate-500">
+              * โปรแกรมทำงานร่วมกับ Roblox Account Manager (กด Browse เลือกโฟลเดอร์ RAM ในโปรแกรม)
+            </p>
+          </div>
         </div>
       </div>
 
