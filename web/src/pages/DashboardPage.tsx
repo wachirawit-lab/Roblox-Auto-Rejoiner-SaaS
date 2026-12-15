@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, CreditCard, Download, ExternalLink, KeyRound, Laptop, RefreshCw } from "lucide-react";
+import { Check, Copy, CreditCard, Download, ExternalLink, Info, KeyRound, Laptop, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
@@ -209,9 +209,24 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName) => void }
               <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
               ดาวน์โหลด Roblox Account Manager (GitHub)
             </a>
-            <p className="text-center text-[11px] text-slate-500">
-              * โปรแกรมทำงานร่วมกับ Roblox Account Manager (กด Browse เลือกโฟลเดอร์ RAM ในโปรแกรม)
-            </p>
+
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100/90">
+              <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                <Info className="h-3.5 w-3.5 shrink-0" />
+                คำแนะนำการติดตั้ง (Windows SmartScreen)
+              </div>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] text-amber-100/85">
+                <li>
+                  หากขึ้นหน้าต่างสีฟ้า <strong>Windows protected your PC</strong> ให้กด{" "}
+                  <strong className="text-white">More info</strong> →{" "}
+                  <strong className="text-white">Run anyway</strong> (เป็นเรื่องปกติของโปรแกรมที่เพิ่งเปิดตัว)
+                </li>
+                <li>
+                  ติดตั้งเสร็จแล้วเปิดโปรแกรม → กด <strong>Browse...</strong> เลือกโฟลเดอร์ Roblox Account Manager → วาง{" "}
+                  <strong>License Key</strong> ด้านซ้ายแล้วกด <strong>ยืนยัน Key</strong>
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
       </div>
