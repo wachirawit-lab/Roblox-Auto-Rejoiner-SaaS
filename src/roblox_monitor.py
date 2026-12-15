@@ -1162,6 +1162,8 @@ class RobloxMonitor:
 
         # 1. No PID captured
         if state.pid is None:
+            state.awaiting_verification = False
+            state.verification_notified = False
             if now - state.launched_at >= startup_grace:
                 state.status = "disconnected"
                 state.status_detail = "ไม่พบหน้าต่างเกม"
@@ -1172,6 +1174,8 @@ class RobloxMonitor:
 
         # 2. Process exited / crashed (read final log lines first to check for Multi-Roblox conflict!)
         if not self.is_pid_alive(state.pid):
+            state.awaiting_verification = False
+            state.verification_notified = False
             final_lines = self._read_new_log_lines(state)
             if any(SINGLETON_KICK_PATTERN.search(ln) for ln in final_lines):
                 state.closed_by_singleton_conflict = True

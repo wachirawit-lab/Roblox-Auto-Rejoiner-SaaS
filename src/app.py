@@ -1908,9 +1908,17 @@ class RobloxRejoinerApp:
                     if uname in self.tracked_states:
                         st = self.tracked_states[uname]
                         st.awaiting_verification = False
+                        st.verification_notified = False
                         st.status = "online"
                         st.status_detail = f"ออนไลน์ (PID {pid})"
                         self._update_account_badge(uname, "online", st.status_detail)
+                elif uname in self.tracked_states:
+                    st = self.tracked_states[uname]
+                    st.awaiting_verification = False
+                    st.verification_notified = False
+                    st.status = "disconnected"
+                    st.status_detail = "ปิด/แครช"
+                    self._update_account_badge(uname, "disconnected", "ปิด/แครช")
 
         # Clean up dismissed set for PIDs no longer showing Security
         self._dismissed_security_pids.intersection_update(active_pids)
@@ -3097,6 +3105,10 @@ class RobloxRejoinerApp:
                     self.log(f"✅ [{username}] ยืนยัน Security ผ่านและเข้าเกมแล้ว! ทำงานต่ออัตโนมัติ", "success")
                     return True
                 if res == "dead":
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.status = "disconnected"
+                    state.status_detail = "หน้าต่างถูกปิด"
                     self._update_account_badge(username, "disconnected", "หน้าต่างถูกปิด")
                     self.log(f"[{username}] หน้าต่าง Roblox ถูกปิดระหว่างรอยืนยัน Security", "warn")
                     return True
@@ -3545,13 +3557,17 @@ class RobloxRejoinerApp:
                         online_count += 1
                         continue
 
-                if st.awaiting_verification:
+                if st.awaiting_verification and not disconnected and st.pid and self.monitor.is_pid_alive(st.pid):
                     verify_count += 1
                     if not st.verification_notified:
                         st.verification_notified = True
                         if not self._wait_for_human_verification(username, st):
                             break
                     continue
+
+                if disconnected:
+                    st.awaiting_verification = False
+                    st.verification_notified = False
 
                 if not disconnected:
                     if st.status == "online":
