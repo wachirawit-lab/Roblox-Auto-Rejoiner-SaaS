@@ -14,12 +14,15 @@ export class SupabaseAdmin {
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
-    return {
+    const base: Record<string, string> = {
       apikey: this.serviceKey,
-      Authorization: `Bearer ${this.serviceKey}`,
       "Content-Type": "application/json",
-      ...extra,
     };
+    // New Supabase sb_secret_* keys authenticate via `apikey` only; legacy JWT keys also use Bearer
+    if (!this.serviceKey.startsWith("sb_secret_")) {
+      base.Authorization = `Bearer ${this.serviceKey}`;
+    }
+    return { ...base, ...extra };
   }
 
   async getUserByJwt(jwt: string): Promise<{ id: string; email: string } | null> {

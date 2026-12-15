@@ -1,6 +1,7 @@
 name = "roblox-auto-rejoiner-saas"
 main = "worker.ts"
 compatibility_date = "2025-02-14"
+keep_vars = true
 
 [assets]
 directory = "./dist"
