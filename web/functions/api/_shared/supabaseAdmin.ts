@@ -38,6 +38,36 @@ export class SupabaseAdmin {
     return { id: data.id, email: data.email };
   }
 
+  async createConfirmedUser(
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<{ id: string; email: string }> {
+    const res = await fetch(`${this.baseUrl}/auth/v1/admin/users`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { display_name: displayName },
+      }),
+    });
+    const raw = (await res.json().catch(() => ({}))) as {
+      id?: string;
+      email?: string;
+      msg?: string;
+      message?: string;
+      error_description?: string;
+      error?: string;
+    };
+    if (!res.ok || !raw.id) {
+      const errMsg = raw.msg || raw.message || raw.error_description || raw.error || `HTTP ${res.status}`;
+      throw new Error(errMsg);
+    }
+    return { id: raw.id, email: raw.email || email };
+  }
+
   async select<T = Record<string, unknown>>(table: string, query: string): Promise<T[]> {
     const res = await fetch(`${this.baseUrl}/rest/v1/${table}?${query}`, {
       headers: this.headers(),

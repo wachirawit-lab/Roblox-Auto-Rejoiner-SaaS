@@ -4,6 +4,7 @@ import * as adminPayments from "./functions/api/admin/payments";
 import * as adminPlans from "./functions/api/admin/plans";
 import * as adminReleases from "./functions/api/admin/releases";
 import * as authCheckAvailability from "./functions/api/auth/check-availability";
+import * as authRegister from "./functions/api/auth/register";
 import * as licenseClaimTrial from "./functions/api/license/claim-trial";
 import * as licenseMe from "./functions/api/license/me";
 import * as licenseResetHwid from "./functions/api/license/reset-hwid";
@@ -26,6 +27,7 @@ interface RouteModule {
 
 const ROUTES: Record<string, RouteModule> = {
   "/api/auth/check-availability": authCheckAvailability,
+  "/api/auth/register": authRegister,
   "/api/license/verify": licenseVerify,
   "/api/license/me": licenseMe,
   "/api/license/claim-trial": licenseClaimTrial,

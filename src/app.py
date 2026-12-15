@@ -82,6 +82,8 @@ class RobloxRejoinerApp:
         self._security_popups: Dict[int, tk.Toplevel] = {}
         self._dismissed_security_pids: set[int] = set()
         self._sec_scan_busy = False
+        self._idle_sync_busy = False
+        self._license_verify_busy = False
 
         self._setup_window()
         self._build_ui()
@@ -91,11 +93,13 @@ class RobloxRejoinerApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._update_ram_path_indicator()
+        self._refresh_license_banner()
         self._auto_launch_ram_if_needed()
         self.refresh_accounts(initial=True, retry_left=5)
         for warn_msg in self.monitor.check_ram_multi_warnings(self.config.ram_folder):
             self.log(f"⚠ {warn_msg}", "warn")
         self._schedule_status_poll()
+        self._schedule_idle_status_sync()
         self._schedule_security_scan()
         self._schedule_ram_trim()
         self._schedule_license_heartbeat()
@@ -149,8 +153,12 @@ class RobloxRejoinerApp:
         )
         settings_menu.add_separator()
         settings_menu.add_command(
-            label="โหมด 10 จอ (กราฟิกต่ำสุด + 15 FPS + ปิดเสียง)",
+            label="โหมด 100 จอ (กราฟิกต่ำสุด + 15 FPS + ปิดเสียง)",
             command=self.apply_ultra_low_10_mode,
+        )
+        settings_menu.add_command(
+            label="คำนวณจำนวนหน้าจอที่เปิดได้สูงสุด...",
+            command=self.open_max_windows_calculator,
         )
         settings_menu.add_command(
             label="คืนค่ากราฟิก Roblox เดิม",
@@ -312,6 +320,78 @@ class RobloxRejoinerApp:
 
         self.var_auto_launch_ram = tk.BooleanVar(value=True)
         self._make_check(path_bar, "เปิด RAM อัตโนมัติ", self.var_auto_launch_ram).pack(side="right", padx=(0, 10), pady=6)
+
+        # ── License Key & Expiry Verification Bar ───────────────────────────────
+        lic_bar = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+        lic_bar.pack(fill="x", padx=12, pady=(0, 6))
+
+        tk.Label(
+            lic_bar,
+            text="🔑 License Key:",
+            font=("Segoe UI", 9, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(side="left", padx=(12, 6), pady=6)
+
+        self.var_license_key = tk.StringVar(value="")
+        self.ent_license_key = tk.Entry(
+            lic_bar,
+            textvariable=self.var_license_key,
+            width=24,
+            bg=BG_INPUT,
+            fg="#7DD3FC",
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 9, "bold"),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        self.ent_license_key.pack(side="left", pady=6, ipady=2)
+        self.ent_license_key.bind("<Return>", lambda _e: self.verify_license_from_bar())
+
+        self.btn_verify_license = self._make_btn(
+            lic_bar,
+            "ยืนยัน Key",
+            self.verify_license_from_bar,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=3,
+        )
+        self.btn_verify_license.pack(side="left", padx=(6, 6), pady=6)
+
+        self._make_btn(
+            lic_bar,
+            "ตั้งค่า / อัปเดต",
+            self.open_license_dialog,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=3,
+        ).pack(side="left", padx=(0, 6), pady=6)
+
+        self._make_btn(
+            lic_bar,
+            "เติมวัน / ฟรี 7 วัน",
+            lambda: self.license_client.open_portal("/topup"),
+            bg="#1D4E6B",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        ).pack(side="left", padx=(0, 8), pady=6)
+
+        self.lbl_license_status = tk.Label(
+            lic_bar,
+            text="● กำลังตรวจสอบ License...",
+            font=("Segoe UI", 8, "bold"),
+            fg=ACCENT_AMBER,
+            bg=BG_CARD,
+        )
+        self.lbl_license_status.pack(side="right", padx=(6, 12), pady=6)
 
         # ── Middle Split (Left: Accounts, Right: Settings & Controls) ───────────
         middle = tk.Frame(self.root, bg=BG_MAIN)
@@ -493,9 +573,9 @@ class RobloxRejoinerApp:
         self.var_wd_launch_init = tk.BooleanVar(value=True)
         self._make_check(inner, "เปิดทุกไอดีที่เลือกก่อนเริ่มเฝ้าระวัง (เพื่อผูก PID+Log แม่นยำ)", self.var_wd_launch_init).pack(anchor="w", pady=(1, 4))
 
-        # 5. Low-Resolution & RAM Saver (10-Window Optimization)
+        # 5. Low-Resolution & RAM Saver (Multi-Window Optimization)
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="5. ประหยัด RAM & โหมดเปิดหลายจอ (8–10 จอ)", font=("Segoe UI", 9, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="5. ประหยัด RAM & โหมดเปิดหลายจอ", font=("Segoe UI", 9, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w")
 
         self.var_auto_trim_ram = tk.BooleanVar(value=True)
         self._make_check(inner, "ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ + ลด Priority Roblox (กันเครื่องค้าง)", self.var_auto_trim_ram).pack(anchor="w", pady=(3, 1))
@@ -522,7 +602,7 @@ class RobloxRejoinerApp:
         opt_btns1.pack(fill="x", pady=(0, 4))
         self._make_btn(
             opt_btns1,
-            "โหมด 10 จอ (Lv1 + 15FPS + ปิดเสียง)",
+            "โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)",
             self.apply_ultra_low_10_mode,
             bg="#1F4A34",
             hover=ACCENT_GREEN,
@@ -536,6 +616,16 @@ class RobloxRejoinerApp:
             self.trim_ram_now,
             bg="#263B52",
             hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns1,
+            "คำนวณจอสูงสุด",
+            self.open_max_windows_calculator,
+            bg="#3B2F5C",
+            hover="#6C5CE7",
             font=("Segoe UI", 8, "bold"),
             padx=8,
             pady=4,
@@ -859,6 +949,7 @@ class RobloxRejoinerApp:
 
     def _apply_config_to_ui(self) -> None:
         self.var_ram_folder.set(self.config.ram_folder)
+        self.var_license_key.set(self.config.license_key)
         self.var_auto_launch_ram.set(self.config.auto_launch_ram)
         self.var_action.set(self.config.action)
         self.var_click_mode.set(self.config.click_mode)
@@ -920,7 +1011,7 @@ class RobloxRejoinerApp:
             res_w, res_h = 480, 360
 
         try:
-            per_row = max(1, min(10, int(self.var_per_row.get().strip() or "5")))
+            per_row = max(1, min(20, int(self.var_per_row.get().strip() or "5")))
         except ValueError:
             per_row = 5
 
@@ -956,7 +1047,7 @@ class RobloxRejoinerApp:
             telegram_enabled=self.var_tg_enabled.get(),
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
-            license_key=self.config.license_key,
+            license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
             username_userids=dict(self.config.username_userids),
         )
@@ -1049,9 +1140,10 @@ class RobloxRejoinerApp:
             return
 
         def _worker() -> None:
-            # Clear stray tray Roblox process first so RAM Multi-Roblox initializes cleanly
-            self.monitor.close_all_games(include_tray=True)
-            time.sleep(0.5)
+            # Only clear stray tray Roblox process when no real Roblox games are open
+            if self.monitor.count_game_clients() == 0:
+                self.monitor.close_all_games(include_tray=True)
+                time.sleep(0.5)
             try:
                 self.controller.launch_ram(self.config.ram_folder)
                 self.log(f"🚀 เปิด {exe.name} อัตโนมัติจาก {exe.parent}", "info")
@@ -1255,6 +1347,58 @@ class RobloxRejoinerApp:
         self._update_status_bar()
         self.root.after(3000, self._schedule_status_poll)
 
+    def _schedule_idle_status_sync(self) -> None:
+        """Continuously detect running/closed Roblox windows per account even when idle."""
+        if not self.is_running and self.accounts and not self._idle_sync_busy:
+            self._detect_running_statuses_async(log_summary=False)
+        self.root.after(5000, self._schedule_idle_status_sync)
+
+    def _detect_running_statuses_async(self, log_summary: bool = False) -> None:
+        """Resolve missing UserIDs (via Roblox public API) and match live Roblox windows."""
+        if self._idle_sync_busy:
+            return
+        self._idle_sync_busy = True
+        usernames_snapshot = [acc.username for acc in self.accounts]
+
+        def _worker() -> None:
+            try:
+                # 1. Resolve any missing Username -> UserID via Roblox public API (cached in config)
+                missing = [u for u in usernames_snapshot if u and u not in self.config.username_userids]
+                if missing:
+                    resolved = self.monitor.resolve_usernames_to_userids(missing)
+                    if resolved:
+                        changed = False
+                        for uname, uid in resolved.items():
+                            if self._remember_userid(uname, uid):
+                                changed = True
+                        if changed and log_summary:
+                            self.log(
+                                f"🔗 ดึงข้อมูล UserID อัตโนมัติสำเร็จ {len(resolved)} ไอดี (พร้อมตรวจจับหน้าต่าง Roblox ที่เปิดอยู่)",
+                                "info",
+                            )
+
+                # 2. Match all currently running Roblox windows to their exact Username
+                online_cnt, verify_cnt, disc_cnt = self._sync_all_states_by_userid(reset_missing_to_idle=True)
+                total_live = online_cnt + verify_cnt + disc_cnt
+                if log_summary and total_live > 0:
+                    parts = []
+                    if online_cnt:
+                        parts.append(f"ออนไลน์ {online_cnt}")
+                    if verify_cnt:
+                        parts.append(f"รอยืนยัน Security {verify_cnt}")
+                    if disc_cnt:
+                        parts.append(f"หลุดจากเกม {disc_cnt}")
+                    self.log(
+                        f"🔍 ตรวจพบ Roblox ที่รันอยู่แล้ว {total_live} ไอดี ({', '.join(parts)}) — อัปเดตสถานะอัตโนมัติแล้ว",
+                        "success",
+                    )
+            except Exception:
+                pass
+            finally:
+                self._idle_sync_busy = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _schedule_ram_trim(self) -> None:
         """Periodically trim unused working-set RAM from Roblox processes every 60 seconds."""
         if self.var_auto_trim_ram.get():
@@ -1263,14 +1407,139 @@ class RobloxRejoinerApp:
             threading.Thread(target=_bg_trim, daemon=True).start()
         self.root.after(60000, self._schedule_ram_trim)
 
+    def _refresh_license_banner(self) -> None:
+        """Update the License Key status & expiry badge in the top bar."""
+        def _apply() -> None:
+            if not hasattr(self, "lbl_license_status"):
+                return
+            if not self.license_client.is_enforced:
+                self.lbl_license_status.configure(text="● โหมดใช้งานในเครื่อง", fg=ACCENT_GREEN_HOVER)
+                return
+            info = self.license_info
+            if info is None:
+                if self.config.license_key:
+                    self.lbl_license_status.configure(text="● กำลังตรวจสอบวันหมดอายุ...", fg=ACCENT_AMBER)
+                else:
+                    self.lbl_license_status.configure(text="● กรุณาใส่ License Key เพื่อเปิดใช้งาน", fg=ACCENT_RED_HOVER)
+                return
+            if info.ok and not info.is_expired_now():
+                exp_str = info.format_expiry_local()
+                color = ACCENT_AMBER if info.days_left <= 3 else ACCENT_GREEN_HOVER
+                self.lbl_license_status.configure(
+                    text=f"● ใช้งานได้ | เหลือ {info.days_left} วัน (หมดอายุ: {exp_str})",
+                    fg=color,
+                )
+            else:
+                reason = "หมดอายุแล้ว" if (info.ok and info.is_expired_now()) else (info.message or "License ไม่ถูกต้อง")
+                if len(reason) > 48:
+                    reason = reason[:45] + "..."
+                self.lbl_license_status.configure(text=f"● {reason}", fg=ACCENT_RED_HOVER)
+
+        self.root.after(0, _apply)
+
+    def _verify_license_async(self, prompt_if_invalid: bool = False) -> None:
+        """Verify saved License Key against server in background and update expiry badge."""
+        if not self.license_client.is_enforced or self._license_verify_busy:
+            self._refresh_license_banner()
+            return
+        key = self.var_license_key.get().strip().upper() or self.config.license_key
+        if not key:
+            self.license_info = LicenseVerifyResult(ok=False, message="ยังไม่ได้ใส่ License Key")
+            self._refresh_license_banner()
+            if prompt_if_invalid:
+                self.log("🔑 กรุณาใส่ License Key ในแถบด้านบนแล้วกด 'ยืนยัน Key' เพื่อเปิดใช้งาน", "warn")
+            return
+
+        self._license_verify_busy = True
+        self.lbl_license_status.configure(text="● กำลังตรวจสอบ License Key...", fg=ACCENT_BLUE_HOVER)
+
+        def _worker() -> None:
+            try:
+                res = self.license_client.verify(key)
+                self.license_info = res
+                self._refresh_license_banner()
+                if res.ok and not res.is_expired_now():
+                    exp_str = res.format_expiry_local()
+                    self.log(
+                        f"🔑 ตรวจสอบ License สำเร็จ | เหลือ {res.days_left} วัน (หมดอายุ: {exp_str})",
+                        "success",
+                    )
+                    if res.latest_release and is_newer_version(res.latest_release.version):
+                        rel = res.latest_release
+                        self.log(
+                            f"🆕 พบเวอร์ชันใหม่ v{rel.version} — กด 'ตั้งค่า / อัปเดต' เพื่อดาวน์โหลด",
+                            "warn",
+                        )
+                else:
+                    msg = "License หมดอายุแล้ว กรุณาต่ออายุ" if (res.ok and res.is_expired_now()) else res.message
+                    self.log(f"⛔ ตรวจสอบ License ไม่ผ่าน: {msg}", "error")
+                    if prompt_if_invalid:
+                        self.root.after(200, lambda: self.open_license_dialog(force_modal=False))
+            finally:
+                self._license_verify_busy = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def verify_license_from_bar(self) -> None:
+        key = self.var_license_key.get().strip().upper()
+        self.var_license_key.set(key)
+        self.config.license_key = key
+        save_config(self.config)
+        if not key:
+            messagebox.showwarning("ยังไม่ได้กรอก License Key", "กรุณาวาง License Key ในช่องก่อนกดยืนยันครับ")
+            return
+        self._verify_license_async(prompt_if_invalid=False)
+
+    def _ensure_valid_license_for_run(self) -> bool:
+        """Gate automation start on a valid, non-expired License Key."""
+        if not self.license_client.is_enforced:
+            return True
+
+        typed_key = self.var_license_key.get().strip().upper()
+        if typed_key and typed_key != self.config.license_key:
+            self.config.license_key = typed_key
+            save_config(self.config)
+            self.license_info = None
+
+        key = self.config.license_key
+        if not key:
+            messagebox.showwarning(
+                "ต้องยืนยัน License Key",
+                "กรุณาใส่ License Key แล้วกด 'ยืนยัน Key' ก่อนเริ่มทำงานครับ\n"
+                "(สามารถรับสิทธิ์ทดลองใช้งานฟรี 7 วันได้ที่หน้าเว็บ)",
+            )
+            self.open_license_dialog(force_modal=False)
+            return False
+
+        # Re-verify synchronously if not yet verified or locally expired
+        if self.license_info is None or not self.license_info.ok or self.license_info.is_expired_now():
+            res = self.license_client.verify(key)
+            self.license_info = res
+            self._refresh_license_banner()
+
+        if not self.license_info.ok or self.license_info.is_expired_now():
+            reason = (
+                "License Key ของคุณหมดอายุแล้ว กรุณาเติมวันใช้งานเพิ่มเติม"
+                if (self.license_info.ok and self.license_info.is_expired_now())
+                else self.license_info.message
+            )
+            self.log(f"⛔ ไม่สามารถเริ่มทำงานได้: {reason}", "error")
+            messagebox.showerror("License ไม่สามารถใช้งานได้", reason)
+            self.open_license_dialog(force_modal=False)
+            return False
+
+        return True
+
     def _schedule_license_heartbeat(self) -> None:
         """Re-verify License Key every 30 minutes when connected to a License Server."""
         if self.license_client.is_enforced and self.config.license_key:
             def _hb() -> None:
                 res = self.license_client.verify(self.config.license_key)
                 self.license_info = res
-                if not res.ok:
-                    self.root.after(0, lambda m=res.message: self._on_license_revoked(m))
+                self._refresh_license_banner()
+                if not res.ok or res.is_expired_now():
+                    reason = "License หมดอายุแล้ว กรุณาต่ออายุ" if (res.ok and res.is_expired_now()) else res.message
+                    self.root.after(0, lambda m=reason: self._on_license_revoked(m))
                 elif res.latest_release and is_newer_version(res.latest_release.version):
                     rel = res.latest_release
                     self.log(
@@ -1282,9 +1551,10 @@ class RobloxRejoinerApp:
 
     def _on_license_revoked(self, reason: str) -> None:
         self.stop_work()
+        self._refresh_license_banner()
         self.log(f"⛔ License ไม่สามารถใช้งานต่อได้: {reason}", "error")
         messagebox.showerror("License หมดอายุหรือถูกระงับ", reason)
-        self.open_license_dialog(force_modal=True)
+        self.open_license_dialog(force_modal=False)
 
     def open_license_dialog(self, force_modal: bool = False) -> None:
         """Dialog to enter/verify License Key, inspect HWID, and check GitHub Releases updates."""
@@ -1349,10 +1619,13 @@ class RobloxRejoinerApp:
             key = v_key.get().strip().upper()
             self.config.license_api_url = url
             self.config.license_key = key
+            self.var_license_key.set(key)
             self.license_client = LicenseClient(url)
             save_config(self.config)
 
             if not url:
+                self.license_info = LicenseVerifyResult(ok=True, message="Local Dev Mode")
+                self._refresh_license_banner()
                 lbl_msg.configure(text="บันทึกแล้ว (โหมดใช้งานในเครื่อง — ยังไม่ได้เชื่อม Server URL)", fg=ACCENT_GREEN_HOVER)
                 if not force_modal:
                     dlg.after(800, dlg.destroy)
@@ -1363,19 +1636,21 @@ class RobloxRejoinerApp:
             def _worker() -> None:
                 res = self.license_client.verify(key)
                 self.license_info = res
+                self._refresh_license_banner()
 
                 def _done() -> None:
                     if not dlg.winfo_exists():
                         return
-                    if res.ok:
+                    if res.ok and not res.is_expired_now():
+                        exp_str = res.format_expiry_local()
                         update_note = ""
                         if res.latest_release and is_newer_version(res.latest_release.version):
                             update_note = f"\n🆕 มีเวอร์ชันใหม่ v{res.latest_release.version} พร้อมดาวน์โหลด!"
                         lbl_msg.configure(
-                            text=f"✅ ยืนยันสำเร็จ! เหลือวันใช้งานอีก {res.days_left} วัน{update_note}",
+                            text=f"✅ ยืนยันสำเร็จ! เหลือวันใช้งานอีก {res.days_left} วัน (หมดอายุ: {exp_str}){update_note}",
                             fg=ACCENT_GREEN_HOVER,
                         )
-                        self.log(f"✅ ตรวจสอบ License สำเร็จ (เหลือ {res.days_left} วัน)", "success")
+                        self.log(f"✅ ตรวจสอบ License สำเร็จ (เหลือ {res.days_left} วัน | หมดอายุ: {exp_str})", "success")
                         if res.latest_release and is_newer_version(res.latest_release.version):
                             if messagebox.askyesno(
                                 "พบเวอร์ชันใหม่",
@@ -1386,7 +1661,8 @@ class RobloxRejoinerApp:
                                 webbrowser.open(res.latest_release.download_url)
                         dlg.after(900, dlg.destroy)
                     else:
-                        lbl_msg.configure(text=f"❌ {res.message}", fg=ACCENT_RED_HOVER)
+                        msg = "License หมดอายุแล้ว กรุณาต่ออายุ" if (res.ok and res.is_expired_now()) else res.message
+                        lbl_msg.configure(text=f"❌ {msg}", fg=ACCENT_RED_HOVER)
 
                 self.root.after(0, _done)
 
@@ -1586,12 +1862,168 @@ class RobloxRejoinerApp:
 
     def apply_ultra_low_10_mode(self) -> None:
         ok, msg = self.monitor.apply_lowest_graphics_settings(fps_cap=15, mute_audio=True)
-        self.log(msg, "success" if ok else "error")
+        self.log(f"🚀 [โหมด 100 จอ] {msg}", "success" if ok else "error")
         self.var_auto_trim_ram.set(True)
         self.var_auto_resize.set(True)
         self.var_res_preset.set("480x360")
         self._save_current_config()
         self.trim_ram_now()
+
+    def open_max_windows_calculator(self) -> None:
+        """Analyze PC hardware (RAM, Pagefile, CPU, GPU VRAM) and estimate max Roblox windows."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("คำนวณจำนวนหน้าจอ Roblox ที่เปิดได้สูงสุด")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 600, 515
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text="📊 คำนวณจำนวนหน้าจอ Roblox ที่เครื่องนี้เปิดได้สูงสุด",
+            font=("Segoe UI", 12, "bold"),
+            fg="#A29BFE",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+
+        tk.Label(
+            body,
+            text="วิเคราะห์จากสเปคเครื่องจริง (RAM, Pagefile, CPU, การ์ดจอ VRAM) แบบเรียลไทม์",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(2, 10))
+
+        # Hardware spec box
+        spec_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        spec_box.pack(fill="x", pady=(0, 10))
+        lbl_specs = tk.Label(
+            spec_box,
+            text="กำลังสแกนสเปคเครื่อง...",
+            font=("Consolas", 9),
+            fg=FG_TEXT,
+            bg=BG_MAIN,
+            justify="left",
+            anchor="w",
+        )
+        lbl_specs.pack(fill="x", padx=12, pady=10)
+
+        # 3-column result cards
+        cards = tk.Frame(body, bg=BG_CARD)
+        cards.pack(fill="x", pady=(0, 10))
+        cards.grid_columnconfigure(0, weight=1, uniform="calc")
+        cards.grid_columnconfigure(1, weight=1, uniform="calc")
+        cards.grid_columnconfigure(2, weight=1, uniform="calc")
+
+        def _make_card(col: int, title: str, subtitle: str, accent: str) -> tk.Label:
+            c = tk.Frame(cards, bg=BG_MAIN, highlightbackground=accent, highlightthickness=1)
+            c.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 0 if col == 2 else 5))
+            tk.Label(c, text=title, font=("Segoe UI", 9, "bold"), fg=accent, bg=BG_MAIN).pack(pady=(10, 2))
+            lbl_num = tk.Label(c, text="-- จอ", font=("Segoe UI", 20, "bold"), fg=FG_TEXT, bg=BG_MAIN)
+            lbl_num.pack(pady=2)
+            tk.Label(
+                c, text=subtitle, font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN, wraplength=155, justify="center"
+            ).pack(padx=6, pady=(0, 10))
+            return lbl_num
+
+        lbl_normal = _make_card(0, "โหมดปกติ", "กราฟิกปกติ\nเปิดหน้าต่างไว้", ACCENT_BLUE_HOVER)
+        lbl_low = _make_card(1, "โหมด 100 จอ", "Lv1 + 15FPS + ปิดเสียง\n+ ล้าง RAM อัตโนมัติ", ACCENT_GREEN_HOVER)
+        lbl_ultra = _make_card(2, "โหมดสูงสุด", "โหมด 100 จอ +\nพับจอ + Pagefile", "#A29BFE")
+
+        # Bottleneck & Recommendations
+        rec_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        rec_box.pack(fill="both", expand=True, pady=(0, 10))
+        lbl_rec = tk.Label(
+            rec_box,
+            text="",
+            font=("Segoe UI", 9),
+            fg=FG_TEXT,
+            bg=BG_MAIN,
+            justify="left",
+            anchor="nw",
+            wraplength=540,
+        )
+        lbl_rec.pack(fill="both", expand=True, padx=12, pady=10)
+
+        def _populate() -> None:
+            rep = self.monitor.get_hardware_capacity_report()
+            vram_txt = f"{rep['gpu_vram_gb']} GB VRAM" if rep["gpu_vram_gb"] > 0 else "Shared VRAM"
+            live_line = (
+                f"\nRoblox ที่เปิดอยู่ตอนนี้ : {rep['live_roblox_count']} จอ (เฉลี่ย ~{int(rep['avg_roblox_mb'])} MB/จอ)"
+                if rep["live_roblox_count"] > 0
+                else "\nRoblox ที่เปิดอยู่ตอนนี้ : 0 จอ"
+            )
+            spec_text = (
+                f"CPU                : {rep['cpu_name']} ({rep['cpu_threads']} Threads)\n"
+                f"RAM จริง           : {rep['total_ram_gb']} GB (ใช้ไป {rep['used_ram_gb']} GB / {rep['ram_pct']}% | ว่าง {rep['avail_ram_gb']} GB)\n"
+                f"Pagefile / Commit  : Pagefile ~{rep['pagefile_gb']} GB (รวม Commit {rep['total_commit_gb']} GB | ว่าง {rep['avail_commit_gb']} GB)\n"
+                f"การ์ดจอ (GPU)      : {rep['gpu_name']} ({vram_txt})"
+                f"{live_line}"
+            )
+            lbl_specs.configure(text=spec_text)
+            lbl_normal.configure(text=f"{rep['normal_max']} จอ")
+            lbl_low.configure(text=f"{rep['low_mode_max']} จอ")
+            lbl_ultra.configure(text=f"{rep['ultra_max']} จอ")
+
+            lim = rep["limits_detail"]
+            rec_lines = [
+                f"⚡ คอขวดหลักของเครื่องนี้: {rep['bottleneck']}",
+                f"   (เพดานแยกตามชิ้นส่วน — RAM: {lim['ram']} จอ | Pagefile: {lim['commit']} จอ | VRAM: {lim['vram']} จอ | CPU: {lim['cpu']} จอ)",
+                "",
+                "💡 คำแนะนำ:",
+            ] + [f"• {r}" for r in rep["recommendations"]]
+            lbl_rec.configure(text="\n".join(rec_lines))
+
+            self.log(
+                f"📊 คำนวณจอสูงสุด: โหมดปกติ {rep['normal_max']} จอ | โหมด 100 จอ {rep['low_mode_max']} จอ | โหมดสูงสุด (+พับจอ) {rep['ultra_max']} จอ (คอขวด: {rep['bottleneck']})",
+                "info",
+            )
+
+        btn_row = tk.Frame(body, bg=BG_CARD)
+        btn_row.pack(fill="x")
+
+        def _apply_max_mode() -> None:
+            self.var_auto_minimize.set(True)
+            self.apply_ultra_low_10_mode()
+            dlg.destroy()
+
+        self._make_btn(
+            btn_row,
+            "เปิดใช้โหมด 100 จอ + พับจออัตโนมัติ",
+            _apply_max_mode,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            padx=12,
+            pady=6,
+        ).pack(side="left")
+        self._make_btn(
+            btn_row,
+            "คำนวณใหม่",
+            _populate,
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
+            padx=12,
+            pady=6,
+        ).pack(side="left", padx=(8, 0))
+        self._make_btn(
+            btn_row,
+            "ปิด",
+            dlg.destroy,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            padx=14,
+            pady=6,
+        ).pack(side="right")
+
+        _populate()
 
     def trim_ram_now(self) -> None:
         def _worker() -> None:
@@ -1782,6 +2214,8 @@ class RobloxRejoinerApp:
         self._render_account_list()
         self._update_selected_counter()
         self.log(f"โหลดรายชื่อจาก Roblox Account Manager สำเร็จ ({len(accounts)} ไอดี)", "success")
+        # Immediately detect status of any Roblox windows that are already running
+        self._detect_running_statuses_async(log_summary=True)
 
     def _render_account_list(self, error_msg: str = "") -> None:
         for child in self.acc_list_frame.winfo_children():
@@ -1921,13 +2355,18 @@ class RobloxRejoinerApp:
                 return u
         return None
 
-    def _sync_all_states_by_userid(self) -> None:
+    def _sync_all_states_by_userid(self, reset_missing_to_idle: bool = False) -> tuple[int, int, int]:
         """
         Match every live Roblox game window to its true owner Username by exact UserID.
-        Prevents any late-starting window from ever being attributed to the wrong account.
+        Prevents any late-starting window from ever being attributed to the wrong account,
+        and automatically detects already-running Roblox windows on startup or while idle.
+        Returns (online_count, verify_count, disconnected_count).
         """
+        online_count = 0
+        verify_count = 0
+        disc_count = 0
         if not self.config.username_userids:
-            return
+            return (0, 0, 0)
         live = self.monitor.list_game_processes_with_userids(refresh_metadata=True)
         uid_to_procs: Dict[str, List] = {}
         for p in live:
@@ -1936,34 +2375,56 @@ class RobloxRejoinerApp:
 
         for username, known_uid in list(self.config.username_userids.items()):
             procs = uid_to_procs.get(known_uid)
-            if not procs:
-                continue
             st = self.tracked_states.setdefault(username, AccountMonitorState(username=username, userid=known_uid))
             st.userid = known_uid
-            # If current tracked PID is already one of this user's live windows, keep it
-            if st.pid and any(p.pid == st.pid for p in procs):
+
+            if not procs:
+                if reset_missing_to_idle and (st.pid is not None or st.status != "idle"):
+                    if st.pid is None or not self.monitor.is_pid_alive(st.pid):
+                        st.pid = None
+                        st.log_path = None
+                        st.awaiting_verification = False
+                        st.status = "idle"
+                        st.status_detail = "พร้อม"
+                        self._update_account_badge(username, "idle", "พร้อม")
                 continue
-            # Otherwise bind to the newest live window of this exact UserID
-            chosen = procs[-1]
+
+            # If current tracked PID is already one of this user's live windows, keep it; else take newest
+            chosen = next((p for p in procs if p.pid == st.pid), None) or procs[-1]
+            rebound = chosen.pid != st.pid
             st.pid = chosen.pid
             st.log_path = chosen.log_path
-            st.log_offset = (
-                chosen.log_path.stat().st_size
-                if (chosen.log_path and chosen.log_path.is_file())
-                else 0
-            )
-            st.awaiting_verification = self.monitor.is_log_awaiting_security(chosen.log_path)
-            st.verification_notified = False
-            st.pending_disconnect_at = None
-            st.hung_since = None
-            if st.awaiting_verification:
+            if rebound:
+                st.log_offset = (
+                    chosen.log_path.stat().st_size
+                    if (chosen.log_path and chosen.log_path.is_file())
+                    else 0
+                )
+                st.verification_notified = False
+                st.pending_disconnect_at = None
+                st.hung_since = None
+
+            if self.monitor.is_log_awaiting_security(chosen.log_path):
+                st.awaiting_verification = True
                 st.status = "verify"
                 st.status_detail = "รอกดยืนยัน Security"
                 self._update_account_badge(username, "verify", st.status_detail)
+                verify_count += 1
             else:
-                st.status = "online"
-                st.status_detail = f"ออนไลน์ (PID {chosen.pid})"
-                self._update_account_badge(username, "online", st.status_detail)
+                st.awaiting_verification = False
+                is_disc, _reason = self.monitor.is_log_disconnected(chosen.log_path)
+                if is_disc:
+                    st.status = "disconnected"
+                    st.status_detail = f"หลุดจากเกม (PID {chosen.pid})"
+                    self._update_account_badge(username, "disconnected", st.status_detail)
+                    disc_count += 1
+                else:
+                    st.status = "online"
+                    st.status_detail = f"ออนไลน์ (PID {chosen.pid})"
+                    self._update_account_badge(username, "online", st.status_detail)
+                    online_count += 1
+
+        return (online_count, verify_count, disc_count)
 
     def _close_old_for_account(self, username: str, cfg: AppConfig, force_pid: bool = False) -> None:
         """Close old Roblox window(s) for a specific account by tracked PID AND by matching UserID."""
@@ -2156,6 +2617,8 @@ class RobloxRejoinerApp:
     def run_single_account(self, username: str) -> None:
         if self.is_running:
             return
+        if not self._ensure_valid_license_for_run():
+            return
         try:
             cfg = self._read_settings_from_ui()
         except ValueError as exc:
@@ -2203,6 +2666,8 @@ class RobloxRejoinerApp:
 
     def start_work(self, mode: str) -> None:
         if self.is_running:
+            return
+        if not self._ensure_valid_license_for_run():
             return
 
         try:
@@ -2508,24 +2973,43 @@ class RobloxRejoinerApp:
                         None,
                     )
                 if matched_proc:
-                    used_pids.add(matched_proc.pid)
-                    st.pid = matched_proc.pid
-                    st.log_path = matched_proc.log_path
-                    if matched_proc.userid:
-                        self._remember_userid(u, matched_proc.userid)
-                    st.log_offset = (
-                        matched_proc.log_path.stat().st_size
-                        if (matched_proc.log_path and matched_proc.log_path.is_file())
-                        else 0
-                    )
-                    st.launched_at = time.monotonic() - 30.0
-                    st.pending_disconnect_at = None
-                    st.hung_since = None
-                    st.status = "online"
-                    st.status_detail = f"ออนไลน์ (PID {matched_proc.pid})"
-                    self._update_account_badge(u, "online", st.status_detail)
-                    already_online.append(u)
-                    self.log(f"[{u}] พบหน้าต่างออนไลน์อยู่แล้ว (PID {matched_proc.pid}) — ผูกเฝ้าระวังทันทีโดยไม่เปิดซ้ำ", "info")
+                    is_already_disc, disc_snip = self.monitor.is_log_disconnected(matched_proc.log_path)
+                    if is_already_disc:
+                        st.pid = matched_proc.pid
+                        st.log_path = matched_proc.log_path
+                        if matched_proc.userid:
+                            self._remember_userid(u, matched_proc.userid)
+                        st.status = "disconnected"
+                        st.status_detail = f"หลุดจากเกม (PID {matched_proc.pid})"
+                        self._update_account_badge(u, "disconnected", st.status_detail)
+                        self.log(f"[{u}] พบหน้าต่างเดิมหลุดค้างอยู่ (PID {matched_proc.pid}: {disc_snip}) — จะปิดและ Rejoin ใหม่", "warn")
+                        need_launch.append(u)
+                    else:
+                        used_pids.add(matched_proc.pid)
+                        st.pid = matched_proc.pid
+                        st.log_path = matched_proc.log_path
+                        if matched_proc.userid:
+                            self._remember_userid(u, matched_proc.userid)
+                        st.log_offset = (
+                            matched_proc.log_path.stat().st_size
+                            if (matched_proc.log_path and matched_proc.log_path.is_file())
+                            else 0
+                        )
+                        st.launched_at = time.monotonic() - 30.0
+                        st.pending_disconnect_at = None
+                        st.hung_since = None
+                        if self.monitor.is_log_awaiting_security(matched_proc.log_path):
+                            st.awaiting_verification = True
+                            st.status = "verify"
+                            st.status_detail = "รอกดยืนยัน Security"
+                            self._update_account_badge(u, "verify", st.status_detail)
+                        else:
+                            st.awaiting_verification = False
+                            st.status = "online"
+                            st.status_detail = f"ออนไลน์ (PID {matched_proc.pid})"
+                            self._update_account_badge(u, "online", st.status_detail)
+                        already_online.append(u)
+                        self.log(f"[{u}] พบหน้าต่างออนไลน์อยู่แล้ว (PID {matched_proc.pid}) — ผูกเฝ้าระวังทันทีโดยไม่เปิดซ้ำ", "info")
                 else:
                     need_launch.append(u)
 
@@ -2808,15 +3292,9 @@ def main() -> None:
     try:
         root = tk.Tk()
         app_inst = RobloxRejoinerApp(root)
-        # If built with an enforced License Server URL, verify License Key on startup
+        # Non-blocking startup License Key & expiry verification
         if app_inst.license_client.is_enforced:
-            res = app_inst.license_client.verify(app_inst.config.license_key)
-            app_inst.license_info = res
-            if not res.ok:
-                root.after(200, lambda: app_inst.open_license_dialog(force_modal=True))
-            elif res.latest_release and is_newer_version(res.latest_release.version):
-                rel = res.latest_release
-                app_inst.log(f"🆕 พบเวอร์ชันใหม่ v{rel.version} พร้อมอัปเดต!", "warn")
+            root.after(250, lambda: app_inst._verify_license_async(prompt_if_invalid=True))
         root.mainloop()
     except Exception:
         err_text = traceback.format_exc()

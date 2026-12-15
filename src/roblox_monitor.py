@@ -1387,24 +1387,24 @@ class RobloxMonitor:
         usable_vram = max(0.5, gpu_vram_gb - 0.5) if gpu_vram_gb > 0 else 2.0
 
         # Mode 1: Normal (default graphics, windows open)
-        n_ram = int(usable_phys / 1.10)
-        n_commit = int(usable_commit / 1.30)
-        n_vram = int(usable_vram / 0.25)
-        n_cpu = int(cpu_threads * 0.9)
+        n_ram = int(usable_phys / 1.25)
+        n_commit = int(usable_commit / 1.50)
+        n_vram = int(usable_vram / 0.28)
+        n_cpu = int(cpu_threads * 0.8)
         normal_max = max(1, min(100, n_ram, n_commit, n_vram, n_cpu))
 
         # Mode 2: 100-Window Mode (Lv1 + 15 FPS + Mute + Auto Trim RAM, windows visible)
-        l_ram = int(usable_phys / 0.65)
-        l_commit = int(usable_commit / 0.95)
-        l_vram = int(usable_vram / 0.14)
-        l_cpu = int(cpu_threads * 1.35)
+        l_ram = int(usable_phys / 0.78)
+        l_commit = int(usable_commit / 1.30)
+        l_vram = int(usable_vram / 0.16)
+        l_cpu = int(cpu_threads * 1.25)
         low_mode_max = max(normal_max, min(100, l_ram, l_commit, l_vram, l_cpu))
 
         # Mode 3: Ultra Max (100-Window Mode + Minimize to Taskbar + Pagefile)
-        u_ram = int(usable_phys / 0.42)
-        u_commit = int(usable_commit / 0.92)
-        u_vram = int(usable_vram / 0.06) if gpu_vram_gb > 0 else 100
-        u_cpu = int(cpu_threads * 1.65)
+        u_ram = int(usable_phys / 0.58)
+        u_commit = int(usable_commit / 1.15)
+        u_vram = int(usable_vram / 0.08) if gpu_vram_gb > 0 else 100
+        u_cpu = int(cpu_threads * 1.60)
         ultra_max = max(low_mode_max, min(100, u_ram, u_commit, u_vram, u_cpu))
 
         # Determine primary bottleneck for Ultra Max mode

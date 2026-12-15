@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { CheckCircle2 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
 
@@ -36,12 +35,10 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
   const [displayName, setDisplayName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [pendingConfirmEmail, setPendingConfirmEmail] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setPendingConfirmEmail(null);
     setLoading(true);
     try {
       const cleanEmail = email.trim().toLowerCase();
@@ -52,60 +49,33 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
           return;
         }
 
-        // 1. Check duplicate username / email before creating account
-        const checkRes = await fetch("/api/auth/check-availability", {
+        // Create already-confirmed user on server (no email verification needed) + duplicate check
+        const regRes = await fetch("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: cleanEmail, username: cleanUsername }),
+          body: JSON.stringify({
+            username: cleanUsername,
+            email: cleanEmail,
+            password,
+          }),
         });
-        const checkData = (await checkRes.json().catch(() => ({}))) as {
+        const regData = (await regRes.json().catch(() => ({}))) as {
           ok?: boolean;
-          available?: boolean;
-          message?: string;
           error?: string;
         };
-        if (!checkRes.ok) {
-          throw new Error(checkData.error || "ไม่สามารถตรวจสอบชื่อผู้ใช้และอีเมลได้");
-        }
-        if (checkData.available === false) {
-          setError(checkData.message || "ชื่อผู้ใช้หรืออีเมลนี้ถูกใช้งานแล้ว");
-          return;
+        if (!regRes.ok || !regData.ok) {
+          throw new Error(regData.error || "สมัครสมาชิกไม่สำเร็จ");
         }
 
-        const { data, error: err } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password,
-          options: {
-            data: { display_name: cleanUsername },
-          },
-        });
-        if (err) throw err;
-
-        // Supabase returns empty identities when email already exists and Confirm Email is ON
-        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-          setError(`อีเมล "${cleanEmail}" ถูกสมัครใช้งานแล้ว กรุณาเข้าสู่ระบบหรือใช้อีเมลอื่น`);
-          return;
-        }
-
-        // If session returned immediately, or try immediate signIn when Confirm Email is OFF
-        if (data.session) {
-          await onSuccess();
-          navigate("dashboard");
-          return;
-        }
-
-        const signIn = await supabase.auth.signInWithPassword({
+        // Auto-login immediately right after registration!
+        const { error: signInErr } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
           password,
         });
-        if (!signIn.error && signIn.data.session) {
-          await onSuccess();
-          navigate("dashboard");
-          return;
-        }
-
-        // Supabase still requires email confirmation -> hide signup form cleanly
-        setPendingConfirmEmail(cleanEmail);
+        if (signInErr) throw signInErr;
+        await onSuccess();
+        navigate("dashboard");
+        return;
       } else {
         const { error: err } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
@@ -120,32 +90,6 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
     } finally {
       setLoading(false);
     }
-  }
-
-  if (pendingConfirmEmail) {
-    return (
-      <div className="mx-auto max-w-md px-4 py-14">
-        <div className="rounded-2xl border border-emerald-500/40 bg-[#151922] p-7 text-center shadow-2xl">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
-            <CheckCircle2 className="h-7 w-7" />
-          </div>
-          <h1 className="mt-4 text-xl font-bold text-white">สมัครสมาชิกสำเร็จ!</h1>
-          <p className="mt-2 text-sm text-slate-300">
-            ระบบได้ส่งลิงก์ยืนยันไปยัง <strong className="text-cyan-300">{pendingConfirmEmail}</strong> แล้ว
-            กรุณากดยืนยันในอีเมลแล้วเข้าสู่ระบบได้เลยครับ
-          </p>
-          <button
-            onClick={() => {
-              setPendingConfirmEmail(null);
-              navigate("login");
-            }}
-            className="mt-6 w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white transition hover:bg-blue-500 cursor-pointer"
-          >
-            ไปหน้าเข้าสู่ระบบ
-          </button>
-        </div>
-      </div>
-    );
   }
 
   return (
