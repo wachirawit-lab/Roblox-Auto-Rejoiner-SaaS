@@ -1,6 +1,6 @@
 import { hmacSha256Hex } from "../_shared/crypto";
 import { SupabaseAdmin } from "../_shared/supabaseAdmin";
-import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
 
 interface LicenseRow {
   id: string;
@@ -84,9 +84,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const serverTime = Math.floor(now / 1000);
     const sigPayload = `${lic.license_key}|${boundHwid}|${lic.expires_at}|${serverTime}`;
-    const signature = env.LICENSE_HMAC_SECRET
-      ? await hmacSha256Hex(env.LICENSE_HMAC_SECRET, sigPayload)
-      : "";
+    const hmacSecret = getCfg(env).hmacSecret;
+    const signature = hmacSecret ? await hmacSha256Hex(hmacSecret, sigPayload) : "";
 
     return jsonResponse({
       ok: true,

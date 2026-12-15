@@ -78,7 +78,7 @@ export function App() {
       {!isSupabaseConfigured && (
         <div className="mx-auto max-w-5xl px-4 pt-4">
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-            โหมดพรีวิว: กรุณาตั้งค่า <code>VITE_SUPABASE_URL</code> และ <code>VITE_SUPABASE_ANON_KEY</code> ใน Cloudflare Pages Environment Variables
+            โหมดพรีวิว: กรุณาตั้งค่า <code>VITE_SB_URL</code> และ <code>VITE_SB_KEY</code> ใน Cloudflare Build variables
           </div>
         </div>
       )}

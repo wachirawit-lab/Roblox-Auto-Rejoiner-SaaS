@@ -1,6 +1,6 @@
 import { requireAuth } from "../_shared/auth";
 import { generateLicenseKey } from "../_shared/crypto";
-import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
 
 interface PaymentWithPlan {
   id: string;
@@ -65,9 +65,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (auth instanceof Response) return auth;
     const { user, db } = auth;
 
-    if (!env.SLIPOK_BRANCH_ID || !env.SLIPOK_API_KEY) {
+    const cfg = getCfg(env);
+    if (!cfg.slipokBranch || !cfg.slipokKey) {
       return errorResponse(
-        "ระบบยังไม่ได้ตั้งค่า SLIPOK_BRANCH_ID หรือ SLIPOK_API_KEY บน Cloudflare",
+        "ระบบยังไม่ได้ตั้งค่า SLIPOK_BRANCH หรือ SLIPOK_KEY บน Cloudflare",
         500
       );
     }
@@ -106,11 +107,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     slipForm.append("amount", String(payment.amount_thb));
 
     const slipRes = await fetch(
-      `https://api.slipok.com/api/line/apikey/${encodeURIComponent(env.SLIPOK_BRANCH_ID)}`,
+      `https://api.slipok.com/api/line/apikey/${encodeURIComponent(cfg.slipokBranch)}`,
       {
         method: "POST",
         headers: {
-          "x-authorization": env.SLIPOK_API_KEY,
+          "x-authorization": cfg.slipokKey,
         },
         body: slipForm,
       }
@@ -147,7 +148,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     // 4. Verify receiver matches configured PromptPay / bank account digits
-    const matchDigits = env.PROMPTPAY_MATCH_DIGITS || (env.PROMPTPAY_ID || "").slice(-4);
+    const matchDigits = cfg.promptpayMatch || cfg.promptpayId.slice(-4);
     if (matchDigits && !receiverMatches(sData, matchDigits)) {
       const reason = "บัญชีผู้รับเงินในสลิปไม่ตรงกับบัญชีของร้าน";
       await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {

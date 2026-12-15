@@ -1,5 +1,5 @@
 import { requireAuth } from "../_shared/auth";
-import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   try {
@@ -33,7 +33,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       payments,
       plans,
       latest_release: releases[0] || null,
-      hwid_cooldown_days: Number(env.HWID_RESET_COOLDOWN_DAYS || "7"),
+      hwid_cooldown_days: getCfg(env).hwidDays,
     });
   } catch (err) {
     return errorResponse(`โหลดข้อมูลสมาชิกไม่สำเร็จ: ${(err as Error).message}`, 500);

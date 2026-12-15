@@ -1,4 +1,4 @@
-import type { Env } from "./types";
+import { getCfg, type Env } from "./types";
 
 /**
  * Lightweight, 100% Workers-native Supabase PostgREST + Auth REST client using Service Role key.
@@ -8,8 +8,9 @@ export class SupabaseAdmin {
   private readonly serviceKey: string;
 
   constructor(env: Env) {
-    this.baseUrl = env.SUPABASE_URL.replace(/\/+$/, "");
-    this.serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+    const cfg = getCfg(env);
+    this.baseUrl = cfg.supabaseUrl;
+    this.serviceKey = cfg.supabaseSecretKey;
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {

@@ -1,5 +1,5 @@
 import { requireAuth } from "../_shared/auth";
-import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
 
 interface LicenseRow {
   id: string;
@@ -28,7 +28,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return errorResponse("License Key ของคุณยังไม่ได้ผูกกับเครื่องใดๆ", 400);
     }
 
-    const cooldownDays = Math.max(0, Number(env.HWID_RESET_COOLDOWN_DAYS || "7"));
+    const cooldownDays = getCfg(env).hwidDays;
     if (lic.last_hwid_reset_at && cooldownDays > 0) {
       const elapsedMs = Date.now() - new Date(lic.last_hwid_reset_at).getTime();
       const cooldownMs = cooldownDays * 24 * 60 * 60 * 1000;

@@ -1,5 +1,5 @@
 import { requireAuth } from "../_shared/auth";
-import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
 
 interface PlanRow {
   id: string;
@@ -15,8 +15,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (auth instanceof Response) return auth;
     const { user, db } = auth;
 
-    if (!env.PROMPTPAY_ID) {
-      return errorResponse("ระบบยังไม่ได้ตั้งค่า PROMPTPAY_ID บน Cloudflare Environment", 500);
+    const cfg = getCfg(env);
+    if (!cfg.promptpayId) {
+      return errorResponse("ระบบยังไม่ได้ตั้งค่า PP_ID (เบอร์พร้อมเพย์) บน Cloudflare Environment", 500);
     }
 
     const body = (await request.json()) as { plan_id?: string };
@@ -51,8 +52,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       amount_thb: plan.price_thb,
       plan_name: plan.name,
       duration_days: plan.duration_days,
-      promptpay_id: env.PROMPTPAY_ID,
-      receiver_name: env.PROMPTPAY_RECEIVER_NAME || "ผู้รับเงิน",
+      promptpay_id: cfg.promptpayId,
+      receiver_name: cfg.promptpayName,
     });
   } catch (err) {
     return errorResponse(`สร้างรายการชำระเงินไม่สำเร็จ: ${(err as Error).message}`, 500);

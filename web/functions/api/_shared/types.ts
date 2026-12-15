@@ -1,13 +1,41 @@
 export interface Env {
-  SUPABASE_URL: string;
-  SUPABASE_SERVICE_ROLE_KEY: string;
+  // Short names (recommended for Cloudflare UI) + long-name fallbacks
+  SB_URL?: string;
+  SB_SECRET_KEY?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+
+  SLIPOK_BRANCH?: string;
+  SLIPOK_KEY?: string;
   SLIPOK_BRANCH_ID?: string;
   SLIPOK_API_KEY?: string;
+
+  PP_ID?: string;
+  PP_NAME?: string;
+  PP_MATCH?: string;
   PROMPTPAY_ID?: string;
   PROMPTPAY_RECEIVER_NAME?: string;
   PROMPTPAY_MATCH_DIGITS?: string;
+
+  HMAC_SECRET?: string;
   LICENSE_HMAC_SECRET?: string;
+
+  HWID_DAYS?: string;
   HWID_RESET_COOLDOWN_DAYS?: string;
+}
+
+export function getCfg(env: Env) {
+  return {
+    supabaseUrl: (env.SB_URL || env.SUPABASE_URL || "").trim().replace(/\/+$/, ""),
+    supabaseSecretKey: (env.SB_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim(),
+    slipokBranch: (env.SLIPOK_BRANCH || env.SLIPOK_BRANCH_ID || "").trim(),
+    slipokKey: (env.SLIPOK_KEY || env.SLIPOK_API_KEY || "").trim(),
+    promptpayId: (env.PP_ID || env.PROMPTPAY_ID || "").trim(),
+    promptpayName: (env.PP_NAME || env.PROMPTPAY_RECEIVER_NAME || "ผู้รับเงิน").trim(),
+    promptpayMatch: (env.PP_MATCH || env.PROMPTPAY_MATCH_DIGITS || "").trim(),
+    hmacSecret: (env.HMAC_SECRET || env.LICENSE_HMAC_SECRET || "").trim(),
+    hwidDays: Math.max(0, Number(env.HWID_DAYS || env.HWID_RESET_COOLDOWN_DAYS || "7")),
+  };
 }
 
 export interface AuthUser {
