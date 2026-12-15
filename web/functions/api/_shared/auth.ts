@@ -1,6 +1,12 @@
 import { SupabaseAdmin } from "./supabaseAdmin";
 import { errorResponse, type AuthUser, type Env } from "./types";
 
+const FIXED_ADMIN_EMAIL = "wachirawit.kru@gmail.com";
+
+export function isFixedAdminEmail(email: string | null | undefined): boolean {
+  return (email || "").trim().toLowerCase() === FIXED_ADMIN_EMAIL;
+}
+
 export async function requireAuth(
   request: Request,
   env: Env
@@ -17,6 +23,8 @@ export async function requireAuth(
     return errorResponse("เซสชันหมดอายุหรือไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่", 401);
   }
 
+  const expectedRole: "admin" | "user" = isFixedAdminEmail(authInfo.email) ? "admin" : "user";
+
   let profiles = await db.select<AuthUser>(
     "profiles",
     `id=eq.${encodeURIComponent(authInfo.id)}&select=id,email,display_name,role,is_banned`
@@ -28,11 +36,18 @@ export async function requireAuth(
       id: authInfo.id,
       email: authInfo.email,
       display_name: authInfo.email.split("@")[0],
-      role: "user",
+      role: expectedRole,
     });
   }
 
   const profile = profiles[0];
+  if (profile.role !== expectedRole) {
+    await db.update("profiles", `id=eq.${encodeURIComponent(profile.id)}`, {
+      role: expectedRole,
+    });
+    profile.role = expectedRole;
+  }
+
   if (profile.is_banned) {
     return errorResponse("บัญชีของคุณถูกระงับการใช้งาน กรุณาติดต่อแอดมิน", 403);
   }
@@ -46,7 +61,7 @@ export async function requireAdmin(
 ): Promise<{ user: AuthUser; db: SupabaseAdmin } | Response> {
   const res = await requireAuth(request, env);
   if (res instanceof Response) return res;
-  if (res.user.role !== "admin") {
+  if (!isFixedAdminEmail(res.user.email) || res.user.role !== "admin") {
     return errorResponse("เฉพาะผู้ดูแลระบบ (Admin) เท่านั้น", 403);
   }
   return res;

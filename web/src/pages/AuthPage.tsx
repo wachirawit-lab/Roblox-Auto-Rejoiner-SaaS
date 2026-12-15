@@ -9,6 +9,27 @@ interface AuthPageProps {
   onSuccess: () => Promise<void> | void;
 }
 
+function translateAuthError(raw: string): string {
+  const msg = raw || "";
+  const lower = msg.toLowerCase();
+  if (lower.includes("user already registered") || lower.includes("already exists")) {
+    return "อีเมลนี้ถูกสมัครใช้งานแล้ว กรุณาเข้าสู่ระบบหรือใช้อีเมลอื่น";
+  }
+  if (lower.includes("database error saving new user")) {
+    return "ชื่อผู้ใช้หรืออีเมลนี้ถูกใช้งานแล้ว กรุณาลองใช้ชื่อหรืออีเมลอื่น";
+  }
+  if (lower.includes("invalid login credentials")) {
+    return "อีเมลหรือรหัสผ่านไม่ถูกต้อง";
+  }
+  if (lower.includes("email not confirmed")) {
+    return "กรุณากดยืนยันอีเมลก่อนเข้าสู่ระบบ";
+  }
+  if (lower.includes("password should be at least")) {
+    return "รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร";
+  }
+  return msg || "ดำเนินการไม่สำเร็จ";
+}
+
 export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,16 +44,48 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
     setPendingConfirmEmail(null);
     setLoading(true);
     try {
-      const cleanEmail = email.trim();
+      const cleanEmail = email.trim().toLowerCase();
       if (mode === "register") {
+        const cleanUsername = displayName.trim();
+        if (cleanUsername.length < 2) {
+          setError("กรุณากรอกชื่อผู้ใช้ (Username) อย่างน้อย 2 ตัวอักษร");
+          return;
+        }
+
+        // 1. Check duplicate username / email before creating account
+        const checkRes = await fetch("/api/auth/check-availability", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: cleanEmail, username: cleanUsername }),
+        });
+        const checkData = (await checkRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          available?: boolean;
+          message?: string;
+          error?: string;
+        };
+        if (!checkRes.ok) {
+          throw new Error(checkData.error || "ไม่สามารถตรวจสอบชื่อผู้ใช้และอีเมลได้");
+        }
+        if (checkData.available === false) {
+          setError(checkData.message || "ชื่อผู้ใช้หรืออีเมลนี้ถูกใช้งานแล้ว");
+          return;
+        }
+
         const { data, error: err } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
           options: {
-            data: { display_name: displayName.trim() || cleanEmail.split("@")[0] },
+            data: { display_name: cleanUsername },
           },
         });
         if (err) throw err;
+
+        // Supabase returns empty identities when email already exists and Confirm Email is ON
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setError(`อีเมล "${cleanEmail}" ถูกสมัครใช้งานแล้ว กรุณาเข้าสู่ระบบหรือใช้อีเมลอื่น`);
+          return;
+        }
 
         // If session returned immediately, or try immediate signIn when Confirm Email is OFF
         if (data.session) {
@@ -63,7 +116,7 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
         navigate("dashboard");
       }
     } catch (err) {
-      setError((err as Error).message || "ดำเนินการไม่สำเร็จ");
+      setError(translateAuthError((err as Error).message));
     } finally {
       setLoading(false);
     }
@@ -116,12 +169,17 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {mode === "register" && (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-300">ชื่อที่แสดง</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-300">
+                ชื่อผู้ใช้ (Username)
+              </label>
               <input
                 type="text"
+                required
+                minLength={2}
+                maxLength={32}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="เช่น Wachirawit"
+                placeholder="เช่น wachirawit (ห้ามซ้ำกับผู้อื่น)"
                 className="w-full rounded-xl border border-slate-700 bg-[#0f1219] px-3.5 py-2.5 text-sm text-white outline-none focus:border-blue-500"
               />
             </div>

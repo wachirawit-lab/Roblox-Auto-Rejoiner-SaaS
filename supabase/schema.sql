@@ -15,6 +15,12 @@ create table if not exists public.profiles (
     created_at timestamptz not null default now()
 );
 
+create unique index if not exists idx_profiles_email_lower_unique
+    on public.profiles (lower(trim(email)));
+create unique index if not exists idx_profiles_display_name_lower_unique
+    on public.profiles (lower(trim(display_name)))
+    where trim(display_name) <> '';
+
 -- 2. Subscription Plans
 create table if not exists public.plans (
     id uuid primary key default gen_random_uuid(),
@@ -97,13 +103,20 @@ returns trigger
 language plpgsql
 security definer set search_path = public
 as $$
+declare
+    assigned_role text := 'user';
 begin
+    -- Fixed admin strictly for wachirawit.kru@gmail.com only
+    if lower(coalesce(new.email, '')) = 'wachirawit.kru@gmail.com' then
+        assigned_role := 'admin';
+    end if;
+
     insert into public.profiles (id, email, display_name, role)
     values (
         new.id,
         new.email,
         coalesce(new.raw_user_meta_data ->> 'display_name', split_part(new.email, '@', 1)),
-        'user'
+        assigned_role
     )
     on conflict (id) do nothing;
     return new;
