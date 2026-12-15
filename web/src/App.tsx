@@ -5,11 +5,13 @@ import { ensureSupabaseReady, isSupabaseConfigured, supabase } from "./lib/supab
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { GuidePage } from "./pages/GuidePage";
 import { LandingPage } from "./pages/LandingPage";
 import { TopupPage } from "./pages/TopupPage";
 
 function routeFromPath(): RouteName {
   const p = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (p === "/guide") return "guide";
   if (p === "/login") return "login";
   if (p === "/register") return "register";
   if (p === "/dashboard") return "dashboard";
@@ -100,6 +102,7 @@ export function App() {
       ) : (
         <>
           {route === "home" && <LandingPage navigate={navigate} isLoggedIn={Boolean(userEmail)} />}
+          {route === "guide" && <GuidePage navigate={navigate} isLoggedIn={Boolean(userEmail)} />}
           {route === "login" && <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />}
           {route === "register" && <AuthPage mode="register" navigate={navigate} onSuccess={refreshSession} />}
           {route === "dashboard" &&

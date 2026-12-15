@@ -161,6 +161,10 @@ class RobloxRejoinerApp:
             command=self.open_max_windows_calculator,
         )
         settings_menu.add_command(
+            label="คู่มือการตั้งค่าและการใช้งาน...",
+            command=self.open_user_guide_dialog,
+        )
+        settings_menu.add_command(
             label="คืนค่ากราฟิก Roblox เดิม",
             command=self.restore_graphics_now,
         )
@@ -173,28 +177,65 @@ class RobloxRejoinerApp:
         self.root.configure(menu=menubar)
         self._install_clipboard_bindings()
 
+    def _read_clipboard_text(self) -> str:
+        """Read Unicode text from Windows clipboard reliably (Tkinter + Win32 fallback)."""
+        try:
+            txt = self.root.clipboard_get()
+            if isinstance(txt, str):
+                return txt
+        except Exception:
+            pass
+        try:
+            import ctypes
+
+            CF_UNICODETEXT = 13
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            user32.GetClipboardData.argtypes = [ctypes.c_uint]
+            user32.GetClipboardData.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            if user32.OpenClipboard(None):
+                try:
+                    handle = user32.GetClipboardData(CF_UNICODETEXT)
+                    if handle:
+                        ptr = kernel32.GlobalLock(handle)
+                        if ptr:
+                            try:
+                                return ctypes.wstring_at(ptr)
+                            finally:
+                                kernel32.GlobalUnlock(handle)
+                finally:
+                    user32.CloseClipboard()
+        except Exception:
+            pass
+        return ""
+
     def _install_clipboard_bindings(self) -> None:
         """
         Fix Ctrl+V / Ctrl+C / Ctrl+X / Ctrl+A on Windows Tkinter when keyboard layout
         is switched to Thai (layout-independent VK keycode) + add right-click Paste menu.
         """
+        def _paste_into_entry(w: tk.Entry) -> None:
+            clip = self._read_clipboard_text().replace("\r", "").replace("\n", "")
+            if not clip:
+                return
+            try:
+                if w.selection_present():
+                    w.delete("sel.first", "sel.last")
+            except Exception:
+                pass
+            w.insert("insert", clip)
+
         def _entry_ctrl_key(event: tk.Event) -> Optional[str]:
             w = event.widget
             if not isinstance(w, tk.Entry) or str(w.cget("state")) == "disabled":
                 return None
             kc = getattr(event, "keycode", 0)
             if kc == 86:  # Ctrl+V (Paste)
-                try:
-                    clip = w.clipboard_get()
-                except Exception:
-                    return "break"
-                clip = clip.replace("\r", "").replace("\n", "")
-                try:
-                    if w.selection_present():
-                        w.delete("sel.first", "sel.last")
-                except Exception:
-                    pass
-                w.insert("insert", clip)
+                _paste_into_entry(w)
                 return "break"
             if kc == 65:  # Ctrl+A (Select All)
                 w.select_range(0, "end")
@@ -228,15 +269,6 @@ class RobloxRejoinerApp:
             w.focus_set()
             menu = tk.Menu(self.root, tearoff=0)
 
-            def _do_paste() -> None:
-                try:
-                    clip = w.clipboard_get().replace("\r", "").replace("\n", "")
-                    if w.selection_present():
-                        w.delete("sel.first", "sel.last")
-                    w.insert("insert", clip)
-                except Exception:
-                    pass
-
             def _do_copy() -> None:
                 try:
                     if w.selection_present():
@@ -260,7 +292,7 @@ class RobloxRejoinerApp:
                 w.select_range(0, "end")
                 w.icursor("end")
 
-            menu.add_command(label="วาง (Paste)", command=_do_paste)
+            menu.add_command(label="วาง (Paste)", command=lambda: _paste_into_entry(w))
             menu.add_command(label="คัดลอก (Copy)", command=_do_copy)
             menu.add_command(label="ตัด (Cut)", command=_do_cut)
             menu.add_separator()
@@ -270,7 +302,7 @@ class RobloxRejoinerApp:
             finally:
                 menu.grab_release()
 
-        self.root.bind_class("Entry", "<Control-KeyPress>", _entry_ctrl_key)
+        self.root.bind_all("<Control-KeyPress>", _entry_ctrl_key)
         self.root.bind_class("Entry", "<Button-3>", _entry_context_menu)
 
     def _build_ui(self) -> None:
@@ -321,6 +353,18 @@ class RobloxRejoinerApp:
 
         btn_block = tk.Frame(header, bg=BG_CARD)
         btn_block.pack(side="right", padx=10, pady=8)
+
+        self.btn_user_guide = self._make_btn(
+            btn_block,
+            "คู่มือ",
+            self.open_user_guide_dialog,
+            bg="#1F4A5C",
+            hover="#0EA5E9",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_user_guide.pack(side="left", padx=(0, 5))
 
         self.btn_calc_max = self._make_btn(
             btn_block,
@@ -464,18 +508,15 @@ class RobloxRejoinerApp:
         self.ent_license_key.bind("<Return>", lambda _e: self.verify_license_from_bar())
 
         def _paste_license_bar() -> None:
-            try:
-                clip = self.root.clipboard_get().strip().upper()
-                if clip:
-                    self.var_license_key.set(clip)
-                    self.ent_license_key.focus_set()
-                    self.ent_license_key.icursor("end")
-            except Exception:
-                pass
+            clip = self._read_clipboard_text().strip().upper()
+            if clip:
+                self.var_license_key.set(clip)
+                self.ent_license_key.focus_set()
+                self.ent_license_key.icursor("end")
 
         self._make_btn(
             lic_bar,
-            "วาง",
+            "วาง Key",
             _paste_license_bar,
             bg=BG_INPUT,
             hover=BG_HOVER,
@@ -1745,14 +1786,11 @@ class RobloxRejoinerApp:
         ).pack(side="left", fill="x", expand=True, ipady=3)
 
         def _paste_dialog_key() -> None:
-            try:
-                clip = dlg.clipboard_get().strip().upper()
-                if clip:
-                    v_key.set(clip)
-            except Exception:
-                pass
+            clip = self._read_clipboard_text().strip().upper()
+            if clip:
+                v_key.set(clip)
 
-        self._make_btn(key_row, "วาง", _paste_dialog_key, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8, "bold"), padx=8, pady=3).pack(side="left", padx=(6, 0))
+        self._make_btn(key_row, "วาง Key", _paste_dialog_key, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8, "bold"), padx=8, pady=3).pack(side="left", padx=(6, 0))
 
         lbl_msg = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, anchor="w", wraplength=470, justify="left")
         lbl_msg.pack(fill="x", pady=(10, 8))
@@ -2170,6 +2208,153 @@ class RobloxRejoinerApp:
         ).pack(side="right")
 
         _populate()
+
+    def open_user_guide_dialog(self) -> None:
+        """Open a clean, scrollable Thai setup & troubleshooting guide for customers."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("คู่มือการตั้งค่าและการใช้งาน — Roblox Auto Rejoiner")
+        dlg.configure(bg=BG_CARD)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 680, 580
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
+        dlg.minsize(580, 440)
+
+        head = tk.Frame(dlg, bg=BG_CARD)
+        head.pack(fill="x", padx=18, pady=(14, 8))
+        tk.Label(
+            head,
+            text="📖 คู่มือการตั้งค่าและการใช้งาน Roblox Auto Rejoiner",
+            font=("Segoe UI", 12, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            head,
+            text="ขั้นตอนเริ่มต้นใช้งานสำหรับมือใหม่ การตั้งค่าหลายจอ การเชื่อม Telegram และวิธีแก้ปัญหาที่พบบ่อย",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(2, 0))
+
+        body_wrap = tk.Frame(dlg, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        body_wrap.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+
+        txt = tk.Text(
+            body_wrap,
+            bg=BG_MAIN,
+            fg=FG_TEXT,
+            font=("Segoe UI", 9),
+            relief="flat",
+            wrap="word",
+            padx=14,
+            pady=12,
+            spacing1=2,
+            spacing2=2,
+            spacing3=4,
+        )
+        sb = ttk.Scrollbar(body_wrap, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        txt.tag_configure("h1", font=("Segoe UI", 10, "bold"), foreground="#38BDF8", spacing1=8, spacing3=3)
+        txt.tag_configure("ok", font=("Segoe UI", 9, "bold"), foreground="#2ECC71")
+        txt.tag_configure("warn", font=("Segoe UI", 9, "bold"), foreground="#F39C12")
+        txt.tag_configure("body", font=("Segoe UI", 9), foreground=FG_TEXT)
+
+        sections = [
+            (
+                "1. การเตรียมโปรแกรม Roblox Account Manager (RAM)",
+                "• โปรแกรมนี้ทำงานร่วมกับ Roblox Account Manager (RAM) — ดาวน์โหลดได้จาก GitHub ทางการด้านล่าง\n"
+                "• แตกไฟล์ RAM ไว้ในโฟลเดอร์ที่ต้องการ (เช่น D:\\Roblox.Account.Manager)\n"
+                "• ในโปรแกรม Roblox Auto Rejoiner กดปุ่ม 'Browse...' ด้านบน แล้วเลือกโฟลเดอร์ที่มีไฟล์ Roblox Account Manager.exe\n"
+                "• ติ๊กถูก 'เปิด RAM อัตโนมัติ' เพื่อให้โปรแกรมเปิด RAM ให้เองทุกครั้ง",
+            ),
+            (
+                "2. การใส่ License Key & ตรวจสอบวันหมดอายุ (1 คีย์ = 1 เครื่อง)",
+                "• สมัครสมาชิกบนเว็บไซต์เพื่อรับสิทธิ์ทดลองใช้งานฟรี 7 วัน หรือเติมแพ็กเกจ PromptPay อัตโนมัติ\n"
+                "• คัดลอก License Key จากหน้าแดชบอร์ด แล้วกดปุ่ม 'วาง Key' (หรือกด Ctrl+V / คลิกขวา → วาง) ที่แถบด้านบน\n"
+                "• กดปุ่ม 'ยืนยัน Key' ระบบจะผูกเครื่อง (HWID) และแสดงจำนวนวันคงเหลือ + วันเวลาหมดอายุให้ทันที\n"
+                "• หากต้องการย้ายเครื่อง สามารถกด 'รีเซ็ตเครื่อง (HWID)' ได้เองบนหน้าแดชบอร์ดเว็บไซต์",
+            ),
+            (
+                "3. การตั้งค่า Multi-Roblox ไม่ให้เปิดจอใหม่แล้วจอเก่าเด้งออก",
+                "• ก่อนเริ่มเปิดหลายจอ แนะนำให้กดปุ่ม 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้ง\n"
+                "• ระบบจะปิด Roblox ค้าง (รวม Tray), ปิดตัวเลือก AutoCloseLastProcess และเปิด EnableMultiRbx ใน RAMSettings.ini แล้วเปิด RAM ใหม่ให้อัตโนมัติ\n"
+                "• ใน Roblox Account Manager ตรวจสอบให้แน่ใจว่าใส่ Place ID / Job ID หรือตั้งค่าปุ่ม Join Server เรียบร้อยแล้ว",
+            ),
+            (
+                "4. การเปิดหลายจอให้เสถียร & ประหยัด RAM (โหมด 100 จอ)",
+                "• กดปุ่ม 'คำนวณจอสูงสุด' ด้านบน เพื่อวิเคราะห์สเปคเครื่อง (RAM, Pagefile, CPU, การ์ดจอ) ว่าเครื่องนี้เปิดได้กี่จอ\n"
+                "• เลื่อนแผงด้านขวาลงมาที่หัวข้อ '5. ประหยัด RAM & โหมดเปิดหลายจอ'\n"
+                "• กดปุ่ม 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' เพื่อปรับกราฟิก Roblox ต่ำสุดอัตโนมัติ (มีผลกับจอที่เปิดใหม่)\n"
+                "• แนะนำให้ติ๊กถูก 'ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ' และ 'พับจอ Roblox ลง Taskbar อัตโนมัติ' เพื่อลดโหลดการ์ดจอ\n"
+                "• ตั้งค่า 'หน่วงระหว่างไอดี' ประมาณ 10–15 วินาที เพื่อไม่ให้ CPU พุ่ง 100% ตอนเปิดพร้อมกัน",
+            ),
+            (
+                "5. การใช้งานโหมดเฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)",
+                "• ติ๊กเลือก Username ที่ต้องการในฝั่งซ้าย (หรือกด 'เลือกทั้งหมด')\n"
+                "• หากมีจอ Roblox รันอยู่แล้วก่อนเปิดโปรแกรม ระบบจะตรวจจับสถานะ 'ออนไลน์ (PID ...)' ให้อัตโนมัติโดยไม่เปิดซ้ำ\n"
+                "• กดปุ่ม 'เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)' — ระบบจะตรวจจับหลุด/แครช/AFK 278/Error 273 และ Rejoin ให้อัตโนมัติ\n"
+                "• หากไอดีใดขึ้นหน้ายืนยันความเป็นมนุษย์ (Security) โปรแกรมจะหยุดรอ + เด้งแจ้งเตือนให้คุณกดค้างด้วยตัวเอง เมื่อผ่านแล้วระบบจะทำงานต่ออัตโนมัติ",
+            ),
+            (
+                "6. การตั้งค่าแจ้งเตือน Telegram ราย ID",
+                "• สร้างบอทจาก @BotFather ใน Telegram เพื่อรับ Bot Token และนำบอทเข้ากลุ่มเพื่อรับ Chat ID\n"
+                "• กรอก Bot Token และ Chat ID ในหัวข้อ '6. แจ้งเตือน Telegram' (หรือเมนู ตั้งค่า → ตั้งค่า Telegram)\n"
+                "• กด 'ทดสอบส่ง' เพื่อยืนยันการเชื่อมต่อ จากนั้นทุกเหตุการณ์ (เข้าเกม / หลุด / Rejoin / Security) จะส่งเข้ามือถือทันที",
+            ),
+            (
+                "7. การแก้ปัญหาที่พบบ่อย",
+                "• เปิดจอใหม่แล้วจอเก่าปิด: กด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้งแล้วเริ่มใหม่\n"
+                "• RAM เต็ม / เกมแครชเมื่อเปิดหลายจอ: ขยาย Windows Pagefile บน SSD เป็น 32–64 GB + เปิด 'โหมด 100 จอ' + พับจอลง Taskbar\n"
+                "• Windows ขึ้นจอฟ้า SmartScreen ตอนติดตั้ง: กด More info → Run anyway (เป็นเรื่องปกติของไฟล์ติดตั้งที่ยังไม่ได้เซ็นใบรับรอง)",
+            ),
+        ]
+
+        for heading, content in sections:
+            txt.insert("end", f"{heading}\n", "h1")
+            txt.insert("end", f"{content}\n\n", "body")
+        txt.configure(state="disabled")
+
+        foot = tk.Frame(dlg, bg=BG_CARD)
+        foot.pack(fill="x", padx=18, pady=(0, 14))
+
+        import webbrowser
+        self._make_btn(
+            foot,
+            "ดาวน์โหลด Roblox Account Manager",
+            lambda: webbrowser.open("https://github.com/ic3w0lf22/roblox-account-manager/releases"),
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
+            padx=10,
+            pady=6,
+        ).pack(side="left")
+
+        if self.license_client.api_base_url:
+            self._make_btn(
+                foot,
+                "เปิดเว็บไซต์สมาชิก / เติมวัน",
+                lambda: self.license_client.open_portal("/guide"),
+                bg="#1D4E6B",
+                hover=ACCENT_BLUE,
+                padx=10,
+                pady=6,
+            ).pack(side="left", padx=(8, 0))
+
+        self._make_btn(
+            foot,
+            "ปิดคู่มือ",
+            dlg.destroy,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            padx=16,
+            pady=6,
+        ).pack(side="right")
 
     def trim_ram_now(self) -> None:
         def _worker() -> None:

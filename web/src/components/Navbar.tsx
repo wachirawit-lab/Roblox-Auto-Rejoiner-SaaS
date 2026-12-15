@@ -1,6 +1,6 @@
-import { CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
+import { BookOpen, CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
 
-export type RouteName = "home" | "login" | "register" | "dashboard" | "topup" | "admin";
+export type RouteName = "home" | "guide" | "login" | "register" | "dashboard" | "topup" | "admin";
 
 interface NavbarProps {
   route: RouteName;
@@ -44,6 +44,7 @@ export function Navbar({ route, navigate, userEmail, isAdmin, onLogout }: Navbar
         </button>
 
         <nav className="flex items-center gap-1.5">
+          {navBtn("guide", "คู่มือ", <BookOpen className="h-4 w-4" />)}
           {userEmail ? (
             <>
               {navBtn("dashboard", "แดชบอร์ด", <LayoutDashboard className="h-4 w-4" />)}
