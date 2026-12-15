@@ -714,6 +714,75 @@ class RobloxRejoinerApp:
             bg=BG_CARD,
         ).pack(side="left")
 
+        # Persistent Place ID + Job ID / Private Server Link (auto-filled into RAM so reopening RAM never loses it)
+        vip_grid = tk.Frame(inner, bg=BG_CARD)
+        vip_grid.pack(fill="x", pady=(2, 4))
+        vip_grid.grid_columnconfigure(3, weight=1)
+
+        tk.Label(vip_grid, text="Place ID:", font=("Segoe UI", 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        self.var_ram_place_id = tk.StringVar(value="")
+        ent_place = tk.Entry(
+            vip_grid,
+            textvariable=self.var_ram_place_id,
+            width=15,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 8),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_place.grid(row=0, column=1, sticky="w", padx=(4, 8), pady=2, ipady=2)
+        ent_place.bind("<FocusOut>", lambda _e: self._on_place_job_changed())
+
+        tk.Label(vip_grid, text="Job ID / VIP Link:", font=("Segoe UI", 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        self.var_ram_job_id = tk.StringVar(value="")
+        ent_job = tk.Entry(
+            vip_grid,
+            textvariable=self.var_ram_job_id,
+            bg=BG_INPUT,
+            fg="#7DD3FC",
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 8),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_job.grid(row=0, column=3, sticky="ew", padx=(4, 4), pady=2, ipady=2)
+        ent_job.bind("<FocusOut>", lambda _e: self._on_place_job_changed())
+        ent_job.bind("<Return>", lambda _e: self._on_place_job_changed())
+
+        def _paste_job_id() -> None:
+            clip = self._read_clipboard_text().strip()
+            if clip:
+                self.var_ram_job_id.set(clip)
+                self._on_place_job_changed()
+
+        self._make_btn(
+            vip_grid,
+            "วาง",
+            _paste_job_id,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            font=("Segoe UI", 8),
+            padx=6,
+            pady=2,
+        ).grid(row=0, column=4, padx=(0, 3), pady=2)
+
+        self._make_btn(
+            vip_grid,
+            "ใส่ลง RAM",
+            self._apply_place_job_to_ram_now,
+            bg="#1D4E6B",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        ).grid(row=0, column=5, pady=2)
+
         clk_row = tk.Frame(inner, bg=BG_CARD)
         clk_row.pack(fill="x", pady=(0, 2))
         self.var_click_mode = tk.StringVar(value="real_click")
@@ -1178,6 +1247,8 @@ class RobloxRejoinerApp:
         self.var_auto_launch_ram.set(self.config.auto_launch_ram)
         self.var_action.set(self.config.action)
         self.var_main_account.set(self.config.main_account_username)
+        self.var_ram_place_id.set(self.config.ram_place_id)
+        self.var_ram_job_id.set(self.config.ram_job_id)
         self.var_click_mode.set(self.config.click_mode)
         self.var_delay_accounts.set(str(self.config.delay_between_accounts))
         self.var_delay_click.set(str(self.config.select_to_click_delay))
@@ -1252,6 +1323,8 @@ class RobloxRejoinerApp:
             selected_usernames=selected,
             action=self.var_action.get(),
             main_account_username=self.var_main_account.get().strip(),
+            ram_place_id=self.var_ram_place_id.get().strip(),
+            ram_job_id=self.var_ram_job_id.get().strip(),
             click_mode=self.var_click_mode.get(),
             delay_between_accounts=delay_acc,
             select_to_click_delay=delay_click,
@@ -1290,6 +1363,31 @@ class RobloxRejoinerApp:
             save_config(self.config)
         except ValueError:
             pass
+
+    def _on_place_job_changed(self) -> None:
+        self._save_current_config()
+        p_id = self.var_ram_place_id.get().strip()
+        j_id = self.var_ram_job_id.get().strip()
+        if (p_id or j_id) and self.controller.get_status().connected:
+            self.controller.set_place_and_job_id(place_id=p_id, job_id=j_id)
+
+    def _apply_place_job_to_ram_now(self) -> None:
+        self._save_current_config()
+        p_id = self.var_ram_place_id.get().strip()
+        j_id = self.var_ram_job_id.get().strip()
+        if not p_id and not j_id:
+            self.log("ยังไม่ได้กรอก Place ID หรือ Job ID / VIP Link", "warn")
+            return
+        p_ok, j_ok = self.controller.set_place_and_job_id(place_id=p_id, job_id=j_id)
+        if p_ok or j_ok:
+            parts = []
+            if p_ok:
+                parts.append(f"Place ID={p_id}")
+            if j_ok:
+                parts.append("Job ID/VIP Link")
+            self.log(f"💾 บันทึกและเติม {', '.join(parts)} ลงใน RAM เรียบร้อยแล้ว (เปิด RAM ใหม่จะเติมให้อัตโนมัติ)", "success")
+        else:
+            self.log("⚠ ยังไม่พบหน้าต่าง RAM สำหรับเติม Place ID / Job ID (ค่าถูกบันทึกไว้แล้ว จะเติมให้อัตโนมัติเมื่อเปิด RAM)", "warn")
 
     def open_config_folder(self) -> None:
         try:
@@ -3156,6 +3254,13 @@ class RobloxRejoinerApp:
                 self.var_main_account.set(all_names[0])
                 self.config.main_account_username = all_names[0]
         self.log(f"โหลดรายชื่อจาก Roblox Account Manager สำเร็จ ({len(accounts)} ไอดี)", "success")
+        # Auto-restore saved Place ID / Job ID (Private Server Link) into RAM so reopening RAM never loses it
+        p_id = self.var_ram_place_id.get().strip() or self.config.ram_place_id
+        j_id = self.var_ram_job_id.get().strip() or self.config.ram_job_id
+        if p_id or j_id:
+            p_ok, j_ok = self.controller.set_place_and_job_id(place_id=p_id, job_id=j_id)
+            if p_ok or j_ok:
+                self.log("🔗 เติม Place ID / Job ID (VIP Server) ที่บันทึกไว้ลงใน RAM อัตโนมัติแล้ว", "info")
         # Immediately detect status of any Roblox windows that are already running
         self._detect_running_statuses_async(log_summary=True)
 
@@ -3508,6 +3613,8 @@ class RobloxRejoinerApp:
             select_to_click_delay=cfg.select_to_click_delay,
             restore_cursor=cfg.restore_cursor,
             follow_target=follow_target,
+            place_id=cfg.ram_place_id,
+            job_id=cfg.ram_job_id,
         )
 
         now = time.monotonic()

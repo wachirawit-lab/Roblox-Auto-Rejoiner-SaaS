@@ -766,6 +766,72 @@ class RAMController:
                     best_hwnd = ch_hwnd
         return best_hwnd
 
+    def _find_edit_below_label(self, main_hwnd: int, label_text: str) -> Optional[int]:
+        """Locate the EDIT control directly below a STATIC label (e.g. 'Place ID' or 'Job ID') in RAM."""
+        label_rc: Optional[wintypes.RECT] = None
+        target_low = label_text.strip().lower()
+        for child in self._enum_children(main_hwnd):
+            ch_hwnd = child[0] if isinstance(child, tuple) else child
+            cls = self._get_class_name(ch_hwnd).lower()
+            txt = self._get_window_text(ch_hwnd).strip().lower()
+            if "static" in cls and txt == target_low:
+                rc = wintypes.RECT()
+                if user32.GetWindowRect(ch_hwnd, ctypes.byref(rc)):
+                    label_rc = rc
+                    break
+        if label_rc is None:
+            return None
+
+        best_hwnd: Optional[int] = None
+        best_score = 10_000.0
+        for child in self._enum_children(main_hwnd):
+            ch_hwnd = child[0] if isinstance(child, tuple) else child
+            cls = self._get_class_name(ch_hwnd).lower()
+            if "edit" not in cls or "richedit" in cls:
+                continue
+            rc = wintypes.RECT()
+            if not user32.GetWindowRect(ch_hwnd, ctypes.byref(rc)):
+                continue
+            dy = rc.top - label_rc.bottom
+            dx = abs(rc.left - label_rc.left)
+            # Directly beneath the label (0..32 px below, aligned horizontally)
+            if -4 <= dy <= 32 and dx <= 40:
+                score = abs(dy) + dx
+                if score < best_score:
+                    best_score = score
+                    best_hwnd = ch_hwnd
+        return best_hwnd
+
+    def set_place_and_job_id(self, place_id: str = "", job_id: str = "") -> Tuple[bool, bool]:
+        """Auto-fill RAM's Place ID and/or Job ID (Private Server Link) textboxes."""
+        p_val = (place_id or "").strip()
+        j_val = (job_id or "").strip()
+        if not p_val and not j_val:
+            return False, False
+        main_hwnd = self.find_main_window()
+        if not main_hwnd:
+            return False, False
+
+        p_ok = False
+        j_ok = False
+        if p_val:
+            ed_p = self._find_edit_below_label(main_hwnd, "Place ID")
+            if ed_p:
+                if self._get_window_text(ed_p).strip() != p_val:
+                    buf = ctypes.create_unicode_buffer(p_val)
+                    user32.SendMessageW(ed_p, WM_SETTEXT, 0, ctypes.addressof(buf))
+                    time.sleep(0.05)
+                p_ok = self._get_window_text(ed_p).strip() == p_val
+        if j_val:
+            ed_j = self._find_edit_below_label(main_hwnd, "Job ID")
+            if ed_j:
+                if self._get_window_text(ed_j).strip() != j_val:
+                    buf = ctypes.create_unicode_buffer(j_val)
+                    user32.SendMessageW(ed_j, WM_SETTEXT, 0, ctypes.addressof(buf))
+                    time.sleep(0.05)
+                j_ok = self._get_window_text(ed_j).strip() == j_val
+        return p_ok, j_ok
+
     def set_follow_username(self, target_username: str) -> bool:
         """Populate RAM's 'Username' textbox next to the Follow button."""
         target = (target_username or "").strip()
@@ -816,8 +882,12 @@ class RAMController:
         select_to_click_delay: float = 0.3,
         restore_cursor: bool = True,
         follow_target: str = "",
+        place_id: str = "",
+        job_id: str = "",
     ) -> None:
         """Select a username, verify it is still selected, and press Join Server / Follow."""
+        if action == "Join Server" and (place_id.strip() or job_id.strip()):
+            self.set_place_and_job_id(place_id=place_id, job_id=job_id)
         if action == "Follow" and follow_target.strip():
             self.set_follow_username(follow_target.strip())
 

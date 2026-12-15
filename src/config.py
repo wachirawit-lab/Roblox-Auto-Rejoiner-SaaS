@@ -62,6 +62,8 @@ class AppConfig:
     selected_usernames: List[str] = field(default_factory=list)
     action: str = "MainJoinOthersFollow"  # "Join Server", "Follow", or "MainJoinOthersFollow"
     main_account_username: str = ""       # Main account that joins first before alts Follow
+    ram_place_id: str = ""                # Optional Place ID auto-filled into RAM
+    ram_job_id: str = ""                  # Optional Job ID / Private Server Link auto-filled into RAM
     click_mode: str = "real_click"        # "real_click" or "background"
     delay_between_accounts: float = 15.0  # seconds between accounts
     select_to_click_delay: float = 0.5   # seconds between clicking username and clicking button
@@ -121,6 +123,10 @@ def load_config() -> AppConfig:
             cfg.action = raw["action"]
         if isinstance(raw.get("main_account_username"), str):
             cfg.main_account_username = raw["main_account_username"].strip()
+        if isinstance(raw.get("ram_place_id"), str):
+            cfg.ram_place_id = raw["ram_place_id"].strip()
+        if isinstance(raw.get("ram_job_id"), str):
+            cfg.ram_job_id = raw["ram_job_id"].strip()
         if raw.get("click_mode") in ("real_click", "background"):
             cfg.click_mode = raw["click_mode"]
         if isinstance(raw.get("delay_between_accounts"), (int, float)):
