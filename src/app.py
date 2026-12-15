@@ -2904,15 +2904,25 @@ class RobloxRejoinerApp:
                     state.log_path = proc.log_path
                     if proc.userid and self._remember_userid(username, proc.userid):
                         self._deduplicate_same_userid(username, state, cfg)
-                    state.status = "online"
-                    state.status_detail = f"ออนไลน์ (PID {proc.pid})"
-                    self._update_account_badge(username, "online", state.status_detail)
+                    if self.monitor.is_log_awaiting_security(proc.log_path):
+                        state.awaiting_verification = True
+                        state.status = "verify"
+                        state.status_detail = "รอกดยืนยัน Security"
+                        self._update_account_badge(username, "verify", state.status_detail)
+                    elif self.monitor.is_log_connected(proc.log_path):
+                        state.status = "online"
+                        state.status_detail = f"ออนไลน์ (PID {proc.pid})"
+                        self._update_account_badge(username, "online", state.status_detail)
+                    else:
+                        state.status = "joining"
+                        state.status_detail = f"กำลังโหลดเข้าเกม (PID {proc.pid})"
+                        self._update_account_badge(username, "joining", state.status_detail)
                     log_note = f" | Log: {proc.log_path.name}" if proc.log_path else ""
-                    self.log(f"[{username}] เปิด Roblox สำเร็จ (PID {proc.pid}{log_note})", "success")
+                    self.log(f"[{username}] เปิดหน้าต่าง Roblox แล้ว (PID {proc.pid}{log_note}) — กำลังรอเข้าเกม / เช็ค Security...", "info")
                     uid_note = f" | UserID {proc.userid}" if proc.userid else ""
                     self.telegram.notify(
                         "✅",
-                        f"กด {cfg.action} และเปิดเกมสำเร็จ",
+                        f"กด {cfg.action} และเปิดหน้าต่างเกมแล้ว",
                         f"PID {proc.pid}{uid_note}",
                         username=username,
                     )
@@ -3130,6 +3140,30 @@ class RobloxRejoinerApp:
             self.stop_event.wait(min(0.25, remaining))
         return False
 
+    def _wait_for_any_active_security(self) -> bool:
+        """
+        Ensure NO currently running Roblox window is waiting on a Security verification prompt
+        before launching the next account. Returns False if user stopped execution.
+        """
+        while not self.stop_event.is_set():
+            active = self.monitor.scan_active_security_prompts()
+            # Skip PIDs the user explicitly dismissed
+            pending = [(pid, lp) for pid, lp in active if pid not in self._dismissed_security_pids]
+            if not pending:
+                return True
+            pid, log_path = pending[0]
+            uname = self._find_username_for_pid(pid)
+            st = self.tracked_states.get(uname)
+            if st is None:
+                st = AccountMonitorState(username=uname, pid=pid, log_path=log_path)
+            else:
+                st.pid = pid
+                st.log_path = log_path
+            if not self._wait_for_human_verification(uname, st):
+                return False
+            # Loop again in case another window is also waiting on Security
+        return False
+
     def _execute_one_round(self, cfg: AppConfig) -> bool:
         usernames = cfg.selected_usernames
         total = len(usernames)
@@ -3168,6 +3202,10 @@ class RobloxRejoinerApp:
             if self.stop_event.is_set():
                 return False
 
+            # NEVER launch the next account while ANY existing Roblox window is stuck on Security!
+            if not self._wait_for_any_active_security():
+                return False
+
             self._set_run_banner(
                 f"กำลังเปิด ({idx}/{total}): {username}",
                 f"เลือก '{username}' แล้วกด '{cfg.action}'...",
@@ -3188,50 +3226,97 @@ class RobloxRejoinerApp:
                 self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username)
                 self._update_account_badge(username, "disconnected", "ผิดพลาด")
 
-            # Check immediately if this account popped up the Security verification screen
-            if state and state.pid and not self.stop_event.is_set():
-                if self.monitor.poll_verification_state(state) == "verify":
-                    if not self._wait_for_human_verification(username, state):
-                        return False
+            # Phase A: Wait until this account ACTUALLY enters the game ('online') OR triggers Security!
+            # Guarantees we never rush to the next account before Security has time to appear (~5-10s).
+            load_deadline = time.monotonic() + max(25.0, cfg.delay_between_accounts)
+            last_global_sec_scan = 0.0
+            while not self.stop_event.is_set():
+                now_m = time.monotonic()
+                if state and state.pid:
+                    if not state.userid and state.log_path:
+                        uid = self.monitor.extract_userid_from_log(state.log_path)
+                        if uid:
+                            owner = self._find_owner_username_for_userid(uid)
+                            if owner and owner != username:
+                                owner_st = self.tracked_states.setdefault(
+                                    owner, AccountMonitorState(username=owner, userid=uid)
+                                )
+                                owner_st.pid = state.pid
+                                owner_st.log_path = state.log_path
+                                state.pid = None
+                                state.log_path = None
+                            elif self._remember_userid(username, uid):
+                                self._deduplicate_same_userid(username, state, cfg)
 
-            # Wait any remaining delay_between_accounts while watching for Security popup & learning UserID
+                    poll = self.monitor.poll_verification_state(state)
+                    if poll == "verify":
+                        if not self._wait_for_human_verification(username, state):
+                            return False
+                        # After passing Security, check again if entered game or needs a moment
+                        if self.monitor.poll_verification_state(state) == "online":
+                            self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
+                            self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
+                            break
+                        load_deadline = time.monotonic() + 15.0
+                        continue
+                    if poll == "online":
+                        self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
+                        self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
+                        break
+                    if poll == "dead":
+                        self._update_account_badge(username, "disconnected", "หน้าต่างถูกปิด")
+                        break
+
+                # Periodically scan ALL live Roblox windows in case Security appeared on any window
+                if now_m - last_global_sec_scan >= 1.2:
+                    last_global_sec_scan = now_m
+                    active_sec = [
+                        p for p in self.monitor.scan_active_security_prompts()
+                        if p[0] not in self._dismissed_security_pids
+                    ]
+                    if active_sec:
+                        if not self._wait_for_any_active_security():
+                            return False
+                        load_deadline = time.monotonic() + 15.0
+                        continue
+
+                rem_load = load_deadline - now_m
+                if rem_load <= 0:
+                    if state and state.pid and self.monitor.is_pid_alive(state.pid):
+                        self.log(f"[{username}] รอเข้าเกมครบเวลาแล้ว (PID {state.pid}) — ดำเนินการไปไอดีถัดไป", "warn")
+                    break
+
+                self._set_run_banner(
+                    f"กำลังรอเข้าเกม ({idx}/{total}): {username}",
+                    f"รอยืนยันเข้าเกม / ตรวจจับหน้า Security... (เหลือเวลารอ {rem_load:.0f} วิ)",
+                    ACCENT_BLUE_HOVER,
+                )
+                self.stop_event.wait(0.4)
+
+            if self.stop_event.is_set():
+                return False
+
+            # Phase B: Wait any remaining delay_between_accounts before launching the next account
             if idx < total and cfg.delay_between_accounts > 0:
                 elapsed = time.monotonic() - t_start
                 rem_total = cfg.delay_between_accounts - elapsed
                 if rem_total > 0:
                     end_wait = time.monotonic() + rem_total
                     while not self.stop_event.is_set():
-                        if state and state.pid:
-                            if not state.userid and state.log_path:
-                                uid = self.monitor.extract_userid_from_log(state.log_path)
-                                if uid:
-                                    owner = self._find_owner_username_for_userid(uid)
-                                    if owner and owner != username:
-                                        # Wrongly attributed late window -> detach from current & hand to true owner
-                                        owner_st = self.tracked_states.setdefault(
-                                            owner, AccountMonitorState(username=owner, userid=uid)
-                                        )
-                                        owner_st.pid = state.pid
-                                        owner_st.log_path = state.log_path
-                                        state.pid = None
-                                        state.log_path = None
-                                    elif self._remember_userid(username, uid):
-                                        self._deduplicate_same_userid(username, state, cfg)
-                            if state.pid and self.monitor.poll_verification_state(state) == "verify":
-                                if not self._wait_for_human_verification(username, state):
-                                    return False
-                                break
+                        if state and state.pid and self.monitor.poll_verification_state(state) == "verify":
+                            if not self._wait_for_human_verification(username, state):
+                                return False
+                            break
                         rem = end_wait - time.monotonic()
                         if rem <= 0:
                             break
                         self._set_run_banner(
-                            f"กำลังรอไปไอดีถัดไป ({idx}/{total} เสร็จแล้ว)",
+                            f"เข้าเกมแล้ว ({idx}/{total}): {username}",
                             f"ไอดีถัดไป: {usernames[idx]} ในอีก {rem:.1f} วินาที",
-                            ACCENT_BLUE_HOVER,
+                            ACCENT_GREEN_HOVER,
                         )
                         self.stop_event.wait(min(0.4, rem))
             elif state and state.pid and not state.userid and state.log_path:
-                # For the last account in the round, also capture UserID if already written
                 uid = self.monitor.extract_userid_from_log(state.log_path)
                 if uid:
                     self._remember_userid(username, uid)
@@ -3504,6 +3589,8 @@ class RobloxRejoinerApp:
                 )
 
                 try:
+                    if not self._wait_for_any_active_security():
+                        break
                     self._close_old_for_account(username, cfg, force_pid=cfg.close_old_before_rejoin)
                     self._launch_and_track_account(
                         username=username,
@@ -3511,6 +3598,25 @@ class RobloxRejoinerApp:
                         capture_timeout=14.0,
                         close_own_old=False,
                     )
+                    # Wait until the rejoined account enters the game or completes Security before rejoining others
+                    rj_deadline = time.monotonic() + 25.0
+                    while not self.stop_event.is_set() and time.monotonic() < rj_deadline:
+                        if st.pid:
+                            poll = self.monitor.poll_verification_state(st)
+                            if poll == "verify":
+                                if not self._wait_for_human_verification(username, st):
+                                    break
+                                rj_deadline = time.monotonic() + 15.0
+                                continue
+                            if poll == "online":
+                                self._update_account_badge(username, "online", f"ออนไลน์ (PID {st.pid})")
+                                break
+                            if poll == "dead":
+                                break
+                        self.stop_event.wait(0.4)
+
+                    if self.stop_event.is_set():
+                        break
                     st.rejoin_count += 1
                     total_rejoins += 1
                     self.log(

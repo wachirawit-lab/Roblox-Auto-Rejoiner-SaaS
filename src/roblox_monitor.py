@@ -222,6 +222,8 @@ ntdll.NtQueryInformationProcess.restype = ctypes.c_long
 SECURITY_CHALLENGE_PATTERNS = [
     re.compile(r'"feature"\s*:\s*"challengeDisplayed"', re.IGNORECASE),
     re.compile(r'"feature"\s*:\s*"challengePageLoaded"', re.IGNORECASE),
+    re.compile(r'"feature"\s*:\s*"challengeInitialized"', re.IGNORECASE),
+    re.compile(r'"feature"\s*:\s*"challengeParsed"', re.IGNORECASE),
 ]
 
 # Pattern proving Roblox closed itself because another Roblox instance launched without Multi-Roblox mutex
@@ -1066,16 +1068,47 @@ class RobloxMonitor:
                 active.append((proc.pid, log_path))
         return active
 
+    @staticmethod
+    def is_log_connected(log_path: Optional[Path]) -> bool:
+        """Return True when the Roblox log shows an active game server connection (after any Security prompt)."""
+        if not log_path or not log_path.is_file():
+            return False
+        try:
+            size = log_path.stat().st_size
+            read_bytes = min(size, 512 * 1024)
+            with log_path.open("rb") as fh:
+                if size > read_bytes:
+                    fh.seek(size - read_bytes)
+                text = fh.read(read_bytes).decode("utf-8", errors="ignore")
+        except Exception:
+            return False
+
+        last_connected = max(
+            (m.start() for pat in CONNECTED_PATTERNS for m in pat.finditer(text)),
+            default=-1,
+        )
+        if last_connected < 0:
+            return False
+        last_challenge = max(
+            (m.start() for pat in SECURITY_CHALLENGE_PATTERNS for m in pat.finditer(text)),
+            default=-1,
+        )
+        return last_connected > last_challenge
+
     def poll_verification_state(self, state: AccountMonitorState) -> str:
         """
-        Lightweight check of a running account's log during launch/pause:
-        returns 'verify' if Security prompt is active, 'online' if entered game,
-        'dead' if process exited, or 'joining' otherwise.
+        Check a running account's log during launch/pause:
+        returns 'verify' if Security prompt is active, 'online' ONLY when actually
+        connected to a game server, 'dead' if process exited, or 'joining' while still loading.
         """
         if not state.pid or not self.is_pid_alive(state.pid):
             return "dead"
 
+        if state.log_path is None:
+            state.log_path = self.resolve_log_for_pid(state.pid)
+
         lines = self._read_new_log_lines(state)
+        saw_connected = False
         for line in lines:
             if any(p.search(line) for p in CONNECTED_PATTERNS):
                 state.awaiting_verification = False
@@ -1083,16 +1116,34 @@ class RobloxMonitor:
                 state.pending_disconnect_at = None
                 state.status = "online"
                 state.status_detail = f"ออนไลน์ (PID {state.pid})"
-                return "online"
-            if any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
+                saw_connected = True
+            elif any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
                 state.awaiting_verification = True
                 state.pending_disconnect_at = None
                 state.status = "verify"
                 state.status_detail = "รอกดยืนยัน Security"
+                saw_connected = False
+
+        if saw_connected:
+            return "online"
+
+        # Cross-check against full log tail so nothing is ever missed even if log_offset moved
+        if state.log_path:
+            if self.is_log_awaiting_security(state.log_path):
+                state.awaiting_verification = True
+                state.status = "verify"
+                state.status_detail = "รอกดยืนยัน Security"
+                return "verify"
+            if self.is_log_connected(state.log_path):
+                state.awaiting_verification = False
+                state.verification_notified = False
+                state.status = "online"
+                state.status_detail = f"ออนไลน์ (PID {state.pid})"
+                return "online"
 
         if state.awaiting_verification:
             return "verify"
-        return state.status
+        return "joining"
 
     def inspect_account(
         self,
