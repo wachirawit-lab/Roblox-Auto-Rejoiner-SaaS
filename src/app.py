@@ -171,6 +171,107 @@ class RobloxRejoinerApp:
         )
         menubar.add_cascade(label="ตั้งค่า", menu=settings_menu)
         self.root.configure(menu=menubar)
+        self._install_clipboard_bindings()
+
+    def _install_clipboard_bindings(self) -> None:
+        """
+        Fix Ctrl+V / Ctrl+C / Ctrl+X / Ctrl+A on Windows Tkinter when keyboard layout
+        is switched to Thai (layout-independent VK keycode) + add right-click Paste menu.
+        """
+        def _entry_ctrl_key(event: tk.Event) -> Optional[str]:
+            w = event.widget
+            if not isinstance(w, tk.Entry) or str(w.cget("state")) == "disabled":
+                return None
+            kc = getattr(event, "keycode", 0)
+            if kc == 86:  # Ctrl+V (Paste)
+                try:
+                    clip = w.clipboard_get()
+                except Exception:
+                    return "break"
+                clip = clip.replace("\r", "").replace("\n", "")
+                try:
+                    if w.selection_present():
+                        w.delete("sel.first", "sel.last")
+                except Exception:
+                    pass
+                w.insert("insert", clip)
+                return "break"
+            if kc == 65:  # Ctrl+A (Select All)
+                w.select_range(0, "end")
+                w.icursor("end")
+                return "break"
+            if kc == 67:  # Ctrl+C (Copy)
+                try:
+                    if w.selection_present():
+                        sel = w.selection_get()
+                        w.clipboard_clear()
+                        w.clipboard_append(sel)
+                except Exception:
+                    pass
+                return "break"
+            if kc == 88:  # Ctrl+X (Cut)
+                try:
+                    if w.selection_present():
+                        sel = w.selection_get()
+                        w.clipboard_clear()
+                        w.clipboard_append(sel)
+                        w.delete("sel.first", "sel.last")
+                except Exception:
+                    pass
+                return "break"
+            return None
+
+        def _entry_context_menu(event: tk.Event) -> None:
+            w = event.widget
+            if not isinstance(w, tk.Entry):
+                return
+            w.focus_set()
+            menu = tk.Menu(self.root, tearoff=0)
+
+            def _do_paste() -> None:
+                try:
+                    clip = w.clipboard_get().replace("\r", "").replace("\n", "")
+                    if w.selection_present():
+                        w.delete("sel.first", "sel.last")
+                    w.insert("insert", clip)
+                except Exception:
+                    pass
+
+            def _do_copy() -> None:
+                try:
+                    if w.selection_present():
+                        sel = w.selection_get()
+                        w.clipboard_clear()
+                        w.clipboard_append(sel)
+                except Exception:
+                    pass
+
+            def _do_cut() -> None:
+                try:
+                    if w.selection_present():
+                        sel = w.selection_get()
+                        w.clipboard_clear()
+                        w.clipboard_append(sel)
+                        w.delete("sel.first", "sel.last")
+                except Exception:
+                    pass
+
+            def _do_select_all() -> None:
+                w.select_range(0, "end")
+                w.icursor("end")
+
+            menu.add_command(label="วาง (Paste)", command=_do_paste)
+            menu.add_command(label="คัดลอก (Copy)", command=_do_copy)
+            menu.add_command(label="ตัด (Cut)", command=_do_cut)
+            menu.add_separator()
+            menu.add_command(label="เลือกทั้งหมด (Select All)", command=_do_select_all)
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+
+        self.root.bind_class("Entry", "<Control-KeyPress>", _entry_ctrl_key)
+        self.root.bind_class("Entry", "<Button-3>", _entry_context_menu)
 
     def _build_ui(self) -> None:
         # ── Top Header ──────────────────────────────────────────────────────────
@@ -220,6 +321,18 @@ class RobloxRejoinerApp:
 
         btn_block = tk.Frame(header, bg=BG_CARD)
         btn_block.pack(side="right", padx=10, pady=8)
+
+        self.btn_calc_max = self._make_btn(
+            btn_block,
+            "คำนวณจอสูงสุด",
+            self.open_max_windows_calculator,
+            bg="#4B3B8F",
+            hover="#6C5CE7",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_calc_max.pack(side="left", padx=(0, 5))
 
         self.btn_reset_multi = self._make_btn(
             btn_block,
@@ -349,6 +462,27 @@ class RobloxRejoinerApp:
         )
         self.ent_license_key.pack(side="left", pady=6, ipady=2)
         self.ent_license_key.bind("<Return>", lambda _e: self.verify_license_from_bar())
+
+        def _paste_license_bar() -> None:
+            try:
+                clip = self.root.clipboard_get().strip().upper()
+                if clip:
+                    self.var_license_key.set(clip)
+                    self.ent_license_key.focus_set()
+                    self.ent_license_key.icursor("end")
+            except Exception:
+                pass
+
+        self._make_btn(
+            lic_bar,
+            "วาง",
+            _paste_license_bar,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        ).pack(side="left", padx=(6, 0), pady=6)
 
         self.btn_verify_license = self._make_btn(
             lic_bar,
@@ -1603,10 +1737,22 @@ class RobloxRejoinerApp:
         ).grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=4, ipady=3)
 
         tk.Label(grid, text="License Key:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=4)
+        key_row = tk.Frame(grid, bg=BG_CARD)
+        key_row.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=4)
         tk.Entry(
-            grid, textvariable=v_key, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT,
+            key_row, textvariable=v_key, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT,
             relief="flat", font=("Consolas", 10, "bold"), highlightbackground=BORDER, highlightthickness=1,
-        ).grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=4, ipady=3)
+        ).pack(side="left", fill="x", expand=True, ipady=3)
+
+        def _paste_dialog_key() -> None:
+            try:
+                clip = dlg.clipboard_get().strip().upper()
+                if clip:
+                    v_key.set(clip)
+            except Exception:
+                pass
+
+        self._make_btn(key_row, "วาง", _paste_dialog_key, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8, "bold"), padx=8, pady=3).pack(side="left", padx=(6, 0))
 
         lbl_msg = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, anchor="w", wraplength=470, justify="left")
         lbl_msg.pack(fill="x", pady=(10, 8))
