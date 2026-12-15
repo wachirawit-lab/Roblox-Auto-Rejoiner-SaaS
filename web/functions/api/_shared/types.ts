@@ -1,5 +1,9 @@
 export interface Env {
   // Short names (recommended for Cloudflare UI) + long-name fallbacks
+  VITE_SB_URL?: string;
+  VITE_SB_KEY?: string;
+  VITE_SUPABASE_URL?: string;
+  VITE_SUPABASE_ANON_KEY?: string;
   SB_URL?: string;
   SB_SECRET_KEY?: string;
   SUPABASE_URL?: string;

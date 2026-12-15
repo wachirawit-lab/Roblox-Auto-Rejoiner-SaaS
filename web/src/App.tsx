@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navbar, type RouteName } from "./components/Navbar";
 import { apiFetch } from "./lib/api";
-import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { ensureSupabaseReady, isSupabaseConfigured, supabase } from "./lib/supabase";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -20,6 +20,8 @@ function routeFromPath(): RouteName {
 
 export function App() {
   const [route, setRoute] = useState<RouteName>(routeFromPath);
+  const [ready, setReady] = useState<boolean>(isSupabaseConfigured);
+  const [configured, setConfigured] = useState<boolean>(isSupabaseConfigured);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -46,14 +48,22 @@ export function App() {
   }
 
   useEffect(() => {
-    refreshSession();
-    const { data: sub } = supabase.auth.onAuthStateChange(() => {
-      refreshSession();
+    let unsub: (() => void) | null = null;
+    ensureSupabaseReady().then((ok) => {
+      setConfigured(ok);
+      setReady(true);
+      if (ok) {
+        refreshSession();
+        const { data: sub } = supabase.auth.onAuthStateChange(() => {
+          refreshSession();
+        });
+        unsub = () => sub.subscription.unsubscribe();
+      }
     });
     const onPop = () => setRoute(routeFromPath());
     window.addEventListener("popstate", onPop);
     return () => {
-      sub.subscription.unsubscribe();
+      if (unsub) unsub();
       window.removeEventListener("popstate", onPop);
     };
   }, []);
@@ -75,37 +85,45 @@ export function App() {
         onLogout={handleLogout}
       />
 
-      {!isSupabaseConfigured && (
+      {ready && !configured && (
         <div className="mx-auto max-w-5xl px-4 pt-4">
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-            โหมดพรีวิว: กรุณาตั้งค่า <code>VITE_SB_URL</code> และ <code>VITE_SB_KEY</code> ใน Cloudflare Build variables
+            โหมดพรีวิว: กรุณาตั้งค่า <code>VITE_SB_URL</code> และ <code>VITE_SB_KEY</code> ใน Cloudflare Runtime หรือ Build variables
           </div>
         </div>
       )}
 
-      {route === "home" && <LandingPage navigate={navigate} isLoggedIn={Boolean(userEmail)} />}
-      {route === "login" && <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />}
-      {route === "register" && <AuthPage mode="register" navigate={navigate} onSuccess={refreshSession} />}
-      {route === "dashboard" &&
-        (userEmail ? (
-          <DashboardPage navigate={navigate} />
-        ) : (
-          <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
-        ))}
-      {route === "topup" &&
-        (userEmail ? (
-          <TopupPage navigate={navigate} />
-        ) : (
-          <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
-        ))}
-      {route === "admin" &&
-        (isAdmin ? (
-          <AdminPage />
-        ) : (
-          <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-slate-400">
-            หน้านี้สำหรับผู้ดูแลระบบ (Admin) เท่านั้น
-          </div>
-        ))}
+      {!ready ? (
+        <div className="mx-auto max-w-md px-4 py-20 text-center text-sm text-slate-400">
+          กำลังเชื่อมต่อระบบ...
+        </div>
+      ) : (
+        <>
+          {route === "home" && <LandingPage navigate={navigate} isLoggedIn={Boolean(userEmail)} />}
+          {route === "login" && <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />}
+          {route === "register" && <AuthPage mode="register" navigate={navigate} onSuccess={refreshSession} />}
+          {route === "dashboard" &&
+            (userEmail ? (
+              <DashboardPage navigate={navigate} />
+            ) : (
+              <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
+            ))}
+          {route === "topup" &&
+            (userEmail ? (
+              <TopupPage navigate={navigate} />
+            ) : (
+              <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
+            ))}
+          {route === "admin" &&
+            (isAdmin ? (
+              <AdminPage />
+            ) : (
+              <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-slate-400">
+                หน้านี้สำหรับผู้ดูแลระบบ (Admin) เท่านั้น
+              </div>
+            ))}
+        </>
+      )}
     </div>
   );
 }

@@ -41,6 +41,20 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
+    if (pathname === "/api/config" && request.method.toUpperCase() === "GET") {
+      const supabaseUrl = (env.VITE_SB_URL || env.VITE_SUPABASE_URL || env.SB_URL || "").trim();
+      const supabaseKey = (env.VITE_SB_KEY || env.VITE_SUPABASE_ANON_KEY || "").trim();
+      return new Response(
+        JSON.stringify({ ok: true, supabaseUrl, supabaseKey }),
+        {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+        }
+      );
+    }
+
     if (pathname.startsWith("/api/")) {
       const mod = ROUTES[pathname];
       if (!mod) {
