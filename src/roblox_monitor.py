@@ -1,0 +1,1203 @@
+"""Roblox process management, old-window closing, and automatic disconnect detection."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import subprocess
+import threading
+import time
+from ctypes import wintypes
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+
+
+# Win32 Constants
+PROCESS_TERMINATE = 0x0001
+PROCESS_VM_READ = 0x0010
+PROCESS_SET_QUOTA = 0x0100
+PROCESS_SET_INFORMATION = 0x0200
+PROCESS_QUERY_INFORMATION = 0x0400
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+STILL_ACTIVE = 259
+SW_SHOW = 5
+SW_SHOWMINNOACTIVE = 7
+SW_RESTORE = 9
+WM_CLOSE = 0x0010
+SPI_GETWORKAREA = 0x0030
+HWND_TOPMOST = ctypes.c_void_p(-1)
+HWND_NOTOPMOST = ctypes.c_void_p(-2)
+SWP_NOMOVE = 0x0002
+SWP_NOSIZE = 0x0001
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+CREATE_NO_WINDOW = 0x08000000
+
+ROBLOX_GAME_EXES = {"robloxplayerbeta.exe", "windows10universal.exe"}
+RAM_EXE_NAME = "roblox account manager.exe"
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * 260),
+    ]
+
+
+class PROCESS_BASIC_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("Reserved1", ctypes.c_void_p),
+        ("PebBaseAddress", ctypes.c_void_p),
+        ("Reserved2", ctypes.c_void_p * 2),
+        ("UniqueProcessId", ctypes.c_void_p),
+        ("Reserved3", ctypes.c_void_p),
+    ]
+
+
+class UNICODE_STRING(ctypes.Structure):
+    _fields_ = [
+        ("Length", ctypes.c_uint16),
+        ("MaximumLength", ctypes.c_uint16),
+        ("_pad", ctypes.c_uint32),
+        ("Buffer", ctypes.c_uint64),
+    ]
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("ullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+ntdll = ctypes.WinDLL("ntdll")
+
+ENUM_WND_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+user32.EnumWindows.argtypes = [ENUM_WND_PROC, wintypes.LPARAM]
+user32.EnumWindows.restype = wintypes.BOOL
+
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.IsIconic.restype = wintypes.BOOL
+
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wintypes.HWND
+
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.restype = wintypes.BOOL
+
+user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.BringWindowToTop.restype = wintypes.BOOL
+
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    ctypes.c_void_p,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+]
+user32.SetWindowPos.restype = wintypes.BOOL
+
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.AttachThreadInput.restype = wintypes.BOOL
+
+user32.IsHungAppWindow.argtypes = [wintypes.HWND]
+user32.IsHungAppWindow.restype = wintypes.BOOL
+
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostMessageW.restype = wintypes.BOOL
+
+user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+user32.SystemParametersInfoW.restype = wintypes.BOOL
+
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetWindowRect.restype = wintypes.BOOL
+
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+kernel32.TerminateProcess.restype = wintypes.BOOL
+
+kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CloseHandle.restype = wintypes.BOOL
+
+kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+
+kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+kernel32.Process32FirstW.restype = wintypes.BOOL
+
+kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+kernel32.Process32NextW.restype = wintypes.BOOL
+
+kernel32.ReadProcessMemory.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_size_t,
+    ctypes.POINTER(ctypes.c_size_t),
+]
+kernel32.ReadProcessMemory.restype = wintypes.BOOL
+
+kernel32.SetProcessWorkingSetSize.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t]
+kernel32.SetProcessWorkingSetSize.restype = wintypes.BOOL
+
+kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel32.SetPriorityClass.restype = wintypes.BOOL
+
+kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MEMORYSTATUSEX)]
+kernel32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+
+ntdll.NtQueryInformationProcess.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_ulong,
+    ctypes.POINTER(ctypes.c_ulong),
+]
+ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+
+
+# Security / human verification prompt patterns (must wait for human, never auto-close or bypass)
+SECURITY_CHALLENGE_PATTERNS = [
+    re.compile(r'"feature"\s*:\s*"challengeDisplayed"', re.IGNORECASE),
+    re.compile(r'"feature"\s*:\s*"challengePageLoaded"', re.IGNORECASE),
+]
+
+# Pattern proving Roblox closed itself because another Roblox instance launched without Multi-Roblox mutex
+SINGLETON_KICK_PATTERN = re.compile(
+    r"\[FLog::WndProcessCheck\]\s*WindowsAppReloadTelemetry\s+EventWaitResultUpdate",
+    re.IGNORECASE,
+)
+
+# Log patterns indicating immediate disconnect/error dialog (not a normal in-game teleport)
+FATAL_DISCONNECT_PATTERNS = [
+    re.compile(r"ErrorPrompt", re.IGNORECASE),
+    re.compile(r"Client\s+has\s+been\s+disconnected\s+with\s+reason\s*:", re.IGNORECASE),
+    re.compile(r"Lost\s+connection\s+with\s+reason\s*:", re.IGNORECASE),
+    re.compile(r"GuiMessage.*(?:disconnect|error\s*code|kicked|lost connection|same account|idle)", re.IGNORECASE),
+    re.compile(r"(?:Error\s*Code|รหัสข้อผิดพลาด)\s*:\s*(?:266|267|272|273|277|278|279|280|291|524|529)", re.IGNORECASE),
+    re.compile(r"You\s+(?:were|have been)\s+kicked", re.IGNORECASE),
+    re.compile(r"Same\s+account\s+launched", re.IGNORECASE),
+    re.compile(r"Disconnected\s+from\s+(?:the\s+)?game", re.IGNORECASE),
+    re.compile(r"Lost\s+connection\s+to\s+the\s+game\s+server", re.IGNORECASE),
+    re.compile(r"idle\s+for\s+20\s+minutes", re.IGNORECASE),
+    re.compile(r"Server\s+has\s+shut\s+down", re.IGNORECASE),
+    re.compile(r"leaveUGCGameInternal", re.IGNORECASE),
+    re.compile(r"Sending\s+disconnect\s+with\s+reason", re.IGNORECASE),
+]
+
+# Soft disconnect patterns (can also occur briefly during in-game teleports)
+SOFT_DISCONNECT_PATTERNS = [
+    re.compile(r"\[DFLog::NetworkClient\]\s*Client:Disconnect", re.IGNORECASE),
+    re.compile(r"\[FLog::Network\]\s*NetworkClient:Remove", re.IGNORECASE),
+    re.compile(r"\[FLog::Network\]\s*Replicator destroyed", re.IGNORECASE),
+]
+
+# Pattern for extracting Roblox numeric UserID from game log
+USERID_PATTERN = re.compile(r"userid:(\d+)", re.IGNORECASE)
+
+# Reconnected / teleport succeeded patterns (cancels pending soft disconnect & clears security prompt)
+CONNECTED_PATTERNS = [
+    re.compile(r"\[DFLog::NetworkClient\]\s*Connection accepted", re.IGNORECASE),
+    re.compile(r"\[FLog::Network\]\s*Replicator created", re.IGNORECASE),
+]
+
+
+@dataclass
+class RobloxProcessInfo:
+    pid: int
+    name: str
+    hwnd: Optional[int] = None
+    is_tray: bool = False
+    log_path: Optional[Path] = None
+    crash_handler_pid: Optional[int] = None
+    userid: Optional[str] = None
+
+
+@dataclass
+class AccountMonitorState:
+    username: str
+    userid: Optional[str] = None
+    pid: Optional[int] = None
+    log_path: Optional[Path] = None
+    log_offset: int = 0
+    launched_at: float = 0.0
+    last_rejoin_at: float = 0.0
+    pending_disconnect_at: Optional[float] = None
+    pending_reason: str = ""
+    hung_since: Optional[float] = None
+    awaiting_verification: bool = False
+    verification_notified: bool = False
+    closed_by_singleton_conflict: bool = False
+    status: str = "idle"           # idle, joining, online, checking, verify, disconnected
+    status_detail: str = "พร้อม"
+    rejoin_count: int = 0
+
+
+class RobloxMonitor:
+    """Tracks running Roblox game clients, closes old windows, and detects disconnects."""
+
+    def __init__(self) -> None:
+        self._tray_cache: Dict[int, bool] = {}
+        self._log_cache: Dict[int, Path] = {}
+        self._crash_handler_cache: Dict[int, int] = {}
+        self._last_meta_refresh: float = 0.0
+
+    @staticmethod
+    def get_logs_dir() -> Path:
+        local = os.environ.get("LOCALAPPDATA", "")
+        return Path(local) / "Roblox" / "logs"
+
+    @staticmethod
+    def get_global_settings_path() -> Path:
+        local = os.environ.get("LOCALAPPDATA", "")
+        return Path(local) / "Roblox" / "GlobalBasicSettings_13.xml"
+
+    @classmethod
+    def apply_lowest_graphics_settings(
+        cls, fps_cap: int = 30, mute_audio: bool = False
+    ) -> Tuple[bool, str]:
+        """
+        Set Roblox official GlobalBasicSettings_13.xml to lowest graphics quality (level 1),
+        windowed mode, and optional FPS cap / mute to minimize RAM and VRAM usage.
+        Creates a one-time .backup file before modifying.
+        """
+        xml_path = cls.get_global_settings_path()
+        if not xml_path.is_file():
+            return False, f"ไม่พบไฟล์ {xml_path} (กรุณาเปิด Roblox อย่างน้อย 1 ครั้งก่อน)"
+
+        backup_path = xml_path.with_suffix(".xml.backup")
+        content = xml_path.read_text(encoding="utf-8", errors="ignore")
+        if not backup_path.exists():
+            backup_path.write_text(content, encoding="utf-8")
+
+        replacements = [
+            (r'(<token\s+name="SavedQualityLevel">)\s*-?\d+\s*(</token>)', r"\g<1>1\g<2>"),
+            (r'(<int\s+name="GraphicsQualityLevel">)\s*-?\d+\s*(</int>)', r"\g<1>1\g<2>"),
+            (r'(<bool\s+name="Fullscreen">)\s*(?:true|false)\s*(</bool>)', r"\g<1>false\g<2>"),
+            (r'(<bool\s+name="StartMaximized">)\s*(?:true|false)\s*(</bool>)', r"\g<1>false\g<2>"),
+            (r'(<int\s+name="FramerateCap">)\s*-?\d+\s*(</int>)', rf"\g<1>{int(fps_cap)}\g<2>"),
+        ]
+        if mute_audio:
+            replacements.append(
+                (r'(<float\s+name="MasterVolume">)\s*[0-9.]+\s*(</float>)', r"\g<1>0\g<2>")
+            )
+
+        updated = content
+        for pat, rep in replacements:
+            updated = re.sub(pat, rep, updated, flags=re.IGNORECASE)
+
+        xml_path.write_text(updated, encoding="utf-8")
+        fps_note = f"FPS Cap={fps_cap}" if fps_cap > 0 else "FPS=ปกติ"
+        mute_note = ", ปิดเสียง" if mute_audio else ""
+        return (
+            True,
+            f"ปรับกราฟิก Roblox เป็นระดับต่ำสุด (Level 1, Windowed, {fps_note}{mute_note}) เรียบร้อยแล้ว — มีผลกับจอที่เปิดใหม่ (หรือกด Rejoin)",
+        )
+
+    @classmethod
+    def restore_graphics_settings(cls) -> Tuple[bool, str]:
+        xml_path = cls.get_global_settings_path()
+        backup_path = xml_path.with_suffix(".xml.backup")
+        if not backup_path.is_file():
+            return False, "ไม่พบไฟล์สำรอง GlobalBasicSettings_13.xml.backup"
+        xml_path.write_text(backup_path.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
+        return True, "คืนค่าการตั้งค่ากราฟิก Roblox กลับเป็นค่าเดิมเรียบร้อยแล้ว"
+
+    @staticmethod
+    def get_system_ram_gb() -> Tuple[float, float, int]:
+        """Return (used_gb, total_gb, percent_load) via Win32 GlobalMemoryStatusEx."""
+        stat = MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if not kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            return 0.0, 0.0, 0
+        total = stat.ullTotalPhys / (1024 ** 3)
+        avail = stat.ullAvailPhys / (1024 ** 3)
+        return round(total - avail, 1), round(total, 1), int(stat.dwMemoryLoad)
+
+    def trim_roblox_memory(self, set_low_priority: bool = True) -> int:
+        """
+        Trim unused working-set memory from all running Roblox processes via Windows
+        SetProcessWorkingSetSize(-1, -1) and optionally lower CPU priority to Below Normal
+        so Windows stays responsive when running 8-10 instances.
+        """
+        pids = self._snapshot_roblox_pids()
+        trimmed = 0
+        access = PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION
+        if set_low_priority:
+            access |= PROCESS_SET_INFORMATION
+
+        for pid, _exe in pids:
+            hproc = kernel32.OpenProcess(access, False, pid)
+            if not hproc:
+                continue
+            try:
+                if kernel32.SetProcessWorkingSetSize(hproc, ctypes.c_size_t(-1), ctypes.c_size_t(-1)):
+                    trimmed += 1
+                if set_low_priority:
+                    kernel32.SetPriorityClass(hproc, BELOW_NORMAL_PRIORITY_CLASS)
+            finally:
+                kernel32.CloseHandle(hproc)
+        return trimmed
+
+    def minimize_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
+        """Minimize Roblox game windows without stealing focus to slash GPU/VRAM load."""
+        exclude = exclude_pids or set()
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
+        minimized = 0
+        for proc in procs:
+            if proc.pid in exclude or not proc.hwnd:
+                continue
+            if not user32.IsIconic(proc.hwnd):
+                user32.ShowWindow(proc.hwnd, SW_SHOWMINNOACTIVE)
+                minimized += 1
+        return minimized
+
+    def resize_and_tile_windows(
+        self, width: int = 480, height: int = 360, per_row: int = 5
+    ) -> Tuple[int, Tuple[int, int]]:
+        """
+        Shrink all open Roblox game windows to the target resolution (Roblox clamps to its
+        minimum allowed size) and arrange them cleanly in overlapping rows of `per_row`
+        windows (default: 5 per row) spanning the full monitor work area.
+        Returns (count_resized, (actual_width, actual_height)).
+        """
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
+        hwnds = [p.hwnd for p in procs if p.hwnd]
+        if not hwnds:
+            return 0, (width, height)
+
+        work = wintypes.RECT()
+        if not user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(work), 0):
+            work = wintypes.RECT(0, 0, 1920, 1040)
+
+        work_w = max(400, work.right - work.left)
+        work_h = max(300, work.bottom - work.top)
+
+        # Measure actual minimum window size Roblox permits after resizing window 0
+        first_hwnd = hwnds[0]
+        if user32.IsIconic(first_hwnd):
+            user32.ShowWindow(first_hwnd, SW_RESTORE)
+        user32.SetWindowPos(
+            first_hwnd, None, work.left, work.top, int(width), int(height), SWP_NOZORDER | SWP_NOACTIVATE
+        )
+        rc = wintypes.RECT()
+        if user32.GetWindowRect(first_hwnd, ctypes.byref(rc)):
+            actual_w = max(200, rc.right - rc.left)
+            actual_h = max(150, rc.bottom - rc.top)
+        else:
+            actual_w, actual_h = int(width), int(height)
+
+        cols = max(1, int(per_row))
+        total = len(hwnds)
+        num_rows = max(1, (total + cols - 1) // cols)
+
+        # Horizontal step: fit `cols` windows cleanly across work_w (overlapping evenly if needed)
+        if cols == 1:
+            step_x = 0.0
+        elif actual_w * cols <= work_w:
+            step_x = float(actual_w)
+        else:
+            step_x = max(24.0, (work_w - actual_w) / float(cols - 1))
+
+        # Vertical step: fit `num_rows` cleanly across work_h (overlapping evenly if needed)
+        if num_rows == 1:
+            step_y = 0.0
+        elif actual_h * num_rows <= work_h:
+            step_y = float(actual_h)
+        else:
+            step_y = max(32.0, (work_h - actual_h) / float(num_rows - 1))
+
+        # Position in clean reading order (left-to-right, top-to-bottom) with neat Z-order cascade
+        prev_hwnd = None
+        for idx, hwnd in enumerate(hwnds):
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            col = idx % cols
+            row = idx // cols
+            x = int(round(work.left + col * step_x))
+            y = int(round(work.top + row * step_y))
+            # Keep every window inside the work area bounds
+            x = max(work.left, min(x, work.right - min(actual_w, work_w)))
+            y = max(work.top, min(y, work.bottom - min(actual_h, work_h)))
+
+            flags = SWP_NOACTIVATE | SWP_SHOWWINDOW
+            if prev_hwnd is None:
+                user32.SetWindowPos(hwnd, None, x, y, int(width), int(height), flags | SWP_NOZORDER)
+            else:
+                # Layer cleanly so window #1 -> #2 -> #3 -> #4 -> #5 cascade neatly
+                user32.SetWindowPos(hwnd, ctypes.c_void_p(0), x, y, int(width), int(height), flags)
+            prev_hwnd = hwnd
+
+        return len(hwnds), (actual_w, actual_h)
+
+    @staticmethod
+    def check_ram_multi_warnings(ram_folder: str) -> List[str]:
+        """Read RAMSettings.ini (read-only) to warn about settings that cause other accounts to close."""
+        warnings: List[str] = []
+        if not ram_folder or not ram_folder.strip():
+            return warnings
+        ini_path = Path(ram_folder) / "RAMSettings.ini"
+        if ini_path.is_file():
+            try:
+                content = ini_path.read_text(encoding="utf-8", errors="ignore")
+                if re.search(r"^\s*AutoCloseLastProcess\s*=\s*true\s*$", content, re.IGNORECASE | re.MULTILINE):
+                    warnings.append(
+                        "พบ RAMSettings.ini ตั้งค่า AutoCloseLastProcess=true (อาจทำให้เปิดไอดีใหม่แล้วปิดไอดีเก่า — แนะนำให้ปิด 'Auto Close Last Process' ในการตั้งค่าของ Roblox Account Manager)"
+                    )
+                if re.search(r"^\s*EnableMultiRbx\s*=\s*false\s*$", content, re.IGNORECASE | re.MULTILINE):
+                    warnings.append(
+                        "พบ RAMSettings.ini ปิด EnableMultiRbx อยู่ — กรุณาเปิด 'Multi Roblox' ในการตั้งค่าของ Roblox Account Manager เพื่อให้เปิดหลายจอพร้อมกันได้"
+                    )
+            except Exception:
+                pass
+        return warnings
+
+    @staticmethod
+    def fix_ram_multi_settings(ram_folder: str) -> Tuple[bool, List[str]]:
+        """Update RAMSettings.ini so Multi-Roblox works cleanly without closing previous accounts."""
+        ini_path = Path(ram_folder) / "RAMSettings.ini"
+        if not ini_path.is_file():
+            return False, [f"ไม่พบไฟล์ {ini_path}"]
+
+        content = ini_path.read_text(encoding="utf-8", errors="ignore")
+        new_content = content
+        changes: List[str] = []
+
+        if re.search(r"^\s*AutoCloseLastProcess\s*=\s*true\s*$", new_content, re.IGNORECASE | re.MULTILINE):
+            new_content = re.sub(
+                r"^(\s*AutoCloseLastProcess\s*=\s*)true(\s*)$",
+                r"\g<1>false\g<2>",
+                new_content,
+                flags=re.IGNORECASE | re.MULTILINE,
+            )
+            changes.append("เปลี่ยน AutoCloseLastProcess=false")
+        elif not re.search(r"^\s*AutoCloseLastProcess\s*=", new_content, re.IGNORECASE | re.MULTILINE):
+            new_content = re.sub(
+                r"(\[General\]\r?\n)",
+                r"\1AutoCloseLastProcess=false\r\n",
+                new_content,
+                count=1,
+            )
+            changes.append("เพิ่ม AutoCloseLastProcess=false")
+
+        if re.search(r"^\s*EnableMultiRbx\s*=\s*false\s*$", new_content, re.IGNORECASE | re.MULTILINE):
+            new_content = re.sub(
+                r"^(\s*EnableMultiRbx\s*=\s*)false(\s*)$",
+                r"\g<1>true\g<2>",
+                new_content,
+                flags=re.IGNORECASE | re.MULTILINE,
+            )
+            changes.append("เปลี่ยน EnableMultiRbx=true")
+        elif not re.search(r"^\s*EnableMultiRbx\s*=", new_content, re.IGNORECASE | re.MULTILINE):
+            new_content = re.sub(
+                r"(\[General\]\r?\n)",
+                r"\1EnableMultiRbx=true\r\n",
+                new_content,
+                count=1,
+            )
+            changes.append("เพิ่ม EnableMultiRbx=true")
+
+        if new_content != content:
+            ini_path.write_text(new_content, encoding="utf-8")
+            return True, changes
+        return False, ["RAMSettings.ini ตั้งค่า Multi-Roblox ถูกต้องอยู่แล้ว"]
+
+    @staticmethod
+    def _snapshot_pids_by_names(target_names: Set[str]) -> List[Tuple[int, str]]:
+        """Fast Win32 snapshot of matching executables."""
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap == INVALID_HANDLE_VALUE or not snap:
+            return []
+        result: List[Tuple[int, str]] = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+                while True:
+                    exe = entry.szExeFile.lower()
+                    if exe in target_names:
+                        result.append((int(entry.th32ProcessID), entry.szExeFile))
+                    if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                        break
+        finally:
+            kernel32.CloseHandle(snap)
+        return result
+
+    @classmethod
+    def _snapshot_roblox_pids(cls) -> List[Tuple[int, str]]:
+        return cls._snapshot_pids_by_names(ROBLOX_GAME_EXES)
+
+    def bring_pid_window_to_front(self, pid: int) -> bool:
+        """Bring a Roblox window for `pid` to the foreground so the user can see/verify it."""
+        hwnds = self.find_windows_for_pid(pid, visible_only=True)
+        if not hwnds:
+            hwnds = self.find_windows_for_pid(pid, visible_only=False)
+        if not hwnds:
+            return False
+
+        hwnd = hwnds[0]
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            time.sleep(0.15)
+        else:
+            user32.ShowWindow(hwnd, SW_SHOW)
+
+        fg_hwnd = user32.GetForegroundWindow()
+        cur_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+
+        attached_fg = False
+        attached_target = False
+        try:
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            if target_tid and target_tid != cur_tid:
+                attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+            # Briefly toggle TOPMOST -> NOTOPMOST to reliably surface window on Windows 11
+            flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+            user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached_target:
+                user32.AttachThreadInput(cur_tid, target_tid, False)
+            if attached_fg:
+                user32.AttachThreadInput(cur_tid, fg_tid, False)
+        return True
+
+    def reset_multi_roblox(self, ram_folder: str) -> Tuple[int, int, List[str], Optional[Path]]:
+        """
+        Cleanly reset Multi-Roblox in the exact required order:
+        1. Close Roblox Account Manager (so it doesn't overwrite RAMSettings.ini)
+        2. Close all Roblox processes (including --launch-to-tray) to release singleton mutex
+        3. Ensure AutoCloseLastProcess=false and EnableMultiRbx=true in RAMSettings.ini
+        4. Relaunch Roblox Account Manager first so it owns the Multi-Roblox lock
+        """
+        ram_pids = [pid for pid, _ in self._snapshot_pids_by_names({RAM_EXE_NAME})]
+        closed_ram = 0
+        for rpid in ram_pids:
+            if self.close_pid(rpid, graceful_timeout=2.5):
+                closed_ram += 1
+
+        closed_rbx = self.close_all_games(include_tray=True)
+        time.sleep(0.6)
+
+        _changed, changes = self.fix_ram_multi_settings(ram_folder)
+
+        exe = Path(ram_folder) / "Roblox Account Manager.exe"
+        if exe.is_file():
+            subprocess.Popen([str(exe)], cwd=str(exe.parent))
+            return closed_ram, closed_rbx, changes, exe
+        return closed_ram, closed_rbx, changes, None
+
+    @staticmethod
+    def is_pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not hproc:
+            return False
+        try:
+            code = wintypes.DWORD(0)
+            if not kernel32.GetExitCodeProcess(hproc, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(hproc)
+
+    @staticmethod
+    def find_windows_for_pid(pid: int, visible_only: bool = True) -> List[int]:
+        hwnds: List[int] = []
+
+        def callback(hwnd: int, _lp: int) -> bool:
+            if visible_only and not user32.IsWindowVisible(hwnd):
+                return True
+            w_pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(w_pid))
+            if w_pid.value == pid:
+                hwnds.append(int(hwnd))
+            return True
+
+        user32.EnumWindows(ENUM_WND_PROC(callback), 0)
+        return hwnds
+
+    @staticmethod
+    def is_window_hung(hwnd: int) -> bool:
+        try:
+            return bool(user32.IsHungAppWindow(hwnd))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _read_process_cmdline_native(pid: int) -> Optional[str]:
+        """Fast native Win32 PEB CommandLine reader (<0.2ms, zero PowerShell overhead)."""
+        if ctypes.sizeof(ctypes.c_void_p) != 8:
+            return None
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, pid)
+        if not hproc:
+            return None
+        try:
+            pbi = PROCESS_BASIC_INFORMATION()
+            ret_len = ctypes.c_ulong(0)
+            status = ntdll.NtQueryInformationProcess(
+                hproc, 0, ctypes.byref(pbi), ctypes.sizeof(pbi), ctypes.byref(ret_len)
+            )
+            if status != 0 or not pbi.PebBaseAddress:
+                return None
+
+            # 64-bit PEB -> ProcessParameters pointer at offset 0x20
+            proc_params = ctypes.c_uint64(0)
+            read = ctypes.c_size_t(0)
+            if not kernel32.ReadProcessMemory(
+                hproc, ctypes.c_void_p(pbi.PebBaseAddress + 0x20), ctypes.byref(proc_params), 8, ctypes.byref(read)
+            ) or not proc_params.value:
+                return None
+
+            # 64-bit RTL_USER_PROCESS_PARAMETERS -> CommandLine UNICODE_STRING at offset 0x70
+            us = UNICODE_STRING()
+            if not kernel32.ReadProcessMemory(
+                hproc, ctypes.c_void_p(proc_params.value + 0x70), ctypes.byref(us), ctypes.sizeof(us), ctypes.byref(read)
+            ) or us.Length == 0 or not us.Buffer:
+                return None
+
+            byte_len = min(int(us.Length), 16384)
+            buf = ctypes.create_string_buffer(byte_len)
+            if not kernel32.ReadProcessMemory(
+                hproc, ctypes.c_void_p(us.Buffer), buf, byte_len, ctypes.byref(read)
+            ):
+                return None
+            return buf.raw[: read.value].decode("utf-16-le", errors="ignore")
+        except Exception:
+            return None
+        finally:
+            kernel32.CloseHandle(hproc)
+
+    def _refresh_process_metadata(self, force: bool = False) -> None:
+        """Read Player & CrashHandler command lines natively via PEB to map PID -> tray flag & exact log file."""
+        now = time.monotonic()
+        if not force and (now - self._last_meta_refresh) < 1.5:
+            return
+        self._last_meta_refresh = now
+
+        targets = self._snapshot_pids_by_names({"robloxplayerbeta.exe", "robloxcrashhandler.exe"})
+        live_pids: Set[int] = set()
+        for pid, exe in targets:
+            name = exe.lower()
+            cmd = self._read_process_cmdline_native(pid)
+            if not cmd:
+                continue
+            if name == "robloxplayerbeta.exe":
+                live_pids.add(pid)
+                self._tray_cache[pid] = "--launch-to-tray" in cmd.lower()
+            elif name == "robloxcrashhandler.exe":
+                m_pid = re.search(r"--annotation=PID=(\d+)", cmd)
+                m_log = re.search(r'=([A-Za-z]:\\[^"\s]+_last\.log)', cmd)
+                if m_pid:
+                    target_pid = int(m_pid.group(1))
+                    self._crash_handler_cache[target_pid] = pid
+                    if m_log:
+                        self._log_cache[target_pid] = Path(m_log.group(1))
+
+        for stale in list(self._tray_cache.keys()):
+            if stale not in live_pids and not self.is_pid_alive(stale):
+                self._tray_cache.pop(stale, None)
+                self._log_cache.pop(stale, None)
+                self._crash_handler_cache.pop(stale, None)
+
+    def list_game_processes(
+        self, refresh_metadata: bool = False, include_tray: bool = False
+    ) -> List[RobloxProcessInfo]:
+        """Return active Roblox game processes (excluding --launch-to-tray helper unless include_tray=True)."""
+        raw = self._snapshot_roblox_pids()
+        if not raw:
+            return []
+
+        unknown_pids = [
+            pid for pid, name in raw if name.lower() == "robloxplayerbeta.exe" and pid not in self._tray_cache
+        ]
+        if refresh_metadata or unknown_pids:
+            self._refresh_process_metadata()
+
+        games: List[RobloxProcessInfo] = []
+        for pid, name in raw:
+            is_tray = self._tray_cache.get(pid, False)
+            hwnds = self.find_windows_for_pid(pid, visible_only=True)
+            hwnd = hwnds[0] if hwnds else None
+            if not include_tray and is_tray and hwnd is None:
+                continue
+            games.append(
+                RobloxProcessInfo(
+                    pid=pid,
+                    name=name,
+                    hwnd=hwnd,
+                    is_tray=is_tray,
+                    log_path=self._log_cache.get(pid),
+                    crash_handler_pid=self._crash_handler_cache.get(pid),
+                )
+            )
+        return games
+
+    def count_game_clients(self) -> int:
+        """Count real Roblox game instances (ignoring --launch-to-tray)."""
+        return len(self.list_game_processes(refresh_metadata=False, include_tray=False))
+
+    def get_game_pids(self) -> Set[int]:
+        return {p.pid for p in self.list_game_processes(refresh_metadata=False, include_tray=False)}
+
+    def get_all_roblox_pids(self) -> Set[int]:
+        """Return ALL RobloxPlayerBeta / UWP PIDs immediately (even before their window is visible)."""
+        return {pid for pid, _ in self._snapshot_roblox_pids()}
+
+    @staticmethod
+    def extract_userid_from_log(log_path: Optional[Path]) -> Optional[str]:
+        """Extract the logged-in Roblox numeric userid from a player's log file."""
+        if not log_path or not log_path.is_file():
+            return None
+        try:
+            # Read first 256 KB (GameJoinLoadTime with userid appears near the top) + tail if needed
+            size = log_path.stat().st_size
+            with log_path.open("rb") as fh:
+                head = fh.read(min(size, 256 * 1024)).decode("utf-8", errors="ignore")
+            m = USERID_PATTERN.search(head)
+            if m:
+                return m.group(1)
+            if size > 256 * 1024:
+                with log_path.open("rb") as fh:
+                    fh.seek(max(0, size - 256 * 1024))
+                    tail = fh.read(256 * 1024).decode("utf-8", errors="ignore")
+                matches = USERID_PATTERN.findall(tail)
+                if matches:
+                    return matches[-1]
+        except Exception:
+            pass
+        return None
+
+    def list_game_processes_with_userids(self, refresh_metadata: bool = True) -> List[RobloxProcessInfo]:
+        """Return active Roblox game processes with their resolved log_path and userid."""
+        procs = self.list_game_processes(refresh_metadata=refresh_metadata, include_tray=False)
+        for proc in procs:
+            if proc.log_path:
+                proc.userid = self.extract_userid_from_log(proc.log_path)
+        return procs
+
+    def find_pids_by_userid(self, userid: str) -> List[RobloxProcessInfo]:
+        """Find ALL live Roblox game windows currently logged into the given numeric userid."""
+        if not userid:
+            return []
+        return [
+            p for p in self.list_game_processes_with_userids(refresh_metadata=True)
+            if p.userid == str(userid)
+        ]
+
+    def close_pids_by_userid(self, userid: str, exclude_pid: Optional[int] = None) -> List[int]:
+        """Close every live Roblox window logged into `userid` (except exclude_pid if given)."""
+        closed_pids: List[int] = []
+        for proc in self.find_pids_by_userid(userid):
+            if exclude_pid is not None and proc.pid == exclude_pid:
+                continue
+            if self.close_pid(proc.pid):
+                closed_pids.append(proc.pid)
+        return closed_pids
+
+    def resolve_log_for_pid(self, pid: int) -> Optional[Path]:
+        if pid in self._log_cache and self._log_cache[pid].is_file():
+            return self._log_cache[pid]
+        self._refresh_process_metadata()
+        path = self._log_cache.get(pid)
+        if path and path.is_file():
+            return path
+        return None
+
+    def close_pid(self, pid: int, graceful_timeout: float = 1.5) -> bool:
+        """Close a specific Roblox process gracefully, then force-terminate if needed."""
+        if not self.is_pid_alive(pid):
+            return False
+
+        for hwnd in self.find_windows_for_pid(pid, visible_only=False):
+            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+
+        deadline = time.monotonic() + graceful_timeout
+        while time.monotonic() < deadline:
+            if not self.is_pid_alive(pid):
+                self._cleanup_pid_cache(pid)
+                return True
+            time.sleep(0.1)
+
+        hproc = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+        if hproc:
+            try:
+                kernel32.TerminateProcess(hproc, 0)
+            finally:
+                kernel32.CloseHandle(hproc)
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if not self.is_pid_alive(pid):
+                break
+            time.sleep(0.1)
+
+        self._cleanup_pid_cache(pid)
+        return True
+
+    def _cleanup_pid_cache(self, pid: int) -> None:
+        self._tray_cache.pop(pid, None)
+        self._log_cache.pop(pid, None)
+        self._crash_handler_cache.pop(pid, None)
+
+    def close_all_games(
+        self, exclude_pids: Optional[Set[int]] = None, include_tray: bool = False
+    ) -> int:
+        """Close all open Roblox game windows (optionally including --launch-to-tray)."""
+        exclude = exclude_pids or set()
+        games = self.list_game_processes(refresh_metadata=True, include_tray=include_tray)
+        closed = 0
+        for proc in games:
+            if proc.pid in exclude:
+                continue
+            if self.close_pid(proc.pid, graceful_timeout=1.2):
+                closed += 1
+        return closed
+
+    def wait_for_new_game_pid(
+        self,
+        before_pids: Set[int],
+        timeout: float = 22.0,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Optional[RobloxProcessInfo]:
+        """
+        Wait for a newly launched REAL Roblox game process after clicking Join/Follow.
+        Ignores short-lived launcher/bootstrapper processes by requiring the new PID to
+        either have a visible window or a paired CrashHandler log file AND remain alive.
+        """
+        deadline = time.monotonic() + timeout
+        captured_pid: Optional[int] = None
+        captured_name: str = "RobloxPlayerBeta.exe"
+        captured_log: Optional[Path] = None
+
+        while time.monotonic() < deadline:
+            if stop_event and stop_event.is_set():
+                return None
+
+            raw = self._snapshot_roblox_pids()
+            new_raw = [(pid, name) for pid, name in raw if pid not in before_pids]
+            if new_raw:
+                self._refresh_process_metadata(force=True)
+                # Prefer a new process that is already a real game window (visible HWND or has CrashHandler log)
+                ready_candidates = []
+                for pid, name in new_raw:
+                    if not self.is_pid_alive(pid):
+                        continue
+                    hwnds = self.find_windows_for_pid(pid, visible_only=True)
+                    log_p = self._log_cache.get(pid)
+                    is_tray = self._tray_cache.get(pid, False)
+                    if hwnds or (log_p is not None and not is_tray):
+                        ready_candidates.append((pid, name, log_p, bool(hwnds)))
+
+                if ready_candidates:
+                    # Prefer candidates with a visible window, newest last
+                    ready_candidates.sort(key=lambda item: (item[3], item[2] is not None))
+                    captured_pid, captured_name, captured_log, _ = ready_candidates[-1]
+                    break
+
+            if stop_event:
+                stop_event.wait(0.4)
+            else:
+                time.sleep(0.4)
+
+        if captured_pid is None:
+            # Final fallback: if a non-tray new PID is still alive at timeout, adopt it
+            raw = self._snapshot_roblox_pids()
+            alive_new = [
+                (pid, name) for pid, name in raw if pid not in before_pids and self.is_pid_alive(pid)
+            ]
+            if not alive_new:
+                return None
+            self._refresh_process_metadata(force=True)
+            captured_pid, captured_name = alive_new[-1]
+            captured_log = self._log_cache.get(captured_pid)
+
+        # Wait briefly (up to 6s) for CrashHandler to attach the log file if not attached yet
+        log_deadline = min(deadline + 4.0, time.monotonic() + 6.0)
+        log_path = captured_log or self.resolve_log_for_pid(captured_pid)
+        while log_path is None and time.monotonic() < log_deadline:
+            if stop_event and stop_event.is_set():
+                break
+            if not self.is_pid_alive(captured_pid):
+                return None
+            time.sleep(0.5)
+            log_path = self.resolve_log_for_pid(captured_pid)
+
+        if not self.is_pid_alive(captured_pid):
+            return None
+
+        hwnds = self.find_windows_for_pid(captured_pid, visible_only=True)
+        uid = self.extract_userid_from_log(log_path)
+        return RobloxProcessInfo(
+            pid=captured_pid,
+            name=captured_name,
+            hwnd=hwnds[0] if hwnds else None,
+            is_tray=self._tray_cache.get(captured_pid, False),
+            log_path=log_path,
+            crash_handler_pid=self._crash_handler_cache.get(captured_pid),
+            userid=uid,
+        )
+
+    def _read_new_log_lines(self, state: AccountMonitorState) -> List[str]:
+        if state.log_path is None and state.pid:
+            state.log_path = self.resolve_log_for_pid(state.pid)
+        if not state.log_path or not state.log_path.is_file():
+            return []
+        try:
+            size = state.log_path.stat().st_size
+            if size < state.log_offset:
+                state.log_offset = 0
+            if size == state.log_offset:
+                return []
+            with state.log_path.open("rb") as fh:
+                fh.seek(state.log_offset)
+                chunk = fh.read(min(size - state.log_offset, 2 * 1024 * 1024))
+                state.log_offset += len(chunk)
+            return chunk.decode("utf-8", errors="ignore").splitlines()
+        except Exception:
+            return []
+
+    @staticmethod
+    def is_log_awaiting_security(log_path: Optional[Path]) -> bool:
+        """Check whether a Roblox log currently has an unresolved Security challenge."""
+        if not log_path or not log_path.is_file():
+            return False
+        try:
+            size = log_path.stat().st_size
+            read_bytes = min(size, 512 * 1024)
+            with log_path.open("rb") as fh:
+                if size > read_bytes:
+                    fh.seek(size - read_bytes)
+                text = fh.read(read_bytes).decode("utf-8", errors="ignore")
+        except Exception:
+            return False
+
+        last_challenge = max(
+            (m.start() for pat in SECURITY_CHALLENGE_PATTERNS for m in pat.finditer(text)),
+            default=-1,
+        )
+        if last_challenge < 0:
+            return False
+        last_connected = max(
+            (m.start() for pat in CONNECTED_PATTERNS for m in pat.finditer(text)),
+            default=-1,
+        )
+        return last_challenge > last_connected
+
+    def scan_active_security_prompts(self) -> List[Tuple[int, Path]]:
+        """
+        Scan ALL currently running Roblox processes (including reused --launch-to-tray windows)
+        and return (pid, log_path) for any window currently displaying a Security challenge
+        that has NOT yet connected to a game afterward.
+        """
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=True)
+        active: List[Tuple[int, Path]] = []
+        for proc in procs:
+            log_path = proc.log_path or self.resolve_log_for_pid(proc.pid)
+            if self.is_log_awaiting_security(log_path):
+                active.append((proc.pid, log_path))
+        return active
+
+    def poll_verification_state(self, state: AccountMonitorState) -> str:
+        """
+        Lightweight check of a running account's log during launch/pause:
+        returns 'verify' if Security prompt is active, 'online' if entered game,
+        'dead' if process exited, or 'joining' otherwise.
+        """
+        if not state.pid or not self.is_pid_alive(state.pid):
+            return "dead"
+
+        lines = self._read_new_log_lines(state)
+        for line in lines:
+            if any(p.search(line) for p in CONNECTED_PATTERNS):
+                state.awaiting_verification = False
+                state.verification_notified = False
+                state.pending_disconnect_at = None
+                state.status = "online"
+                state.status_detail = f"ออนไลน์ (PID {state.pid})"
+                return "online"
+            if any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
+                state.awaiting_verification = True
+                state.pending_disconnect_at = None
+                state.status = "verify"
+                state.status_detail = "รอกดยืนยัน Security"
+
+        if state.awaiting_verification:
+            return "verify"
+        return state.status
+
+    def inspect_account(
+        self,
+        state: AccountMonitorState,
+        startup_grace: float = 25.0,
+        teleport_grace: float = 12.0,
+        detect_hung: bool = True,
+        hung_grace: float = 20.0,
+    ) -> Tuple[bool, str]:
+        """
+        Inspect a tracked account's live status.
+        Returns (is_disconnected, reason).
+        """
+        now = time.monotonic()
+        state.closed_by_singleton_conflict = False
+
+        # 1. No PID captured
+        if state.pid is None:
+            if now - state.launched_at >= startup_grace:
+                state.status = "disconnected"
+                state.status_detail = "ไม่พบหน้าต่างเกม"
+                return True, "ไม่พบหน้าต่าง Roblox เปิดขึ้นหลังกดเข้าเกม"
+            state.status = "joining"
+            state.status_detail = "กำลังเปิดเกม..."
+            return False, ""
+
+        # 2. Process exited / crashed (read final log lines first to check for Multi-Roblox conflict!)
+        if not self.is_pid_alive(state.pid):
+            final_lines = self._read_new_log_lines(state)
+            if any(SINGLETON_KICK_PATTERN.search(ln) for ln in final_lines):
+                state.closed_by_singleton_conflict = True
+                state.status = "disconnected"
+                state.status_detail = "เด้งออก (Multi-Roblox ชน)"
+                return (
+                    True,
+                    "Roblox ปิดจอเองเพราะเปิดหลายจอชนกัน (Multi-Roblox ไม่ทำงาน — ให้ปิด 'Auto Close Last Process' ใน RAM, กด 'ปิด Roblox ทั้งหมด' แล้วรีสตาร์ท RAM 1 ครั้ง)",
+                )
+            state.status = "disconnected"
+            state.status_detail = "ปิด/แครช"
+            return True, f"หน้าต่าง Roblox ปิดหรือแครช (PID {state.pid} หายไป)"
+
+        # 3. Inspect paired Roblox log file incrementally
+        lines = self._read_new_log_lines(state)
+        for line in lines:
+            # Learn numeric userid as soon as it appears in the log
+            if not state.userid:
+                m_uid = USERID_PATTERN.search(line)
+                if m_uid:
+                    state.userid = m_uid.group(1)
+
+            # Entered game / Reconnected / Teleport succeeded
+            if any(p.search(line) for p in CONNECTED_PATTERNS):
+                state.pending_disconnect_at = None
+                state.pending_reason = ""
+                state.awaiting_verification = False
+                state.verification_notified = False
+                continue
+
+            # Human verification / Security challenge prompt -> pause monitoring for this account!
+            if any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
+                state.awaiting_verification = True
+                state.pending_disconnect_at = None
+                state.hung_since = None
+                continue
+
+            # While waiting for human to complete Security verification, do not trigger disconnect
+            if state.awaiting_verification:
+                continue
+
+            # Immediate fatal disconnect / kick / error prompt
+            for pat in FATAL_DISCONNECT_PATTERNS:
+                if pat.search(line):
+                    if now - state.launched_at < 8.0 and "leaveUGCGameInternal" not in line:
+                        continue
+                    snippet = line.strip()[-110:]
+                    state.status = "disconnected"
+                    state.status_detail = "หลุด/โดนเตะ"
+                    return True, f"ตรวจพบอาการหลุดใน Log ({snippet})"
+
+            # Soft disconnect (could be an in-game teleport)
+            if any(p.search(line) for p in SOFT_DISCONNECT_PATTERNS):
+                if state.pending_disconnect_at is None and (now - state.launched_at >= 10.0):
+                    state.pending_disconnect_at = now
+                    state.pending_reason = "Client:Disconnect / NetworkClient:Remove"
+
+        # If Roblox is showing Security / human verification, double-check against log so it never gets stuck
+        if state.awaiting_verification:
+            if state.log_path and not self.is_log_awaiting_security(state.log_path):
+                state.awaiting_verification = False
+                state.verification_notified = False
+            else:
+                state.status = "verify"
+                state.status_detail = "รอกดยืนยัน Security"
+                return False, ""
+
+        if state.pending_disconnect_at is not None:
+            elapsed = now - state.pending_disconnect_at
+            if elapsed >= teleport_grace:
+                state.status = "disconnected"
+                state.status_detail = "หลุดจากเซิร์ฟ"
+                return (
+                    True,
+                    f"หลุดจากเซิร์ฟเวอร์ ({state.pending_reason} และไม่เชื่อมต่อใหม่ใน {int(teleport_grace)}s)",
+                )
+            state.status = "checking"
+            state.status_detail = f"รอย้ายแมพ ({int(teleport_grace - elapsed)}s)"
+            return False, ""
+
+        # 4. Check for frozen / Not Responding Roblox window (skip minimized AFK windows)
+        if detect_hung and (now - state.launched_at >= startup_grace):
+            hwnds = self.find_windows_for_pid(state.pid, visible_only=True)
+            if hwnds and not user32.IsIconic(hwnds[0]) and self.is_window_hung(hwnds[0]):
+                if state.hung_since is None:
+                    state.hung_since = now
+                elif now - state.hung_since >= hung_grace:
+                    state.status = "disconnected"
+                    state.status_detail = "เกมค้าง"
+                    return True, f"หน้าต่าง Roblox ค้าง (Not Responding เกิน {int(hung_grace)}s)"
+                state.status = "checking"
+                state.status_detail = "กำลังเช็คอาการค้าง..."
+                return False, ""
+            else:
+                state.hung_since = None
+
+        state.status = "online"
+        state.status_detail = f"ออนไลน์ (PID {state.pid})"
+        return False, ""

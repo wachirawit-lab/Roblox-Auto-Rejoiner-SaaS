@@ -1,0 +1,225 @@
+import { requireAuth } from "../_shared/auth";
+import { generateLicenseKey } from "../_shared/crypto";
+import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+
+interface PaymentWithPlan {
+  id: string;
+  user_id: string;
+  plan_id: string;
+  amount_thb: number;
+  status: string;
+  plans: {
+    name: string;
+    duration_days: number;
+    price_thb: number;
+  };
+}
+
+interface LicenseRow {
+  id: string;
+  license_key: string;
+  expires_at: string;
+  status: string;
+}
+
+interface SlipOkResponse {
+  success?: boolean;
+  code?: number;
+  message?: string;
+  data?: {
+    success?: boolean;
+    transRef?: string;
+    amount?: number;
+    transDate?: string;
+    transTime?: string;
+    sender?: { displayName?: string; name?: string };
+    receiver?: {
+      displayName?: string;
+      name?: string;
+      account?: { value?: string };
+      proxy?: { value?: string };
+    };
+  };
+}
+
+function receiverMatches(slipData: NonNullable<SlipOkResponse["data"]>, matchConfig: string): boolean {
+  const tokens = matchConfig
+    .split(",")
+    .map((s) => s.replace(/\D/g, ""))
+    .filter((s) => s.length >= 4);
+  if (!tokens.length) return true;
+
+  const rawValues = [
+    slipData.receiver?.account?.value || "",
+    slipData.receiver?.proxy?.value || "",
+  ]
+    .map((v) => v.replace(/\D/g, ""))
+    .filter(Boolean);
+
+  return rawValues.some((digits) => tokens.some((needle) => digits.includes(needle)));
+}
+
+export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  try {
+    const auth = await requireAuth(request, env);
+    if (auth instanceof Response) return auth;
+    const { user, db } = auth;
+
+    if (!env.SLIPOK_BRANCH_ID || !env.SLIPOK_API_KEY) {
+      return errorResponse(
+        "ระบบยังไม่ได้ตั้งค่า SLIPOK_BRANCH_ID หรือ SLIPOK_API_KEY บน Cloudflare",
+        500
+      );
+    }
+
+    const form = await request.formData();
+    const paymentId = String(form.get("payment_id") || "").trim();
+    const rawFile = form.get("file") as unknown;
+
+    if (!paymentId || !rawFile || typeof rawFile === "string" || typeof (rawFile as Blob).arrayBuffer !== "function") {
+      return errorResponse("กรุณาแนบรูปสลิปการโอนเงินให้ครบถ้วน", 400);
+    }
+    const slipFile = rawFile as Blob & { name?: string };
+
+    if (slipFile.size > 8 * 1024 * 1024) {
+      return errorResponse("ขนาดไฟล์สลิปต้องไม่เกิน 8 MB", 400);
+    }
+
+    // 1. Load user's pending payment
+    const payments = await db.select<PaymentWithPlan>(
+      "payments",
+      `id=eq.${encodeURIComponent(paymentId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,user_id,plan_id,amount_thb,status,plans(name,duration_days,price_thb)`
+    );
+    if (!payments.length) {
+      return errorResponse("ไม่พบรายการชำระเงินนี้", 404);
+    }
+
+    const payment = payments[0];
+    if (payment.status === "paid") {
+      return errorResponse("รายการนี้ชำระเงินสำเร็จไปแล้ว", 400);
+    }
+
+    // 2. Call SlipOK official verification API
+    const slipForm = new FormData();
+    slipForm.append("files", slipFile, slipFile.name || "slip.jpg");
+    slipForm.append("log", "true");
+    slipForm.append("amount", String(payment.amount_thb));
+
+    const slipRes = await fetch(
+      `https://api.slipok.com/api/line/apikey/${encodeURIComponent(env.SLIPOK_BRANCH_ID)}`,
+      {
+        method: "POST",
+        headers: {
+          "x-authorization": env.SLIPOK_API_KEY,
+        },
+        body: slipForm,
+      }
+    );
+
+    const slipJson = (await slipRes.json()) as SlipOkResponse;
+    if (!slipRes.ok || !slipJson.success || !slipJson.data) {
+      const reason = slipJson.message || `SlipOK ตรวจสอบสลิปไม่ผ่าน (HTTP ${slipRes.status})`;
+      await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
+        reject_reason: reason,
+        raw_verify_response: slipJson,
+      });
+      return errorResponse(reason, 400);
+    }
+
+    const sData = slipJson.data;
+    const transRef = (sData.transRef || "").trim();
+    const paidAmount = Number(sData.amount || 0);
+    const senderName = sData.sender?.displayName || sData.sender?.name || "";
+
+    if (!transRef) {
+      return errorResponse("ไม่พบรหัสอ้างอิงธุรกรรม (transRef) ในสลิป", 400);
+    }
+
+    // 3. Verify amount >= expected plan price
+    if (paidAmount < payment.amount_thb) {
+      const reason = `ยอดโอนในสลิป (${paidAmount} บาท) น้อยกว่ายอดที่ต้องชำระ (${payment.amount_thb} บาท)`;
+      await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
+        status: "rejected",
+        reject_reason: reason,
+        raw_verify_response: slipJson,
+      });
+      return errorResponse(reason, 400);
+    }
+
+    // 4. Verify receiver matches configured PromptPay / bank account digits
+    const matchDigits = env.PROMPTPAY_MATCH_DIGITS || (env.PROMPTPAY_ID || "").slice(-4);
+    if (matchDigits && !receiverMatches(sData, matchDigits)) {
+      const reason = "บัญชีผู้รับเงินในสลิปไม่ตรงกับบัญชีของร้าน";
+      await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
+        status: "rejected",
+        reject_reason: reason,
+        raw_verify_response: slipJson,
+      });
+      return errorResponse(reason, 400);
+    }
+
+    // 5. Anti-replay: check duplicate slip_trans_ref in Supabase
+    const existingSlip = await db.select<{ id: string }>(
+      "payments",
+      `slip_trans_ref=eq.${encodeURIComponent(transRef)}&select=id`
+    );
+    if (existingSlip.length) {
+      return errorResponse("สลิปนี้ถูกใช้งานไปแล้ว ไม่สามารถใช้ซ้ำได้", 409);
+    }
+
+    // 6. Create or extend user's License Key
+    const existingLicenses = await db.select<LicenseRow>(
+      "licenses",
+      `user_id=eq.${encodeURIComponent(user.id)}&select=id,license_key,expires_at,status&order=expires_at.desc&limit=1`
+    );
+
+    const addMs = payment.plans.duration_days * 24 * 60 * 60 * 1000;
+    let activeLicense: LicenseRow;
+
+    if (existingLicenses.length) {
+      const lic = existingLicenses[0];
+      const baseTime = Math.max(Date.now(), new Date(lic.expires_at).getTime());
+      const newExpiry = new Date(baseTime + addMs).toISOString();
+      const updated = await db.update<LicenseRow>(
+        "licenses",
+        `id=eq.${encodeURIComponent(lic.id)}`,
+        {
+          expires_at: newExpiry,
+          status: "active",
+        }
+      );
+      activeLicense = updated[0];
+    } else {
+      const newExpiry = new Date(Date.now() + addMs).toISOString();
+      const created = await db.insert<LicenseRow>("licenses", {
+        user_id: user.id,
+        license_key: generateLicenseKey("RAMX"),
+        expires_at: newExpiry,
+        status: "active",
+      });
+      activeLicense = created[0];
+    }
+
+    // 7. Mark payment as paid (UNIQUE constraint on slip_trans_ref enforces atomicity)
+    await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
+      status: "paid",
+      license_id: activeLicense.id,
+      slip_trans_ref: transRef,
+      slip_sender_name: senderName,
+      reject_reason: "",
+      raw_verify_response: slipJson,
+      verified_at: new Date().toISOString(),
+    });
+
+    return jsonResponse({
+      ok: true,
+      message: `เติมวันใช้งานสำเร็จ +${payment.plans.duration_days} วัน!`,
+      license_key: activeLicense.license_key,
+      expires_at: activeLicense.expires_at,
+      trans_ref: transRef,
+      amount_thb: paidAmount,
+    });
+  } catch (err) {
+    return errorResponse(`ตรวจสอบสลิปไม่สำเร็จ: ${(err as Error).message}`, 500);
+  }
+};

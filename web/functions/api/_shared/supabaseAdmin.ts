@@ -1,0 +1,91 @@
+import type { Env } from "./types";
+
+/**
+ * Lightweight, 100% Workers-native Supabase PostgREST + Auth REST client using Service Role key.
+ */
+export class SupabaseAdmin {
+  private readonly baseUrl: string;
+  private readonly serviceKey: string;
+
+  constructor(env: Env) {
+    this.baseUrl = env.SUPABASE_URL.replace(/\/+$/, "");
+    this.serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  }
+
+  private headers(extra?: Record<string, string>): Record<string, string> {
+    return {
+      apikey: this.serviceKey,
+      Authorization: `Bearer ${this.serviceKey}`,
+      "Content-Type": "application/json",
+      ...extra,
+    };
+  }
+
+  async getUserByJwt(jwt: string): Promise<{ id: string; email: string } | null> {
+    const res = await fetch(`${this.baseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: this.serviceKey,
+        Authorization: `Bearer ${jwt}`,
+      },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { id?: string; email?: string };
+    if (!data.id || !data.email) return null;
+    return { id: data.id, email: data.email };
+  }
+
+  async select<T = Record<string, unknown>>(table: string, query: string): Promise<T[]> {
+    const res = await fetch(`${this.baseUrl}/rest/v1/${table}?${query}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Supabase select ${table} failed (${res.status}): ${txt}`);
+    }
+    return (await res.json()) as T[];
+  }
+
+  async insert<T = Record<string, unknown>>(
+    table: string,
+    payload: Record<string, unknown> | Record<string, unknown>[]
+  ): Promise<T[]> {
+    const res = await fetch(`${this.baseUrl}/rest/v1/${table}`, {
+      method: "POST",
+      headers: this.headers({ Prefer: "return=representation" }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Supabase insert ${table} failed (${res.status}): ${txt}`);
+    }
+    return (await res.json()) as T[];
+  }
+
+  async update<T = Record<string, unknown>>(
+    table: string,
+    query: string,
+    payload: Record<string, unknown>
+  ): Promise<T[]> {
+    const res = await fetch(`${this.baseUrl}/rest/v1/${table}?${query}`, {
+      method: "PATCH",
+      headers: this.headers({ Prefer: "return=representation" }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Supabase update ${table} failed (${res.status}): ${txt}`);
+    }
+    return (await res.json()) as T[];
+  }
+
+  async remove(table: string, query: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/rest/v1/${table}?${query}`, {
+      method: "DELETE",
+      headers: this.headers(),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Supabase delete ${table} failed (${res.status}): ${txt}`);
+    }
+  }
+}

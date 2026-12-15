@@ -1,0 +1,2839 @@
+"""Roblox Auto Rejoiner GUI for Roblox Account Manager."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+import tkinter as tk
+from datetime import datetime
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Dict, List, Optional
+
+from config import (
+    APP_VERSION,
+    CONFIG_PATH,
+    AppConfig,
+    get_config_dir,
+    get_resource_path,
+    load_config,
+    save_config,
+)
+from license_client import LicenseClient, LicenseVerifyResult, is_newer_version
+from ram_controller import AccountItem, RAMController, RAMError, enable_dpi_awareness, resolve_ram_exe
+from roblox_monitor import AccountMonitorState, RobloxMonitor
+from telegram_notifier import TelegramNotifier
+
+
+# Dark palette matching Roblox Account Manager
+BG_MAIN = "#181A1F"
+BG_CARD = "#21242B"
+BG_INPUT = "#2B303B"
+BG_HOVER = "#343B48"
+BORDER = "#313643"
+FG_TEXT = "#ECEFF4"
+FG_MUTED = "#9AA4B2"
+ACCENT_BLUE = "#1E88E5"
+ACCENT_BLUE_HOVER = "#2997F7"
+ACCENT_GREEN = "#27AE60"
+ACCENT_GREEN_HOVER = "#2ECC71"
+ACCENT_TEAL = "#138D75"
+ACCENT_TEAL_HOVER = "#1ABC9C"
+ACCENT_RED = "#C0392B"
+ACCENT_RED_HOVER = "#E74C3C"
+ACCENT_AMBER = "#F39C12"
+
+STATUS_COLORS = {
+    "idle": FG_MUTED,
+    "joining": ACCENT_BLUE_HOVER,
+    "online": ACCENT_GREEN_HOVER,
+    "checking": ACCENT_AMBER,
+    "verify": "#FF9F43",
+    "disconnected": ACCENT_RED_HOVER,
+}
+
+
+class RobloxRejoinerApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.controller = RAMController()
+        self.monitor = RobloxMonitor()
+        self.config: AppConfig = load_config()
+        self.license_client = LicenseClient(self.config.license_api_url)
+        self.license_info: Optional[LicenseVerifyResult] = None
+        self.telegram = TelegramNotifier(
+            enabled=self.config.telegram_enabled,
+            bot_token=self.config.telegram_bot_token,
+            chat_id=self.config.telegram_chat_id,
+        )
+
+        self.accounts: List[AccountItem] = []
+        self.account_vars: Dict[str, tk.BooleanVar] = {}
+        self.account_status_labels: Dict[str, tk.Label] = {}
+        self.tracked_states: Dict[str, AccountMonitorState] = {}
+        self.single_run_buttons: List[tk.Button] = []
+
+        self.worker_thread: Optional[threading.Thread] = None
+        self.stop_event = threading.Event()
+        self.skip_verify_event = threading.Event()
+        self.is_running = False
+        self.round_count = 0
+        self._security_popups: Dict[int, tk.Toplevel] = {}
+        self._dismissed_security_pids: set[int] = set()
+        self._sec_scan_busy = False
+
+        self._setup_window()
+        self._build_ui()
+        self._apply_config_to_ui()
+
+        self.root.bind("<Escape>", lambda _e: self.stop_work())
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        self._update_ram_path_indicator()
+        self._auto_launch_ram_if_needed()
+        self.refresh_accounts(initial=True, retry_left=5)
+        for warn_msg in self.monitor.check_ram_multi_warnings(self.config.ram_folder):
+            self.log(f"⚠ {warn_msg}", "warn")
+        self._schedule_status_poll()
+        self._schedule_security_scan()
+        self._schedule_ram_trim()
+        self._schedule_license_heartbeat()
+
+    def _setup_window(self) -> None:
+        self.root.title(f"Roblox Auto Rejoiner v{APP_VERSION} — Standalone")
+        self.root.geometry("1060x800")
+        self.root.minsize(940, 680)
+        self.root.configure(bg=BG_MAIN)
+        try:
+            ico = get_resource_path("assets/roblox.ico")
+            if ico.is_file():
+                self.root.iconbitmap(default=str(ico))
+        except Exception:
+            pass
+
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+
+        style.configure("TFrame", background=BG_MAIN)
+        style.configure("Card.TFrame", background=BG_CARD)
+        style.configure(
+            "Vertical.TScrollbar",
+            background=BG_INPUT,
+            troughcolor=BG_CARD,
+            bordercolor=BG_CARD,
+            arrowcolor=FG_MUTED,
+        )
+
+        # Top Menu Bar
+        menubar = tk.Menu(self.root)
+        settings_menu = tk.Menu(menubar, tearoff=0)
+        settings_menu.add_command(
+            label="เลือกตำแหน่ง Roblox Account Manager (Browse)...",
+            command=self.browse_ram_folder,
+        )
+        settings_menu.add_command(
+            label="จัดการ License Key & เช็คอัปเดต...",
+            command=self.open_license_dialog,
+        )
+        settings_menu.add_command(
+            label="ตั้งค่า Telegram (Bot Token / Chat ID)...",
+            command=self.open_telegram_settings_dialog,
+        )
+        settings_menu.add_command(
+            label="เปิดโฟลเดอร์ไฟล์ Config (%APPDATA%)",
+            command=self.open_config_folder,
+        )
+        settings_menu.add_separator()
+        settings_menu.add_command(
+            label="โหมด 10 จอ (กราฟิกต่ำสุด + 15 FPS + ปิดเสียง)",
+            command=self.apply_ultra_low_10_mode,
+        )
+        settings_menu.add_command(
+            label="คืนค่ากราฟิก Roblox เดิม",
+            command=self.restore_graphics_now,
+        )
+        settings_menu.add_separator()
+        settings_menu.add_command(
+            label="รีเซ็ต Multi-Roblox",
+            command=self.reset_multi_roblox_now,
+        )
+        menubar.add_cascade(label="ตั้งค่า", menu=settings_menu)
+        self.root.configure(menu=menubar)
+
+    def _build_ui(self) -> None:
+        # ── Top Header ──────────────────────────────────────────────────────────
+        header = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+        header.pack(fill="x", padx=12, pady=(10, 6))
+
+        title_block = tk.Frame(header, bg=BG_CARD)
+        title_block.pack(side="left", padx=14, pady=8)
+
+        tk.Label(
+            title_block,
+            text="Roblox Auto Rejoiner",
+            font=("Segoe UI", 13, "bold"),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+        ).pack(anchor="w")
+
+        status_row = tk.Frame(title_block, bg=BG_CARD)
+        status_row.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_ram_status = tk.Label(
+            status_row,
+            text="● กำลังตรวจสอบ Roblox Account Manager...",
+            font=("Segoe UI", 9),
+            fg=ACCENT_AMBER,
+            bg=BG_CARD,
+        )
+        self.lbl_ram_status.pack(side="left")
+
+        self.lbl_roblox_count = tk.Label(
+            status_row,
+            text="   |   จอ Roblox: 0",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+        self.lbl_roblox_count.pack(side="left")
+
+        self.lbl_ram_usage = tk.Label(
+            status_row,
+            text="   |   RAM: --",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+        self.lbl_ram_usage.pack(side="left")
+
+        btn_block = tk.Frame(header, bg=BG_CARD)
+        btn_block.pack(side="right", padx=10, pady=8)
+
+        self.btn_reset_multi = self._make_btn(
+            btn_block,
+            "รีเซ็ต Multi-Roblox",
+            self.reset_multi_roblox_now,
+            bg="#4A3B18",
+            hover=ACCENT_AMBER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_reset_multi.pack(side="left", padx=(0, 5))
+
+        self.btn_close_all_rbx = self._make_btn(
+            btn_block,
+            "ปิด Roblox ทั้งหมด",
+            self.close_all_roblox_now,
+            bg="#4A2323",
+            hover=ACCENT_RED,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_close_all_rbx.pack(side="left", padx=(0, 5))
+
+        self.btn_launch_ram = self._make_btn(
+            btn_block,
+            "เปิด RAM",
+            self.launch_ram,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_launch_ram.pack(side="left", padx=(0, 5))
+
+        self.btn_refresh = self._make_btn(
+            btn_block,
+            "โหลดรายชื่อใหม่",
+            self.refresh_accounts,
+            bg=ACCENT_BLUE,
+            hover=ACCENT_BLUE_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_refresh.pack(side="left")
+
+        # ── RAM Folder Path Configuration Bar ───────────────────────────────────
+        path_bar = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+        path_bar.pack(fill="x", padx=12, pady=(0, 6))
+
+        tk.Label(
+            path_bar,
+            text="โฟลเดอร์ Roblox Account Manager:",
+            font=("Segoe UI", 9, "bold"),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(side="left", padx=(12, 6), pady=6)
+
+        self.var_ram_folder = tk.StringVar(value="")
+        self.ent_ram_folder = tk.Entry(
+            path_bar,
+            textvariable=self.var_ram_folder,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        self.ent_ram_folder.pack(side="left", fill="x", expand=True, pady=6, ipady=2)
+        self.ent_ram_folder.bind("<FocusOut>", lambda _e: self._on_ram_folder_edited())
+        self.ent_ram_folder.bind("<Return>", lambda _e: self._on_ram_folder_edited())
+
+        self._make_btn(
+            path_bar,
+            "Browse...",
+            self.browse_ram_folder,
+            bg=ACCENT_BLUE,
+            hover=ACCENT_BLUE_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=3,
+        ).pack(side="left", padx=(6, 6), pady=6)
+
+        self.lbl_ram_path_ok = tk.Label(
+            path_bar,
+            text="",
+            font=("Segoe UI", 8, "bold"),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+        self.lbl_ram_path_ok.pack(side="left", padx=(0, 8), pady=6)
+
+        self.var_auto_launch_ram = tk.BooleanVar(value=True)
+        self._make_check(path_bar, "เปิด RAM อัตโนมัติ", self.var_auto_launch_ram).pack(side="right", padx=(0, 10), pady=6)
+
+        # ── Middle Split (Left: Accounts, Right: Settings & Controls) ───────────
+        middle = tk.Frame(self.root, bg=BG_MAIN)
+        middle.pack(fill="both", expand=True, padx=12, pady=4)
+        middle.grid_columnconfigure(0, weight=5, uniform="col")
+        middle.grid_columnconfigure(1, weight=6, uniform="col")
+        middle.grid_rowconfigure(0, weight=1)
+
+        # Left Panel: Account Checklist + Per-Account Live Status
+        left_card = tk.Frame(middle, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+        left_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+
+        left_top = tk.Frame(left_card, bg=BG_CARD)
+        left_top.pack(fill="x", padx=12, pady=(10, 6))
+
+        tk.Label(
+            left_top,
+            text="รายชื่อ Username & สถานะ",
+            font=("Segoe UI", 11, "bold"),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+        ).pack(side="left")
+
+        self.lbl_selected_count = tk.Label(
+            left_top,
+            text="เลือกแล้ว 0 / 0 ไอดี",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+        self.lbl_selected_count.pack(side="right")
+
+        sel_btns = tk.Frame(left_card, bg=BG_CARD)
+        sel_btns.pack(fill="x", padx=12, pady=(0, 8))
+
+        self._make_btn(
+            sel_btns, "เลือกทั้งหมด", self.select_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=10, pady=3
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            sel_btns, "ล้างที่เลือก", self.clear_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=10, pady=3
+        ).pack(side="left")
+
+        list_wrap = tk.Frame(left_card, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        list_wrap.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+
+        self.acc_canvas = tk.Canvas(list_wrap, bg=BG_MAIN, highlightthickness=0, bd=0)
+        acc_scroll = ttk.Scrollbar(list_wrap, orient="vertical", command=self.acc_canvas.yview)
+        self.acc_list_frame = tk.Frame(self.acc_canvas, bg=BG_MAIN)
+
+        self.acc_list_frame.bind(
+            "<Configure>",
+            lambda _e: self.acc_canvas.configure(scrollregion=self.acc_canvas.bbox("all")),
+        )
+        self.acc_canvas_window = self.acc_canvas.create_window(
+            (0, 0), window=self.acc_list_frame, anchor="nw"
+        )
+        self.acc_canvas.bind(
+            "<Configure>",
+            lambda e: self.acc_canvas.itemconfig(self.acc_canvas_window, width=e.width),
+        )
+        self.acc_canvas.configure(yscrollcommand=acc_scroll.set)
+
+        self.acc_canvas.pack(side="left", fill="both", expand=True)
+        acc_scroll.pack(side="right", fill="y")
+
+        self.acc_canvas.bind("<Enter>", lambda _e: self._bind_mousewheel(self.acc_canvas, True))
+        self.acc_canvas.bind("<Leave>", lambda _e: self._bind_mousewheel(self.acc_canvas, False))
+
+        # Right Panel: Scrollable Settings + Fixed Control Footer
+        right_card = tk.Frame(middle, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+        right_card.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+
+        # Scrollable form area so nothing clips even on smaller screens
+        right_scroll_wrap = tk.Frame(right_card, bg=BG_CARD)
+        right_scroll_wrap.pack(fill="both", expand=True)
+
+        self.settings_canvas = tk.Canvas(right_scroll_wrap, bg=BG_CARD, highlightthickness=0, bd=0)
+        settings_sb = ttk.Scrollbar(right_scroll_wrap, orient="vertical", command=self.settings_canvas.yview)
+        form = tk.Frame(self.settings_canvas, bg=BG_CARD)
+
+        form.bind(
+            "<Configure>",
+            lambda _e: self.settings_canvas.configure(scrollregion=self.settings_canvas.bbox("all")),
+        )
+        self.settings_win = self.settings_canvas.create_window((0, 0), window=form, anchor="nw")
+        self.settings_canvas.bind(
+            "<Configure>",
+            lambda e: self.settings_canvas.itemconfig(self.settings_win, width=e.width),
+        )
+        self.settings_canvas.configure(yscrollcommand=settings_sb.set)
+
+        self.settings_canvas.pack(side="left", fill="both", expand=True)
+        settings_sb.pack(side="right", fill="y")
+
+        self.settings_canvas.bind("<Enter>", lambda _e: self._bind_mousewheel(self.settings_canvas, True))
+        self.settings_canvas.bind("<Leave>", lambda _e: self._bind_mousewheel(self.settings_canvas, False))
+
+        # Inside Settings Form
+        inner = tk.Frame(form, bg=BG_CARD)
+        inner.pack(fill="x", padx=14, pady=(10, 6))
+
+        # 1. Button & Click Mode
+        tk.Label(inner, text="1. ปุ่มที่จะกด & วิธีคลิกใน RAM", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
+
+        act_row = tk.Frame(inner, bg=BG_CARD)
+        act_row.pack(fill="x", pady=(3, 4))
+        self.var_action = tk.StringVar(value="Join Server")
+        self._make_radio(act_row, "Join Server", self.var_action, "Join Server").pack(side="left", padx=(0, 14))
+        self._make_radio(act_row, "Follow (ตาม Username)", self.var_action, "Follow").pack(side="left")
+
+        clk_row = tk.Frame(inner, bg=BG_CARD)
+        clk_row.pack(fill="x", pady=(0, 2))
+        self.var_click_mode = tk.StringVar(value="real_click")
+        self._make_radio(clk_row, "คลิกเมาส์จริง (แนะนำ)", self.var_click_mode, "real_click").pack(side="left", padx=(0, 12))
+        self._make_radio(clk_row, "โหมดเบื้องหลัง (ไม่แย่งเมาส์)", self.var_click_mode, "background").pack(side="left")
+
+        self.var_restore_cursor = tk.BooleanVar(value=True)
+        self._make_check(inner, "คืนตำแหน่งเมาส์กลับที่เดิมหลังคลิก", self.var_restore_cursor).pack(anchor="w")
+
+        # 2. Close Old Roblox Window before Rejoin
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
+        tk.Label(inner, text="2. ปิดหน้าต่าง Roblox เก่าก่อน Rejoin", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
+
+        self.var_close_old = tk.BooleanVar(value=True)
+        self._make_check(inner, "เปิดใช้การปิดหน้าต่าง Roblox เก่าก่อน Rejoin", self.var_close_old).pack(anchor="w", pady=(3, 2))
+
+        scope_row = tk.Frame(inner, bg=BG_CARD)
+        scope_row.pack(fill="x", padx=(18, 0), pady=(0, 2))
+        self.var_close_scope = tk.StringVar(value="per_account")
+        self._make_radio(scope_row, "ปิดเฉพาะจอของไอดีนั้น (เหมาะสำหรับหลายจอ)", self.var_close_scope, "per_account").pack(anchor="w")
+        self._make_radio(scope_row, "ปิดทุกจอ Roblox เก่าก่อนเริ่มรอบใหม่", self.var_close_scope, "all_before_round").pack(anchor="w")
+
+        # 3. Timing & Loop Settings
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
+        tk.Label(inner, text="3. หน่วงเวลา & โหมดวนลูปตั้งเวลา", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
+
+        t_grid = tk.Frame(inner, bg=BG_CARD)
+        t_grid.pack(fill="x", pady=(4, 2))
+
+        tk.Label(t_grid, text="หน่วงระหว่างไอดี (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        self.var_delay_accounts = tk.StringVar(value="8.0")
+        self._make_entry(t_grid, self.var_delay_accounts, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
+
+        tk.Label(t_grid, text="หน่วงก่อนกดปุ่ม (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        self.var_delay_click = tk.StringVar(value="0.3")
+        self._make_entry(t_grid, self.var_delay_click, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
+
+        loop_row = tk.Frame(inner, bg=BG_CARD)
+        loop_row.pack(fill="x", pady=(4, 2))
+        tk.Label(loop_row, text="วนลูปทุกๆ", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        self.var_loop_min = tk.StringVar(value="30")
+        self._make_entry(loop_row, self.var_loop_min, width=5).pack(side="left", padx=5)
+        tk.Label(loop_row, text="นาที", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        self.var_loop_sec = tk.StringVar(value="0")
+        self._make_entry(loop_row, self.var_loop_sec, width=5).pack(side="left", padx=5)
+        tk.Label(loop_row, text="วินาที", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+
+        self.var_run_immediate = tk.BooleanVar(value=True)
+        self._make_check(inner, "รันรอบแรกทันทีเมื่อกดเริ่มวนลูป", self.var_run_immediate).pack(anchor="w", pady=(2, 0))
+
+        # 4. Auto-Reconnect Watchdog Settings
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
+        tk.Label(inner, text="4. โหมดตรวจจับหลุดอัตโนมัติ (Auto-Reconnect)", font=("Segoe UI", 9, "bold"), fg=ACCENT_TEAL_HOVER, bg=BG_CARD).pack(anchor="w")
+
+        w_grid = tk.Frame(inner, bg=BG_CARD)
+        w_grid.pack(fill="x", pady=(4, 2))
+
+        tk.Label(w_grid, text="เช็คทุกๆ (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        self.var_wd_interval = tk.StringVar(value="5")
+        self._make_entry(w_grid, self.var_wd_interval, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
+
+        tk.Label(w_grid, text="รอย้ายแมพ (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        self.var_wd_teleport = tk.StringVar(value="12")
+        self._make_entry(w_grid, self.var_wd_teleport, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
+
+        self.var_wd_hung = tk.BooleanVar(value=True)
+        self._make_check(inner, "ตรวจจับเกมค้าง (Not Responding เกิน 20 วิ)", self.var_wd_hung).pack(anchor="w", pady=(2, 0))
+
+        self.var_wd_launch_init = tk.BooleanVar(value=True)
+        self._make_check(inner, "เปิดทุกไอดีที่เลือกก่อนเริ่มเฝ้าระวัง (เพื่อผูก PID+Log แม่นยำ)", self.var_wd_launch_init).pack(anchor="w", pady=(1, 4))
+
+        # 5. Low-Resolution & RAM Saver (10-Window Optimization)
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
+        tk.Label(inner, text="5. ประหยัด RAM & โหมดเปิดหลายจอ (8–10 จอ)", font=("Segoe UI", 9, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w")
+
+        self.var_auto_trim_ram = tk.BooleanVar(value=True)
+        self._make_check(inner, "ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ + ลด Priority Roblox (กันเครื่องค้าง)", self.var_auto_trim_ram).pack(anchor="w", pady=(3, 1))
+
+        self.var_auto_resize = tk.BooleanVar(value=True)
+        self._make_check(inner, "ย่อขนาดและจัดเรียงหน้าต่าง Roblox อัตโนมัติหลังเปิดเกม", self.var_auto_resize).pack(anchor="w", pady=(1, 1))
+
+        self.var_auto_minimize = tk.BooleanVar(value=False)
+        self._make_check(inner, "พับจอ Roblox ลง Taskbar อัตโนมัติหลังเปิดเกม (ลดโหลดการ์ดจอสูงสุด)", self.var_auto_minimize).pack(anchor="w", pady=(1, 2))
+
+        res_row = tk.Frame(inner, bg=BG_CARD)
+        res_row.pack(fill="x", pady=(2, 5))
+        tk.Label(res_row, text="ขนาดจอ:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        self.var_res_preset = tk.StringVar(value="480x360")
+        self._make_radio(res_row, "เล็กสุด", self.var_res_preset, "480x360").pack(side="left", padx=(4, 6))
+        self._make_radio(res_row, "640x480", self.var_res_preset, "640x480").pack(side="left", padx=(0, 6))
+        self._make_radio(res_row, "800x600", self.var_res_preset, "800x600").pack(side="left", padx=(0, 10))
+        tk.Label(res_row, text="แถวละ:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        self.var_per_row = tk.StringVar(value="5")
+        self._make_entry(res_row, self.var_per_row, width=4).pack(side="left", padx=(4, 4))
+        tk.Label(res_row, text="จอ", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+
+        opt_btns1 = tk.Frame(inner, bg=BG_CARD)
+        opt_btns1.pack(fill="x", pady=(0, 4))
+        self._make_btn(
+            opt_btns1,
+            "โหมด 10 จอ (Lv1 + 15FPS + ปิดเสียง)",
+            self.apply_ultra_low_10_mode,
+            bg="#1F4A34",
+            hover=ACCENT_GREEN,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns1,
+            "ล้าง RAM ตอนนี้",
+            self.trim_ram_now,
+            bg="#263B52",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left")
+
+        opt_btns2 = tk.Frame(inner, bg=BG_CARD)
+        opt_btns2.pack(fill="x", pady=(0, 4))
+        self._make_btn(
+            opt_btns2,
+            "ย่อ & เรียงจอ",
+            self.tile_windows_now,
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns2,
+            "พับจอ Roblox (ลด GPU)",
+            self.minimize_windows_now,
+            bg=BG_INPUT,
+            hover=ACCENT_TEAL,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns2,
+            "คืนค่ากราฟิกเดิม",
+            self.restore_graphics_now,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+        ).pack(side="left")
+
+        # 6. Telegram Notifications (Per-Account Actions)
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
+        tk.Label(inner, text="6. แจ้งเตือน Telegram (ทุก Action ราย ID)", font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(anchor="w")
+
+        self.var_tg_enabled = tk.BooleanVar(value=True)
+        self._make_check(inner, "เปิดส่งแจ้งเตือน Telegram ทุก Action รายไอดี", self.var_tg_enabled).pack(anchor="w", pady=(3, 3))
+
+        tg_grid = tk.Frame(inner, bg=BG_CARD)
+        tg_grid.pack(fill="x", pady=(0, 4))
+        tg_grid.grid_columnconfigure(1, weight=1)
+
+        tk.Label(tg_grid, text="Bot Token:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        self.var_tg_token = tk.StringVar(value="")
+        self.ent_tg_token = tk.Entry(
+            tg_grid,
+            textvariable=self.var_tg_token,
+            show="•",
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        self.ent_tg_token.grid(row=0, column=1, sticky="ew", padx=(6, 6), pady=2)
+        self.ent_tg_token.bind("<FocusOut>", lambda _e: self._save_current_config())
+        self._tg_token_visible = False
+        self.btn_toggle_token = self._make_btn(
+            tg_grid, "แสดง", self._toggle_tg_token_visibility, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=8, pady=2
+        )
+        self.btn_toggle_token.grid(row=0, column=2, pady=2)
+
+        tk.Label(tg_grid, text="Chat ID:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
+        self.var_tg_chat_id = tk.StringVar(value="")
+        self.ent_tg_chat = tk.Entry(
+            tg_grid,
+            textvariable=self.var_tg_chat_id,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        self.ent_tg_chat.grid(row=1, column=1, sticky="ew", padx=(6, 6), pady=2)
+        self.ent_tg_chat.bind("<FocusOut>", lambda _e: self._save_current_config())
+        self._make_btn(
+            tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=("Segoe UI", 8, "bold"), padx=8, pady=2
+        ).grid(row=1, column=2, pady=2)
+
+        # Fixed Control Footer in Right Card
+        footer = tk.Frame(right_card, bg=BG_CARD)
+        footer.pack(fill="x", padx=14, pady=(4, 12))
+
+        status_box = tk.Frame(footer, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        status_box.pack(fill="x", pady=(0, 8))
+
+        self.lbl_run_state = tk.Label(
+            status_box,
+            text="สถานะ: พร้อมใช้งาน",
+            font=("Segoe UI", 10, "bold"),
+            fg=FG_TEXT,
+            bg=BG_MAIN,
+            anchor="w",
+        )
+        self.lbl_run_state.pack(fill="x", padx=10, pady=(6, 1))
+
+        self.lbl_countdown = tk.Label(
+            status_box,
+            text="เลือกโหมดด้านล่างเพื่อเริ่มทำงาน (กด Esc เพื่อหยุด)",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_MAIN,
+            anchor="w",
+        )
+        self.lbl_countdown.pack(fill="x", padx=10, pady=(0, 6))
+
+        ctrl_row = tk.Frame(footer, bg=BG_CARD)
+        ctrl_row.pack(fill="x")
+        ctrl_row.grid_columnconfigure(0, weight=1)
+        ctrl_row.grid_columnconfigure(1, weight=1)
+
+        self.btn_run_once = self._make_btn(
+            ctrl_row,
+            "▶  รัน 1 รอบทันที",
+            lambda: self.start_work(mode="once"),
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            font=("Segoe UI", 9, "bold"),
+            pady=7,
+        )
+        self.btn_run_once.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        self.btn_start_loop = self._make_btn(
+            ctrl_row,
+            "🔁  วนลูปตั้งเวลา",
+            lambda: self.start_work(mode="loop"),
+            bg=ACCENT_BLUE,
+            hover=ACCENT_BLUE_HOVER,
+            font=("Segoe UI", 9, "bold"),
+            pady=7,
+        )
+        self.btn_start_loop.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+
+        self.btn_watchdog = self._make_btn(
+            ctrl_row,
+            "🛡  เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)",
+            lambda: self.start_work(mode="watchdog"),
+            bg=ACCENT_TEAL,
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 10, "bold"),
+            pady=8,
+        )
+        self.btn_watchdog.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+
+        self.btn_resume_verify = self._make_btn(
+            ctrl_row,
+            "▶  ทำต่อเลย (ข้ามรอ Security)",
+            self.resume_after_verification,
+            bg="#5A4212",
+            hover=ACCENT_AMBER,
+            font=("Segoe UI", 9, "bold"),
+            pady=6,
+        )
+        self.btn_resume_verify.grid(row=2, column=0, sticky="ew", padx=(0, 4), pady=(7, 0))
+        self.btn_resume_verify.configure(state="disabled")
+
+        self.btn_stop = self._make_btn(
+            ctrl_row,
+            "⏹  หยุดการทำงาน (Esc)",
+            self.stop_work,
+            bg=ACCENT_RED,
+            hover=ACCENT_RED_HOVER,
+            font=("Segoe UI", 9, "bold"),
+            pady=6,
+        )
+        self.btn_stop.grid(row=2, column=1, sticky="ew", padx=(4, 0), pady=(7, 0))
+        self.btn_stop.configure(state="disabled")
+
+        # ── Bottom Panel: Activity Log ──────────────────────────────────────────
+        log_card = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+        log_card.pack(fill="x", padx=12, pady=(4, 10))
+
+        log_head = tk.Frame(log_card, bg=BG_CARD)
+        log_head.pack(fill="x", padx=12, pady=(6, 4))
+
+        tk.Label(
+            log_head,
+            text="บันทึกการทำงาน (Log)",
+            font=("Segoe UI", 10, "bold"),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+        ).pack(side="left")
+
+        self._make_btn(
+            log_head, "ล้าง Log", self.clear_log, bg=BG_INPUT, hover=BG_HOVER, padx=10, pady=2
+        ).pack(side="right")
+
+        log_wrap = tk.Frame(log_card, bg=BG_MAIN)
+        log_wrap.pack(fill="x", padx=12, pady=(0, 8))
+
+        self.txt_log = tk.Text(
+            log_wrap,
+            height=7,
+            bg=BG_MAIN,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            font=("Consolas", 9),
+            relief="flat",
+            state="disabled",
+            wrap="word",
+            padx=8,
+            pady=6,
+        )
+        log_scroll = ttk.Scrollbar(log_wrap, orient="vertical", command=self.txt_log.yview)
+        self.txt_log.configure(yscrollcommand=log_scroll.set)
+
+        self.txt_log.tag_configure("info", foreground="#CFD8E3")
+        self.txt_log.tag_configure("success", foreground="#2ECC71")
+        self.txt_log.tag_configure("warn", foreground="#F39C12")
+        self.txt_log.tag_configure("error", foreground="#FF6B6B")
+
+        self.txt_log.pack(side="left", fill="both", expand=True)
+        log_scroll.pack(side="right", fill="y")
+
+    # ── Widget Helpers ──────────────────────────────────────────────────────────
+
+    def _make_btn(
+        self,
+        parent: tk.Widget,
+        text: str,
+        command,
+        bg: str = BG_INPUT,
+        hover: str = BG_HOVER,
+        fg: str = FG_TEXT,
+        font=("Segoe UI", 9, "bold"),
+        padx: int = 12,
+        pady: int = 5,
+        width: Optional[int] = None,
+    ) -> tk.Button:
+        kwargs = dict(
+            text=text,
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=hover,
+            activeforeground=fg,
+            disabledforeground="#7F8A9A",
+            font=font,
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            padx=padx,
+            pady=pady,
+        )
+        if width is not None:
+            kwargs["width"] = width
+        btn = tk.Button(parent, **kwargs)
+        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover) if str(btn["state"]) != "disabled" else None)
+        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+        return btn
+
+    def _make_radio(self, parent: tk.Widget, text: str, var: tk.StringVar, value: str) -> tk.Radiobutton:
+        return tk.Radiobutton(
+            parent,
+            text=text,
+            variable=var,
+            value=value,
+            command=self._save_current_config,
+            bg=BG_CARD,
+            fg=FG_TEXT,
+            activebackground=BG_CARD,
+            activeforeground=FG_TEXT,
+            selectcolor=BG_MAIN,
+            font=("Segoe UI", 9),
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
+    def _make_check(self, parent: tk.Widget, text: str, var: tk.BooleanVar) -> tk.Checkbutton:
+        return tk.Checkbutton(
+            parent,
+            text=text,
+            variable=var,
+            command=self._save_current_config,
+            bg=BG_CARD,
+            fg=FG_TEXT,
+            activebackground=BG_CARD,
+            activeforeground=FG_TEXT,
+            selectcolor=BG_MAIN,
+            font=("Segoe UI", 9),
+            highlightthickness=0,
+            cursor="hand2",
+        )
+
+    def _make_entry(self, parent: tk.Widget, var: tk.StringVar, width: int = 8) -> tk.Entry:
+        return tk.Entry(
+            parent,
+            textvariable=var,
+            width=width,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            justify="center",
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+
+    def _bind_mousewheel(self, canvas: tk.Canvas, bind: bool) -> None:
+        if bind:
+            canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
+        else:
+            canvas.unbind_all("<MouseWheel>")
+
+    # ── Config Sync ─────────────────────────────────────────────────────────────
+
+    def _apply_config_to_ui(self) -> None:
+        self.var_ram_folder.set(self.config.ram_folder)
+        self.var_auto_launch_ram.set(self.config.auto_launch_ram)
+        self.var_action.set(self.config.action)
+        self.var_click_mode.set(self.config.click_mode)
+        self.var_delay_accounts.set(str(self.config.delay_between_accounts))
+        self.var_delay_click.set(str(self.config.select_to_click_delay))
+        self.var_loop_min.set(str(self.config.loop_minutes))
+        self.var_loop_sec.set(str(self.config.loop_seconds))
+        self.var_run_immediate.set(self.config.run_immediately_on_loop)
+        self.var_restore_cursor.set(self.config.restore_cursor)
+        self.var_close_old.set(self.config.close_old_before_rejoin)
+        self.var_close_scope.set(self.config.close_old_scope)
+        self.var_wd_interval.set(str(int(self.config.watchdog_check_interval)))
+        self.var_wd_teleport.set(str(int(self.config.watchdog_teleport_grace)))
+        self.var_wd_hung.set(self.config.watchdog_detect_hung)
+        self.var_wd_launch_init.set(self.config.watchdog_launch_initial)
+        self.var_auto_trim_ram.set(self.config.auto_trim_ram)
+        self.var_auto_resize.set(self.config.auto_resize_windows)
+        self.var_auto_minimize.set(self.config.auto_minimize_windows)
+        preset = f"{self.config.window_width}x{self.config.window_height}"
+        if preset not in ("480x360", "640x480", "800x600"):
+            preset = "480x360"
+        self.var_res_preset.set(preset)
+        self.var_per_row.set(str(self.config.windows_per_row))
+        self.var_tg_enabled.set(self.config.telegram_enabled)
+        self.var_tg_token.set(self.config.telegram_bot_token)
+        self.var_tg_chat_id.set(self.config.telegram_chat_id)
+        self.telegram.configure(
+            self.config.telegram_enabled,
+            self.config.telegram_bot_token,
+            self.config.telegram_chat_id,
+        )
+
+    def _read_settings_from_ui(self) -> AppConfig:
+        try:
+            delay_acc = max(0.0, float(self.var_delay_accounts.get().strip()))
+        except ValueError:
+            raise ValueError("กรุณากรอก 'หน่วงระหว่างไอดี' เป็นตัวเลข (เช่น 8)")
+
+        try:
+            delay_click = max(0.0, float(self.var_delay_click.get().strip()))
+        except ValueError:
+            raise ValueError("กรุณากรอก 'หน่วงก่อนกดปุ่ม' เป็นตัวเลข (เช่น 0.3)")
+
+        try:
+            loop_min = max(0, int(self.var_loop_min.get().strip() or "0"))
+            loop_sec = max(0, min(59, int(self.var_loop_sec.get().strip() or "0")))
+        except ValueError:
+            raise ValueError("กรุณากรอกเวลาวนลูป (นาที/วินาที) เป็นจำนวนเต็ม")
+
+        try:
+            wd_interval = max(2.0, float(self.var_wd_interval.get().strip() or "5"))
+            wd_teleport = max(3.0, float(self.var_wd_teleport.get().strip() or "12"))
+        except ValueError:
+            raise ValueError("กรุณากรอกค่าตั้งเวลาตรวจจับหลุด (วินาที) เป็นตัวเลข")
+
+        try:
+            res_w, res_h = (int(v) for v in self.var_res_preset.get().split("x", 1))
+        except Exception:
+            res_w, res_h = 480, 360
+
+        try:
+            per_row = max(1, min(10, int(self.var_per_row.get().strip() or "5")))
+        except ValueError:
+            per_row = 5
+
+        selected = [
+            acc.username
+            for acc in self.accounts
+            if self.account_vars.get(acc.username) and self.account_vars[acc.username].get()
+        ]
+        return AppConfig(
+            ram_folder=self.var_ram_folder.get().strip(),
+            auto_launch_ram=self.var_auto_launch_ram.get(),
+            selected_usernames=selected,
+            action=self.var_action.get(),
+            click_mode=self.var_click_mode.get(),
+            delay_between_accounts=delay_acc,
+            select_to_click_delay=delay_click,
+            loop_minutes=loop_min,
+            loop_seconds=loop_sec,
+            run_immediately_on_loop=self.var_run_immediate.get(),
+            restore_cursor=self.var_restore_cursor.get(),
+            close_old_before_rejoin=self.var_close_old.get(),
+            close_old_scope=self.var_close_scope.get(),
+            watchdog_check_interval=wd_interval,
+            watchdog_teleport_grace=wd_teleport,
+            watchdog_detect_hung=self.var_wd_hung.get(),
+            watchdog_launch_initial=self.var_wd_launch_init.get(),
+            auto_resize_windows=self.var_auto_resize.get(),
+            window_width=res_w,
+            window_height=res_h,
+            windows_per_row=per_row,
+            auto_trim_ram=self.var_auto_trim_ram.get(),
+            auto_minimize_windows=self.var_auto_minimize.get(),
+            telegram_enabled=self.var_tg_enabled.get(),
+            telegram_bot_token=self.var_tg_token.get().strip(),
+            telegram_chat_id=self.var_tg_chat_id.get().strip(),
+            license_key=self.config.license_key,
+            license_api_url=self.config.license_api_url,
+            username_userids=dict(self.config.username_userids),
+        )
+
+    def _save_current_config(self) -> None:
+        try:
+            self.config = self._read_settings_from_ui()
+            self.telegram.configure(
+                self.config.telegram_enabled,
+                self.config.telegram_bot_token,
+                self.config.telegram_chat_id,
+            )
+            save_config(self.config)
+        except ValueError:
+            pass
+
+    def open_config_folder(self) -> None:
+        try:
+            os.startfile(str(get_config_dir()))
+        except Exception as exc:
+            messagebox.showerror("เปิดโฟลเดอร์ไม่ได้", str(exc))
+
+    def _update_ram_path_indicator(self) -> None:
+        path_str = self.var_ram_folder.get().strip()
+        exe = resolve_ram_exe(path_str)
+        if exe:
+            self.lbl_ram_path_ok.configure(text="● พบไฟล์ RAM", fg=ACCENT_GREEN_HOVER)
+        elif path_str:
+            self.lbl_ram_path_ok.configure(text="● ไม่พบไฟล์ .exe", fg=ACCENT_RED_HOVER)
+        else:
+            self.lbl_ram_path_ok.configure(text="● กด Browse เลือกโฟลเดอร์", fg=ACCENT_AMBER)
+
+    def _on_ram_folder_edited(self) -> None:
+        raw = self.var_ram_folder.get().strip().strip('"')
+        p = Path(raw) if raw else None
+        if p and p.is_file() and p.name.lower().endswith(".exe"):
+            raw = str(p.parent)
+            self.var_ram_folder.set(raw)
+        self._update_ram_path_indicator()
+        self._save_current_config()
+
+    def browse_ram_folder(self) -> None:
+        initial = self.var_ram_folder.get().strip()
+        if not initial or not Path(initial).exists():
+            initial = "D:\\" if Path("D:\\").exists() else str(Path.home())
+
+        chosen = filedialog.askdirectory(
+            title="เลือกโฟลเดอร์ที่มี Roblox Account Manager.exe",
+            initialdir=initial,
+        )
+        if not chosen:
+            return
+
+        folder = Path(chosen)
+        exe = resolve_ram_exe(str(folder))
+        self.var_ram_folder.set(str(folder))
+        self._update_ram_path_indicator()
+        self._save_current_config()
+
+        if exe:
+            self.log(f"📁 ตั้งค่าโฟลเดอร์ RAM เป็น: {folder} (พบ {exe.name})", "success")
+            for warn_msg in self.monitor.check_ram_multi_warnings(str(folder)):
+                self.log(f"⚠ {warn_msg}", "warn")
+            if not self.controller.get_status().connected:
+                if messagebox.askyesno(
+                    "เปิด Roblox Account Manager",
+                    f"พบไฟล์ {exe.name} เรียบร้อยแล้ว\nต้องการเปิด Roblox Account Manager ตอนนี้เลยหรือไม่?",
+                ):
+                    self.launch_ram()
+        else:
+            self.log(f"⚠ ไม่พบไฟล์ Roblox Account Manager.exe ในโฟลเดอร์ {folder}", "warn")
+            messagebox.showwarning(
+                "ไม่พบไฟล์ Roblox Account Manager.exe",
+                f"ไม่พบไฟล์ 'Roblox Account Manager.exe' ในโฟลเดอร์:\n{folder}\n\n"
+                "กรุณาเลือกโฟลเดอร์ที่มีไฟล์ Roblox Account Manager.exe อยู่ด้านในครับ",
+            )
+
+    def _auto_launch_ram_if_needed(self) -> None:
+        """Auto-launch Roblox Account Manager cleanly if enabled and not yet running."""
+        if not self.config.auto_launch_ram:
+            return
+        if self.controller.get_status().connected:
+            return
+        exe = resolve_ram_exe(self.config.ram_folder)
+        if not exe:
+            self.log(
+                "กรุณากดปุ่ม 'Browse...' ด้านบนเพื่อเลือกโฟลเดอร์ที่มี Roblox Account Manager.exe ก่อนเริ่มใช้งาน",
+                "warn",
+            )
+            return
+
+        def _worker() -> None:
+            # Clear stray tray Roblox process first so RAM Multi-Roblox initializes cleanly
+            self.monitor.close_all_games(include_tray=True)
+            time.sleep(0.5)
+            try:
+                self.controller.launch_ram(self.config.ram_folder)
+                self.log(f"🚀 เปิด {exe.name} อัตโนมัติจาก {exe.parent}", "info")
+            except RAMError as exc:
+                self.log(str(exc), "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _toggle_tg_token_visibility(self) -> None:
+        self._tg_token_visible = not self._tg_token_visible
+        self.ent_tg_token.configure(show="" if self._tg_token_visible else "•")
+        self.btn_toggle_token.configure(text="ซ่อน" if self._tg_token_visible else "แสดง")
+
+    def open_telegram_settings_dialog(self) -> None:
+        """Open a dedicated Settings menu dialog for Telegram Bot Token & Chat ID."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("ตั้งค่าการแจ้งเตือน Telegram")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 500, 260
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(40, rx)}+{max(40, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text="ตั้งค่าการแจ้งเตือน Telegram (ทุก Action ราย ID)",
+            font=("Segoe UI", 11, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 8))
+
+        v_enabled = tk.BooleanVar(value=self.var_tg_enabled.get())
+        v_token = tk.StringVar(value=self.var_tg_token.get())
+        v_chat = tk.StringVar(value=self.var_tg_chat_id.get())
+        show_state = {"visible": False}
+
+        tk.Checkbutton(
+            body,
+            text="เปิดใช้งานส่งแจ้งเตือน Telegram ทุก Action รายไอดี",
+            variable=v_enabled,
+            bg=BG_CARD,
+            fg=FG_TEXT,
+            activebackground=BG_CARD,
+            activeforeground=FG_TEXT,
+            selectcolor=BG_MAIN,
+            font=("Segoe UI", 9),
+            highlightthickness=0,
+            cursor="hand2",
+        ).pack(anchor="w", pady=(0, 10))
+
+        grid = tk.Frame(body, bg=BG_CARD)
+        grid.pack(fill="x")
+        grid.grid_columnconfigure(1, weight=1)
+
+        tk.Label(grid, text="Bot Token:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=5)
+        ent_tok = tk.Entry(
+            grid,
+            textvariable=v_token,
+            show="•",
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_tok.grid(row=0, column=1, sticky="ew", padx=(8, 6), pady=5, ipady=3)
+
+        def _toggle_show() -> None:
+            show_state["visible"] = not show_state["visible"]
+            ent_tok.configure(show="" if show_state["visible"] else "•")
+            btn_show.configure(text="ซ่อน" if show_state["visible"] else "แสดง")
+
+        btn_show = self._make_btn(grid, "แสดง", _toggle_show, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=8, pady=3)
+        btn_show.grid(row=0, column=2, pady=5)
+
+        tk.Label(grid, text="Chat ID:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=5)
+        ent_cid = tk.Entry(
+            grid,
+            textvariable=v_chat,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_cid.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=5, ipady=3)
+
+        lbl_status = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, anchor="w")
+        lbl_status.pack(fill="x", pady=(8, 6))
+
+        btn_row = tk.Frame(body, bg=BG_CARD)
+        btn_row.pack(fill="x", pady=(4, 0))
+
+        def _do_test() -> None:
+            tok = v_token.get().strip()
+            cid = v_chat.get().strip()
+            if not tok or not cid:
+                lbl_status.configure(text="กรุณากรอก Bot Token และ Chat ID ก่อนทดสอบ", fg=ACCENT_AMBER)
+                return
+            lbl_status.configure(text="กำลังทดสอบส่งข้อความเข้า Telegram...", fg=ACCENT_BLUE_HOVER)
+
+            def _worker() -> None:
+                ok, msg = self.telegram.send_sync(
+                    "ทดสอบการตั้งค่า Telegram จากเมนูตั้งค่า — เชื่อมต่อสำเร็จ!",
+                    bot_token=tok,
+                    chat_id=cid,
+                )
+                def _show() -> None:
+                    if dlg.winfo_exists():
+                        lbl_status.configure(
+                            text=("✅ " + msg) if ok else ("❌ " + msg),
+                            fg=ACCENT_GREEN_HOVER if ok else ACCENT_RED_HOVER,
+                        )
+                self.root.after(0, _show)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _do_save() -> None:
+            self.var_tg_enabled.set(v_enabled.get())
+            self.var_tg_token.set(v_token.get().strip())
+            self.var_tg_chat_id.set(v_chat.get().strip())
+            self._save_current_config()
+            self.log(
+                f"📨 บันทึกการตั้งค่า Telegram เรียบร้อย (เปิดใช้งาน: {'ใช่' if v_enabled.get() else 'ไม่'} | Chat ID: {v_chat.get().strip()})",
+                "success",
+            )
+            dlg.destroy()
+
+        self._make_btn(btn_row, "ทดสอบส่ง", _do_test, bg="#1D4E6B", hover=ACCENT_BLUE, padx=12, pady=6).pack(side="left")
+        self._make_btn(btn_row, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
+        self._make_btn(btn_row, "บันทึก", _do_save, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=16, pady=6).pack(side="right", padx=(0, 8))
+
+    def test_telegram_now(self) -> None:
+        self._save_current_config()
+        tok = self.var_tg_token.get().strip()
+        cid = self.var_tg_chat_id.get().strip()
+        if not tok or not cid:
+            messagebox.showwarning("ข้อมูลไม่ครบ", "กรุณากรอก Bot Token และ Chat ID ก่อนทดสอบส่ง")
+            return
+
+        def _worker() -> None:
+            ok, msg = self.telegram.send_sync(
+                "ทดสอบการเชื่อมต่อ Roblox Auto Rejoiner — พร้อมส่งแจ้งเตือนทุก Action ราย ID แล้ว!",
+                bot_token=tok,
+                chat_id=cid,
+            )
+            if ok:
+                self.log(f"📨 {msg}", "success")
+            else:
+                self.log(f"📨 ส่ง Telegram ไม่สำเร็จ: {msg}", "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ── Logging & Status ────────────────────────────────────────────────────────
+
+    def log(self, message: str, level: str = "info") -> None:
+        def _append() -> None:
+            ts = datetime.now().strftime("%H:%M:%S")
+            self.txt_log.configure(state="normal")
+            self.txt_log.insert("end", f"[{ts}] {message}\n", level)
+            self.txt_log.see("end")
+            self.txt_log.configure(state="disabled")
+
+        self.root.after(0, _append)
+
+    def clear_log(self) -> None:
+        self.txt_log.configure(state="normal")
+        self.txt_log.delete("1.0", "end")
+        self.txt_log.configure(state="disabled")
+
+    def _set_run_banner(self, state_text: str, sub_text: str, color: str = FG_TEXT) -> None:
+        def _update() -> None:
+            self.lbl_run_state.configure(text=state_text, fg=color)
+            self.lbl_countdown.configure(text=sub_text)
+
+        self.root.after(0, _update)
+
+    def _update_account_badge(self, username: str, status: str, detail: str) -> None:
+        def _apply() -> None:
+            lbl = self.account_status_labels.get(username)
+            if lbl and lbl.winfo_exists():
+                color = STATUS_COLORS.get(status, FG_MUTED)
+                lbl.configure(text=f"● {detail}", fg=color)
+
+        self.root.after(0, _apply)
+
+    def _schedule_status_poll(self) -> None:
+        self._update_status_bar()
+        self.root.after(3000, self._schedule_status_poll)
+
+    def _schedule_ram_trim(self) -> None:
+        """Periodically trim unused working-set RAM from Roblox processes every 60 seconds."""
+        if self.var_auto_trim_ram.get():
+            def _bg_trim() -> None:
+                self.monitor.trim_roblox_memory(set_low_priority=True)
+            threading.Thread(target=_bg_trim, daemon=True).start()
+        self.root.after(60000, self._schedule_ram_trim)
+
+    def _schedule_license_heartbeat(self) -> None:
+        """Re-verify License Key every 30 minutes when connected to a License Server."""
+        if self.license_client.is_enforced and self.config.license_key:
+            def _hb() -> None:
+                res = self.license_client.verify(self.config.license_key)
+                self.license_info = res
+                if not res.ok:
+                    self.root.after(0, lambda m=res.message: self._on_license_revoked(m))
+                elif res.latest_release and is_newer_version(res.latest_release.version):
+                    rel = res.latest_release
+                    self.log(
+                        f"🆕 พบเวอร์ชันใหม่ v{rel.version} — เปิดเมนู 'ตั้งค่า → จัดการ License Key & เช็คอัปเดต' เพื่อดาวน์โหลด",
+                        "warn",
+                    )
+            threading.Thread(target=_hb, daemon=True).start()
+        self.root.after(30 * 60 * 1000, self._schedule_license_heartbeat)
+
+    def _on_license_revoked(self, reason: str) -> None:
+        self.stop_work()
+        self.log(f"⛔ License ไม่สามารถใช้งานต่อได้: {reason}", "error")
+        messagebox.showerror("License หมดอายุหรือถูกระงับ", reason)
+        self.open_license_dialog(force_modal=True)
+
+    def open_license_dialog(self, force_modal: bool = False) -> None:
+        """Dialog to enter/verify License Key, inspect HWID, and check GitHub Releases updates."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("จัดการ License Key & อัปเดตเวอร์ชัน")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 520, 300
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(40, rx)}+{max(40, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text=f"License & Auto-Updater (v{APP_VERSION})",
+            font=("Segoe UI", 11, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 6))
+
+        tk.Label(
+            body,
+            text=f"HWID เครื่องนี้: {self.license_client.hwid}",
+            font=("Consolas", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 10))
+
+        v_url = tk.StringVar(value=self.license_client.api_base_url)
+        v_key = tk.StringVar(value=self.config.license_key)
+
+        grid = tk.Frame(body, bg=BG_CARD)
+        grid.pack(fill="x")
+        grid.grid_columnconfigure(1, weight=1)
+
+        tk.Label(grid, text="Server URL:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=4)
+        tk.Entry(
+            grid, textvariable=v_url, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT,
+            relief="flat", font=("Consolas", 9), highlightbackground=BORDER, highlightthickness=1,
+        ).grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=4, ipady=3)
+
+        tk.Label(grid, text="License Key:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=4)
+        tk.Entry(
+            grid, textvariable=v_key, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT,
+            relief="flat", font=("Consolas", 10, "bold"), highlightbackground=BORDER, highlightthickness=1,
+        ).grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=4, ipady=3)
+
+        lbl_msg = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, anchor="w", wraplength=470, justify="left")
+        lbl_msg.pack(fill="x", pady=(10, 8))
+
+        btn_row = tk.Frame(body, bg=BG_CARD)
+        btn_row.pack(fill="x", pady=(6, 0))
+
+        def _verify_now() -> None:
+            url = v_url.get().strip().rstrip("/")
+            key = v_key.get().strip().upper()
+            self.config.license_api_url = url
+            self.config.license_key = key
+            self.license_client = LicenseClient(url)
+            save_config(self.config)
+
+            if not url:
+                lbl_msg.configure(text="บันทึกแล้ว (โหมดใช้งานในเครื่อง — ยังไม่ได้เชื่อม Server URL)", fg=ACCENT_GREEN_HOVER)
+                if not force_modal:
+                    dlg.after(800, dlg.destroy)
+                return
+
+            lbl_msg.configure(text="กำลังตรวจสอบ License Key กับเซิร์ฟเวอร์...", fg=ACCENT_BLUE_HOVER)
+
+            def _worker() -> None:
+                res = self.license_client.verify(key)
+                self.license_info = res
+
+                def _done() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    if res.ok:
+                        update_note = ""
+                        if res.latest_release and is_newer_version(res.latest_release.version):
+                            update_note = f"\n🆕 มีเวอร์ชันใหม่ v{res.latest_release.version} พร้อมดาวน์โหลด!"
+                        lbl_msg.configure(
+                            text=f"✅ ยืนยันสำเร็จ! เหลือวันใช้งานอีก {res.days_left} วัน{update_note}",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                        self.log(f"✅ ตรวจสอบ License สำเร็จ (เหลือ {res.days_left} วัน)", "success")
+                        if res.latest_release and is_newer_version(res.latest_release.version):
+                            if messagebox.askyesno(
+                                "พบเวอร์ชันใหม่",
+                                f"พบเวอร์ชันใหม่ v{res.latest_release.version} (ปัจจุบัน v{APP_VERSION})\n\n"
+                                f"{res.latest_release.changelog}\n\nต้องการเปิดลิงก์ดาวน์โหลดตอนนี้หรือไม่?",
+                            ):
+                                import webbrowser
+                                webbrowser.open(res.latest_release.download_url)
+                        dlg.after(900, dlg.destroy)
+                    else:
+                        lbl_msg.configure(text=f"❌ {res.message}", fg=ACCENT_RED_HOVER)
+
+                self.root.after(0, _done)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        self._make_btn(btn_row, "ยืนยัน & บันทึก Key", _verify_now, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=14, pady=6).pack(side="left")
+        if self.license_client.api_base_url:
+            self._make_btn(
+                btn_row,
+                "เปิดเว็บเติมวัน",
+                lambda: self.license_client.open_portal("/topup"),
+                bg=ACCENT_BLUE,
+                hover=ACCENT_BLUE_HOVER,
+                padx=12,
+                pady=6,
+            ).pack(side="left", padx=(8, 0))
+        if not force_modal:
+            self._make_btn(btn_row, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
+        else:
+            dlg.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _schedule_security_scan(self) -> None:
+        """Continuously detect any Roblox Security prompt across ALL live Roblox windows."""
+        if not self._sec_scan_busy:
+            self._sec_scan_busy = True
+
+            def _scan() -> None:
+                try:
+                    found = self.monitor.scan_active_security_prompts()
+                except Exception:
+                    found = []
+                finally:
+                    self._sec_scan_busy = False
+                self.root.after(0, lambda: self._handle_global_security_scan(found))
+
+            threading.Thread(target=_scan, daemon=True).start()
+        self.root.after(2500, self._schedule_security_scan)
+
+    def _find_username_for_pid(self, pid: int) -> str:
+        for u, st in self.tracked_states.items():
+            if st.pid == pid:
+                return u
+        return f"Roblox PID {pid}"
+
+    def _handle_global_security_scan(self, found: List) -> None:
+        active_pids = {pid for pid, _ in found}
+
+        # Auto-close popups for PIDs that finished verification or exited
+        for pid in list(self._security_popups.keys()):
+            if pid not in active_pids:
+                popup = self._security_popups.pop(pid, None)
+                if popup and popup.winfo_exists():
+                    popup.destroy()
+                self._dismissed_security_pids.discard(pid)
+                uname = self._find_username_for_pid(pid)
+                if self.monitor.is_pid_alive(pid):
+                    self.log(f"✅ [{uname}] ผ่านหน้ายืนยัน Security แล้ว!", "success")
+                    self.telegram.notify("🟢", "ยืนยัน Security ผ่านและเข้าเกมแล้ว", f"PID {pid}", username=uname)
+                    if uname in self.tracked_states:
+                        st = self.tracked_states[uname]
+                        st.awaiting_verification = False
+                        st.status = "online"
+                        st.status_detail = f"ออนไลน์ (PID {pid})"
+                        self._update_account_badge(uname, "online", st.status_detail)
+
+        # Clean up dismissed set for PIDs no longer showing Security
+        self._dismissed_security_pids.intersection_update(active_pids)
+
+        # Pop up Always-on-Top alert for newly detected Security prompts
+        for pid, _log_path in found:
+            if pid in self._security_popups or pid in self._dismissed_security_pids:
+                continue
+            uname = self._find_username_for_pid(pid)
+            if uname in self.tracked_states:
+                st = self.tracked_states[uname]
+                st.awaiting_verification = True
+                st.status = "verify"
+                st.status_detail = "รอกดยืนยัน Security"
+                self._update_account_badge(uname, "verify", "รอกดยืนยัน Security")
+            self._show_security_popup(pid, uname)
+
+    def _show_security_popup(self, pid: int, label: str) -> None:
+        """Display an Always-on-Top alert popup and bring the Roblox Security window up."""
+        if pid in self._security_popups and self._security_popups[pid].winfo_exists():
+            return
+
+        self.monitor.bring_pid_window_to_front(pid)
+        try:
+            import winsound
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        except Exception:
+            pass
+
+        self.log(
+            f"🔔 [{label}] ตรวจพบหน้าต่างยืนยัน Security — แสดงหน้าต่างแจ้งเตือนแล้ว กรุณากดปุ่มค้างไว้ด้วยตัวเอง",
+            "warn",
+        )
+        self.telegram.notify(
+            "🔔",
+            "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
+            f"PID {pid} — กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
+            username=label,
+        )
+
+        popup = tk.Toplevel(self.root)
+        popup.title("🔔 แจ้งเตือนยืนยัน Security — Roblox")
+        popup.configure(bg=BG_CARD)
+        popup.resizable(False, False)
+        popup.attributes("-topmost", True)
+
+        # Position cleanly at top-right of screen so it doesn't cover the center Security button
+        w, h = 420, 185
+        sw = popup.winfo_screenwidth()
+        x = max(20, sw - w - 24)
+        y = 24 + (len(self._security_popups) % 3) * (h + 14)
+        popup.geometry(f"{w}x{h}+{x}+{y}")
+
+        border = tk.Frame(popup, bg=BG_CARD, highlightbackground="#FF9F43", highlightthickness=2)
+        border.pack(fill="both", expand=True)
+
+        tk.Label(
+            border,
+            text="🔔 Roblox ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
+            font=("Segoe UI", 11, "bold"),
+            fg="#FF9F43",
+            bg=BG_CARD,
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+
+        tk.Label(
+            border,
+            text=f"หน้าต่าง: {label} (PID {pid})\nกรุณากดปุ่ม 'กดค้างไว้' ด้วยตัวเองที่หน้าต่าง Roblox\n(แจ้งเตือนนี้จะปิดเองอัตโนมัติเมื่อคุณยืนยันผ่าน)",
+            font=("Segoe UI", 9),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+            justify="left",
+        ).pack(anchor="w", padx=14, pady=(0, 12))
+
+        btns = tk.Frame(border, bg=BG_CARD)
+        btns.pack(fill="x", padx=14, pady=(0, 12))
+
+        def _focus_rbx() -> None:
+            self.monitor.bring_pid_window_to_front(pid)
+
+        def _dismiss() -> None:
+            self._dismissed_security_pids.add(pid)
+            self._security_popups.pop(pid, None)
+            if popup.winfo_exists():
+                popup.destroy()
+            if self.is_running:
+                self.skip_verify_event.set()
+
+        self._make_btn(
+            btns,
+            "ดึงหน้าต่าง Roblox ขึ้นมา",
+            _focus_rbx,
+            bg=ACCENT_BLUE,
+            hover=ACCENT_BLUE_HOVER,
+            padx=12,
+            pady=6,
+        ).pack(side="left", padx=(0, 8))
+
+        self._make_btn(
+            btns,
+            "ปิดแจ้งเตือน / ทำต่อ",
+            _dismiss,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            padx=12,
+            pady=6,
+        ).pack(side="right")
+
+        popup.protocol("WM_DELETE_WINDOW", _dismiss)
+        self._security_popups[pid] = popup
+        popup.lift()
+
+    def _update_status_bar(self) -> None:
+        status = self.controller.get_status()
+        rbx_count = self.monitor.count_game_clients()
+        used_gb, total_gb, pct = self.monitor.get_system_ram_gb()
+        self.lbl_roblox_count.configure(text=f"   |   จอ Roblox: {rbx_count}")
+        ram_color = ACCENT_RED_HOVER if pct >= 90 else (ACCENT_AMBER if pct >= 80 else FG_MUTED)
+        self.lbl_ram_usage.configure(text=f"   |   RAM: {used_gb}/{total_gb} GB ({pct}%)", fg=ram_color)
+
+        if status.connected:
+            min_note = " (พับหน้าต่างอยู่)" if status.is_minimized else ""
+            self.lbl_ram_status.configure(
+                text=f"● เชื่อมต่อ RAM แล้ว ({status.account_count} ไอดี){min_note}",
+                fg=ACCENT_GREEN_HOVER,
+            )
+        else:
+            self.lbl_ram_status.configure(
+                text="● ไม่พบโปรแกรม Roblox Account Manager",
+                fg=ACCENT_RED_HOVER,
+            )
+
+    # ── Header Actions ──────────────────────────────────────────────────────────
+
+    def apply_ultra_low_10_mode(self) -> None:
+        ok, msg = self.monitor.apply_lowest_graphics_settings(fps_cap=15, mute_audio=True)
+        self.log(msg, "success" if ok else "error")
+        self.var_auto_trim_ram.set(True)
+        self.var_auto_resize.set(True)
+        self.var_res_preset.set("480x360")
+        self._save_current_config()
+        self.trim_ram_now()
+
+    def trim_ram_now(self) -> None:
+        def _worker() -> None:
+            before_used, total_gb, _ = self.monitor.get_system_ram_gb()
+            count = self.monitor.trim_roblox_memory(set_low_priority=True)
+            time.sleep(0.3)
+            after_used, _, pct = self.monitor.get_system_ram_gb()
+            saved = max(0.0, round(before_used - after_used, 2))
+            if count > 0:
+                self.log(
+                    f"🧹 ล้าง RAM ส่วนเกิน + ลด Priority แล้ว {count} โปรเซส (RAM: {before_used} -> {after_used}/{total_gb} GB, {pct}% | คืนได้ ~{saved} GB)",
+                    "success",
+                )
+            else:
+                self.log(f"ยังไม่มีโปรเซส Roblox ให้ล้าง RAM (RAM ปัจจุบัน: {after_used}/{total_gb} GB, {pct}%)", "info")
+            self.root.after(100, self._update_status_bar)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def minimize_windows_now(self) -> None:
+        def _worker() -> None:
+            # Never minimize a Roblox window that is currently awaiting human Security verification
+            skip = set(self._security_popups.keys())
+            count = self.monitor.minimize_all_roblox_windows(exclude_pids=skip)
+            if count > 0:
+                self.log(f"🗕 พับหน้าต่าง Roblox ลง Taskbar แล้ว {count} จอ (ช่วยลดโหลดการ์ดจอและ VRAM)", "success")
+            else:
+                self.log("ไม่มีหน้าต่าง Roblox ที่เปิดกางอยู่ให้พับ", "info")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def restore_graphics_now(self) -> None:
+        ok, msg = self.monitor.restore_graphics_settings()
+        self.log(msg, "info" if ok else "warn")
+
+    def tile_windows_now(self) -> None:
+        try:
+            cfg = self._read_settings_from_ui()
+        except ValueError:
+            cfg = self.config
+
+        def _worker() -> None:
+            count, (aw, ah) = self.monitor.resize_and_tile_windows(
+                cfg.window_width, cfg.window_height, per_row=cfg.windows_per_row
+            )
+            if count > 0:
+                self.log(
+                    f"📐 จัดเรียงหน้าต่าง Roblox แล้ว {count} จอ (แถวละ {cfg.windows_per_row} จอ เหลื่อมกัน | ขนาด {aw}x{ah})",
+                    "success",
+                )
+            else:
+                self.log("ไม่พบหน้าต่างเกม Roblox ที่เปิดอยู่สำหรับจัดเรียง", "info")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def reset_multi_roblox_now(self) -> None:
+        if self.is_running:
+            messagebox.showinfo("กำลังทำงานอยู่", "กรุณากดหยุดการทำงานก่อนรีเซ็ต Multi-Roblox")
+            return
+        self._save_current_config()
+        ram_dir = self.var_ram_folder.get().strip()
+        if not resolve_ram_exe(ram_dir):
+            messagebox.showwarning(
+                "ยังไม่ได้ตั้งค่าโฟลเดอร์ RAM",
+                "กรุณากดปุ่ม 'Browse...' เลือกโฟลเดอร์ที่มี Roblox Account Manager.exe ก่อนครับ",
+            )
+            return
+        active_games = self.monitor.count_game_clients()
+        if active_games > 0:
+            ok = messagebox.askyesno(
+                "รีเซ็ต Multi-Roblox",
+                f"พบจอ Roblox กำลังเปิดอยู่ {active_games} จอ\n"
+                "การรีเซ็ต Multi-Roblox จะปิด Roblox ทั้งหมด (รวม Tray), แก้ RAMSettings.ini "
+                "(ปิด AutoCloseLastProcess / เปิด EnableMultiRbx) แล้วเปิด Roblox Account Manager ใหม่\n\n"
+                "ต้องการดำเนินการต่อหรือไม่?",
+            )
+            if not ok:
+                return
+
+        def _worker() -> None:
+            self._set_run_banner(
+                "กำลังรีเซ็ต Multi-Roblox...",
+                "ปิด RAM + ปิด Roblox ทั้งหมด + อัปเดต RAMSettings.ini + เปิด RAM ใหม่",
+                ACCENT_AMBER,
+            )
+            closed_ram, closed_rbx, changes, exe = self.monitor.reset_multi_roblox(self.config.ram_folder)
+            for st in self.tracked_states.values():
+                st.pid = None
+                st.log_path = None
+                st.awaiting_verification = False
+                st.verification_notified = False
+                st.status = "idle"
+                st.status_detail = "พร้อม"
+                self._update_account_badge(st.username, "idle", "พร้อม")
+
+            self.log(
+                f"🔧 รีเซ็ต Multi-Roblox เรียบร้อย (ปิด RAM {closed_ram}, ปิด Roblox {closed_rbx}) | "
+                + ", ".join(changes),
+                "success",
+            )
+            self.telegram.notify(
+                "🔧",
+                "รีเซ็ต Multi-Roblox เรียบร้อย",
+                f"ปิด RAM {closed_ram}, ปิด Roblox {closed_rbx} | " + ", ".join(changes),
+            )
+            if exe:
+                self.log(f"เปิด {exe.name} ใหม่แล้ว รอโหลดรายชื่อสักครู่...", "info")
+                self._set_run_banner(
+                    "สถานะ: รีเซ็ต Multi-Roblox สำเร็จ",
+                    "RAM เปิดขึ้นมาใหม่แล้ว พร้อมใช้งานหลายจอ",
+                    ACCENT_GREEN_HOVER,
+                )
+                self.root.after(3000, self.refresh_accounts)
+            else:
+                self.log("ไม่พบ Roblox Account Manager.exe กรุณาเปิดโปรแกรมเอง", "warn")
+                self._set_run_banner("สถานะ: ตั้งค่าแล้ว", "กรุณาเปิด Roblox Account Manager ใหม่", ACCENT_AMBER)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def close_all_roblox_now(self) -> None:
+        def _worker() -> None:
+            closed = self.monitor.close_all_games(include_tray=True)
+            for st in self.tracked_states.values():
+                st.pid = None
+                st.log_path = None
+                st.awaiting_verification = False
+                st.verification_notified = False
+                st.status = "idle"
+                st.status_detail = "พร้อม"
+                self._update_account_badge(st.username, "idle", "พร้อม")
+            if closed > 0:
+                self.log(f"ปิดหน้าต่าง Roblox เก่าเรียบร้อยแล้ว (รวม Tray ทั้งหมด {closed} โปรเซส)", "warn")
+                self.telegram.notify("🗑", "ปิดหน้าต่าง Roblox ทั้งหมด", f"ปิดทั้งหมด {closed} โปรเซส (รวม Tray)")
+            else:
+                self.log("ไม่มีโปรเซส Roblox เปิดอยู่", "info")
+            self.root.after(300, self._update_status_bar)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def launch_ram(self) -> None:
+        self._save_current_config()
+        status = self.controller.get_status()
+        if status.connected:
+            self.log("Roblox Account Manager เปิดใช้งานอยู่แล้ว", "info")
+            return
+        ram_dir = self.var_ram_folder.get().strip()
+        if not resolve_ram_exe(ram_dir):
+            self.browse_ram_folder()
+            return
+        try:
+            exe = self.controller.launch_ram(ram_dir)
+            self.log(f"กำลังเปิด {exe} ...", "info")
+            self.root.after(2500, self.refresh_accounts)
+        except RAMError as exc:
+            self.log(str(exc), "error")
+            messagebox.showerror("เปิด RAM ไม่สำเร็จ", str(exc))
+
+    def refresh_accounts(self, initial: bool = False, retry_left: int = 0) -> None:
+        self._update_status_bar()
+        try:
+            accounts = self.controller.get_accounts()
+        except RAMError as exc:
+            self.accounts = []
+            self._render_account_list(error_msg=str(exc))
+            if initial and retry_left > 0:
+                self.root.after(2000, lambda: self.refresh_accounts(initial=True, retry_left=retry_left - 1))
+            elif not initial:
+                self.log(str(exc), "warn")
+            return
+
+        if self.account_vars:
+            checked_set = {u for u, var in self.account_vars.items() if var.get()}
+        elif self.config.selected_usernames:
+            checked_set = set(self.config.selected_usernames)
+        else:
+            checked_set = {acc.username for acc in accounts}
+
+        self.accounts = accounts
+        self.account_vars = {}
+        for acc in accounts:
+            var = tk.BooleanVar(value=(acc.username in checked_set))
+            var.trace_add("write", lambda *_a: self._on_selection_changed())
+            self.account_vars[acc.username] = var
+            st = self.tracked_states.setdefault(acc.username, AccountMonitorState(username=acc.username))
+            if not st.userid and acc.username in self.config.username_userids:
+                st.userid = self.config.username_userids[acc.username]
+
+        self._render_account_list()
+        self._update_selected_counter()
+        self.log(f"โหลดรายชื่อจาก Roblox Account Manager สำเร็จ ({len(accounts)} ไอดี)", "success")
+
+    def _render_account_list(self, error_msg: str = "") -> None:
+        for child in self.acc_list_frame.winfo_children():
+            child.destroy()
+        self.single_run_buttons = []
+        self.account_status_labels = {}
+
+        if error_msg:
+            tk.Label(
+                self.acc_list_frame,
+                text=f"{error_msg}\n\nเปิด Roblox Account Manager แล้วกด 'โหลดรายชื่อใหม่'",
+                font=("Segoe UI", 9),
+                fg=FG_MUTED,
+                bg=BG_MAIN,
+                justify="center",
+                wraplength=310,
+            ).pack(pady=40, padx=16)
+            self._update_selected_counter()
+            return
+
+        if not self.accounts:
+            tk.Label(
+                self.acc_list_frame,
+                text="ไม่พบรายชื่อบัญชีใน Roblox Account Manager",
+                font=("Segoe UI", 9),
+                fg=FG_MUTED,
+                bg=BG_MAIN,
+            ).pack(pady=40)
+            self._update_selected_counter()
+            return
+
+        for idx, acc in enumerate(self.accounts):
+            row_bg = "#1D2027" if idx % 2 == 0 else "#181A1F"
+            row = tk.Frame(self.acc_list_frame, bg=row_bg)
+            row.pack(fill="x", padx=4, pady=2)
+
+            left_col = tk.Frame(row, bg=row_bg)
+            left_col.pack(side="left", fill="x", expand=True, padx=(6, 4), pady=4)
+
+            label_text = acc.username if not acc.alias else f"{acc.username} ({acc.alias})"
+            chk = tk.Checkbutton(
+                left_col,
+                text=label_text,
+                variable=self.account_vars[acc.username],
+                bg=row_bg,
+                fg=FG_TEXT,
+                activebackground=row_bg,
+                activeforeground=FG_TEXT,
+                selectcolor=BG_CARD,
+                font=("Segoe UI", 10),
+                anchor="w",
+                highlightthickness=0,
+                cursor="hand2",
+            )
+            chk.pack(anchor="w")
+
+            st = self.tracked_states.get(acc.username) or AccountMonitorState(username=acc.username)
+            lbl_st = tk.Label(
+                left_col,
+                text=f"● {st.status_detail}",
+                font=("Segoe UI", 8),
+                fg=STATUS_COLORS.get(st.status, FG_MUTED),
+                bg=row_bg,
+                anchor="w",
+            )
+            lbl_st.pack(anchor="w", padx=(22, 0))
+            self.account_status_labels[acc.username] = lbl_st
+
+            btn_one = self._make_btn(
+                row,
+                "▶ Rejoin",
+                lambda u=acc.username: self.run_single_account(u),
+                bg=BG_INPUT,
+                hover=ACCENT_BLUE,
+                font=("Segoe UI", 8, "bold"),
+                padx=8,
+                pady=3,
+            )
+            btn_one.pack(side="right", padx=(4, 8), pady=6)
+            if self.is_running:
+                btn_one.configure(state="disabled")
+            self.single_run_buttons.append(btn_one)
+
+    def _on_selection_changed(self) -> None:
+        self._update_selected_counter()
+        self._save_current_config()
+
+    def _update_selected_counter(self) -> None:
+        total = len(self.accounts)
+        selected = sum(1 for var in self.account_vars.values() if var.get())
+        self.lbl_selected_count.configure(text=f"เลือกแล้ว {selected} / {total} ไอดี")
+
+    def select_all_accounts(self) -> None:
+        for var in self.account_vars.values():
+            var.set(True)
+
+    def clear_all_accounts(self) -> None:
+        for var in self.account_vars.values():
+            var.set(False)
+
+    # ── Core Per-Account Rejoin Helper ──────────────────────────────────────────
+
+    def _remember_userid(self, username: str, userid: Optional[str]) -> bool:
+        """
+        Bind username <-> userid strictly 1-to-1 without ever stealing another account's
+        already-known userid. Returns True if this userid belongs to `username`, False if it
+        belongs to a different known account.
+        """
+        if not userid:
+            return True
+        userid = str(userid)
+
+        # If this userid ALREADY belongs to a different known username, refuse to steal it!
+        for other_u, other_uid in self.config.username_userids.items():
+            if other_u != username and other_uid == userid:
+                return False
+
+        # If this username ALREADY has a verified different userid, refuse to overwrite it!
+        existing_uid = self.config.username_userids.get(username)
+        if existing_uid and existing_uid != userid:
+            return False
+
+        st = self.tracked_states.get(username)
+        if st:
+            st.userid = userid
+        if existing_uid != userid:
+            self.config.username_userids[username] = userid
+            save_config(self.config)
+        return True
+
+    def _find_owner_username_for_userid(self, userid: Optional[str]) -> Optional[str]:
+        if not userid:
+            return None
+        uid_str = str(userid)
+        for u, known_uid in self.config.username_userids.items():
+            if known_uid == uid_str:
+                return u
+        return None
+
+    def _sync_all_states_by_userid(self) -> None:
+        """
+        Match every live Roblox game window to its true owner Username by exact UserID.
+        Prevents any late-starting window from ever being attributed to the wrong account.
+        """
+        if not self.config.username_userids:
+            return
+        live = self.monitor.list_game_processes_with_userids(refresh_metadata=True)
+        uid_to_procs: Dict[str, List] = {}
+        for p in live:
+            if p.userid:
+                uid_to_procs.setdefault(p.userid, []).append(p)
+
+        for username, known_uid in list(self.config.username_userids.items()):
+            procs = uid_to_procs.get(known_uid)
+            if not procs:
+                continue
+            st = self.tracked_states.setdefault(username, AccountMonitorState(username=username, userid=known_uid))
+            st.userid = known_uid
+            # If current tracked PID is already one of this user's live windows, keep it
+            if st.pid and any(p.pid == st.pid for p in procs):
+                continue
+            # Otherwise bind to the newest live window of this exact UserID
+            chosen = procs[-1]
+            st.pid = chosen.pid
+            st.log_path = chosen.log_path
+            st.log_offset = (
+                chosen.log_path.stat().st_size
+                if (chosen.log_path and chosen.log_path.is_file())
+                else 0
+            )
+            st.awaiting_verification = self.monitor.is_log_awaiting_security(chosen.log_path)
+            st.verification_notified = False
+            st.pending_disconnect_at = None
+            st.hung_since = None
+            if st.awaiting_verification:
+                st.status = "verify"
+                st.status_detail = "รอกดยืนยัน Security"
+                self._update_account_badge(username, "verify", st.status_detail)
+            else:
+                st.status = "online"
+                st.status_detail = f"ออนไลน์ (PID {chosen.pid})"
+                self._update_account_badge(username, "online", st.status_detail)
+
+    def _close_old_for_account(self, username: str, cfg: AppConfig, force_pid: bool = False) -> None:
+        """Close old Roblox window(s) for a specific account by tracked PID AND by matching UserID."""
+        if not cfg.close_old_before_rejoin and not force_pid:
+            return
+        state = self.tracked_states.get(username)
+        closed_any = False
+
+        if state and state.pid and self.monitor.is_pid_alive(state.pid):
+            old_pid = state.pid
+            self.log(f"[{username}] ปิดหน้าต่าง Roblox เก่า (PID {old_pid})...", "warn")
+            self.telegram.notify("🗑", "ปิดหน้าต่าง Roblox เก่าก่อน Rejoin", f"PID {old_pid}", username=username)
+            self.monitor.close_pid(old_pid)
+            state.pid = None
+            state.log_path = None
+            state.log_offset = 0
+            closed_any = True
+
+        # Also close any other live Roblox window logged into the exact same UserID
+        known_uid = (state.userid if state else None) or self.config.username_userids.get(username)
+        if known_uid:
+            dup_closed = self.monitor.close_pids_by_userid(known_uid)
+            for dpid in dup_closed:
+                self.log(f"[{username}] ปิดหน้าต่างเก่าที่ตรง UserID {known_uid} (PID {dpid}) เพื่อกันเปิดซ้ำ", "warn")
+                self.telegram.notify(
+                    "🗑",
+                    "ปิดหน้าต่างเก่าที่ตรง UserID เดียวกัน",
+                    f"PID {dpid} | UserID {known_uid}",
+                    username=username,
+                )
+                closed_any = True
+
+        if closed_any:
+            time.sleep(0.8)
+
+    def _deduplicate_same_userid(self, username: str, state: AccountMonitorState, cfg: AppConfig) -> None:
+        """If two live Roblox windows belong to the same UserID, close the older duplicate."""
+        if not cfg.close_old_before_rejoin or not state.pid or not state.userid:
+            return
+        closed = self.monitor.close_pids_by_userid(state.userid, exclude_pid=state.pid)
+        for old_pid in closed:
+            self.log(
+                f"⚠ [{username}] พบหน้าต่างซ้ำของ UserID {state.userid} (PID เก่า {old_pid}) -> ปิดตัวเก่าให้แล้ว (เก็บ PID {state.pid})",
+                "warn",
+            )
+            self.telegram.notify(
+                "♻️",
+                "ปิดหน้าต่างซ้ำ UserID เดียวกัน",
+                f"ปิด PID เก่า {old_pid} | คงไว้ PID {state.pid} (UserID {state.userid})",
+                username=username,
+            )
+
+    def _try_adopt_existing_pid(self, username: str, state: AccountMonitorState) -> bool:
+        """Before declaring an account missing, adopt a live window ONLY on exact UserID match."""
+        known_uid = state.userid or self.config.username_userids.get(username)
+        if not known_uid:
+            return False
+
+        used_pids = {
+            st.pid
+            for u, st in self.tracked_states.items()
+            if u != username and st.pid and self.monitor.is_pid_alive(st.pid)
+        }
+        live = self.monitor.list_game_processes_with_userids(refresh_metadata=True)
+        for proc in live:
+            if proc.userid == known_uid and proc.pid not in used_pids:
+                state.pid = proc.pid
+                state.log_path = proc.log_path
+                state.userid = known_uid
+                state.log_offset = (
+                    proc.log_path.stat().st_size
+                    if (proc.log_path and proc.log_path.is_file())
+                    else 0
+                )
+                state.status = "online"
+                state.status_detail = f"ออนไลน์ (PID {proc.pid})"
+                self._update_account_badge(username, "online", state.status_detail)
+                self.log(f"[{username}] จับคู่กับหน้าต่างที่เปิดอยู่แล้วได้ตรง UserID {known_uid} (PID {proc.pid}) — ไม่เปิดซ้ำ", "info")
+                return True
+        return False
+
+    def _launch_and_track_account(
+        self,
+        username: str,
+        cfg: AppConfig,
+        capture_timeout: float = 15.0,
+        close_own_old: bool = True,
+    ) -> AccountMonitorState:
+        """Close old window (if configured), click RAM to join, and bind new PID + log file."""
+        state = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+        if not state.userid and username in self.config.username_userids:
+            state.userid = self.config.username_userids[username]
+        state.status = "joining"
+        state.status_detail = "กำลังเข้าเกม..."
+        self._update_account_badge(username, "joining", "กำลังเข้าเกม...")
+
+        if close_own_old:
+            self._close_old_for_account(username, cfg)
+
+        before_pids = self.monitor.get_all_roblox_pids()
+        self.controller.rejoin_account(
+            username=username,
+            action=cfg.action,
+            click_mode=cfg.click_mode,
+            select_to_click_delay=cfg.select_to_click_delay,
+            restore_cursor=cfg.restore_cursor,
+        )
+
+        now = time.monotonic()
+        state.launched_at = now
+        state.last_rejoin_at = now
+        state.pending_disconnect_at = None
+        state.pending_reason = ""
+        state.hung_since = None
+        state.awaiting_verification = False
+        state.verification_notified = False
+        state.closed_by_singleton_conflict = False
+        state.pid = None
+        state.log_path = None
+        state.log_offset = 0
+
+        if capture_timeout > 0:
+            proc = self.monitor.wait_for_new_game_pid(
+                before_pids=before_pids,
+                timeout=capture_timeout,
+                stop_event=self.stop_event,
+            )
+            if proc:
+                true_owner = self._find_owner_username_for_userid(proc.userid)
+                if true_owner and true_owner != username:
+                    # Late-arriving window belongs to another account — hand it to its true owner!
+                    owner_st = self.tracked_states.setdefault(
+                        true_owner, AccountMonitorState(username=true_owner, userid=proc.userid)
+                    )
+                    owner_st.pid = proc.pid
+                    owner_st.log_path = proc.log_path
+                    owner_st.status = "online"
+                    owner_st.status_detail = f"ออนไลน์ (PID {proc.pid})"
+                    self._update_account_badge(true_owner, "online", owner_st.status_detail)
+                    self.log(
+                        f"[{username}] พบหน้าต่างที่เพิ่งโผล่ช้าเป็นของ '{true_owner}' (PID {proc.pid}) — คืนให้เจ้าของจริงแล้ว",
+                        "info",
+                    )
+                else:
+                    state.pid = proc.pid
+                    state.log_path = proc.log_path
+                    if proc.userid and self._remember_userid(username, proc.userid):
+                        self._deduplicate_same_userid(username, state, cfg)
+                    state.status = "online"
+                    state.status_detail = f"ออนไลน์ (PID {proc.pid})"
+                    self._update_account_badge(username, "online", state.status_detail)
+                    log_note = f" | Log: {proc.log_path.name}" if proc.log_path else ""
+                    self.log(f"[{username}] เปิด Roblox สำเร็จ (PID {proc.pid}{log_note})", "success")
+                    uid_note = f" | UserID {proc.userid}" if proc.userid else ""
+                    self.telegram.notify(
+                        "✅",
+                        f"กด {cfg.action} และเปิดเกมสำเร็จ",
+                        f"PID {proc.pid}{uid_note}",
+                        username=username,
+                    )
+            else:
+                state.status = "joining"
+                state.status_detail = "รอดึง PID..."
+                self._update_account_badge(username, "joining", "รอดึง PID...")
+                self.telegram.notify(
+                    "🚀",
+                    f"เลือกไอดีและกด {cfg.action} แล้ว",
+                    "กำลังรอหน้าต่างเกมเปิดขึ้น...",
+                    username=username,
+                )
+        return state
+
+    # ── Automation Execution ────────────────────────────────────────────────────
+
+    def _set_controls_running(self, running: bool) -> None:
+        def _apply() -> None:
+            self.is_running = running
+            state_idle = "disabled" if running else "normal"
+            state_run = "normal" if running else "disabled"
+            self.btn_run_once.configure(state=state_idle)
+            self.btn_start_loop.configure(state=state_idle)
+            self.btn_watchdog.configure(state=state_idle)
+            self.btn_stop.configure(state=state_run)
+            for b in self.single_run_buttons:
+                if b.winfo_exists():
+                    b.configure(state=state_idle)
+
+        self.root.after(0, _apply)
+
+    def run_single_account(self, username: str) -> None:
+        if self.is_running:
+            return
+        try:
+            cfg = self._read_settings_from_ui()
+        except ValueError as exc:
+            messagebox.showwarning("ค่าที่กรอกไม่ถูกต้อง", str(exc))
+            return
+
+        save_config(cfg)
+        self.telegram.configure(cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id)
+        self.stop_event.clear()
+        self._set_controls_running(True)
+
+        def _worker() -> None:
+            try:
+                self._set_run_banner(
+                    f"กำลัง Rejoin: {username}",
+                    f"ปิดจอเก่า (ถ้าเปิดไว้) แล้วกดปุ่ม '{cfg.action}'...",
+                    ACCENT_BLUE_HOVER,
+                )
+                if cfg.close_old_before_rejoin and cfg.close_old_scope == "all_before_round":
+                    closed = self.monitor.close_all_games()
+                    if closed > 0:
+                        self.log(f"ปิดหน้าต่าง Roblox เก่าทั้งหมดแล้ว ({closed} จอ)", "warn")
+                        time.sleep(1.0)
+                    close_own = False
+                else:
+                    close_own = True
+
+                self._launch_and_track_account(
+                    username=username,
+                    cfg=cfg,
+                    capture_timeout=12.0,
+                    close_own_old=close_own,
+                )
+                self.log(f"เลือก '{username}' -> กด '{cfg.action}' สำเร็จ", "success")
+                self._set_run_banner("สถานะ: เสร็จสิ้น", f"Rejoin {username} เรียบร้อยแล้ว", ACCENT_GREEN_HOVER)
+            except RAMError as exc:
+                self.log(f"ผิดพลาด ({username}): {exc}", "error")
+                self.telegram.notify("❌", f"กด {cfg.action} ไม่สำเร็จ", str(exc).splitlines()[0], username=username)
+                self._set_run_banner("สถานะ: เกิดข้อผิดพลาด", str(exc).splitlines()[0], ACCENT_RED_HOVER)
+            finally:
+                self._set_controls_running(False)
+
+        self.worker_thread = threading.Thread(target=_worker, daemon=True)
+        self.worker_thread.start()
+
+    def start_work(self, mode: str) -> None:
+        if self.is_running:
+            return
+
+        try:
+            cfg = self._read_settings_from_ui()
+        except ValueError as exc:
+            messagebox.showwarning("ค่าที่กรอกไม่ถูกต้อง", str(exc))
+            return
+
+        if not cfg.selected_usernames:
+            messagebox.showwarning("ยังไม่ได้เลือกไอดี", "กรุณาติ๊กเลือก Username อย่างน้อย 1 ไอดีก่อนเริ่มทำงาน")
+            return
+
+        interval_sec = cfg.loop_minutes * 60 + cfg.loop_seconds
+        if mode == "loop" and interval_sec <= 0:
+            messagebox.showwarning("เวลาวนลูปไม่ถูกต้อง", "กรุณาตั้งเวลาวนลูปมากกว่า 0 วินาที")
+            return
+
+        status = self.controller.get_status()
+        if not status.connected:
+            messagebox.showwarning("ไม่พบ Roblox Account Manager", status.error)
+            return
+
+        save_config(cfg)
+        self.telegram.configure(cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id)
+        self.stop_event.clear()
+        self.round_count = 0
+        self._set_controls_running(True)
+
+        self.worker_thread = threading.Thread(
+            target=self._run_worker,
+            args=(cfg, mode, interval_sec),
+            daemon=True,
+        )
+        self.worker_thread.start()
+
+    def _set_verify_resume_enabled(self, enabled: bool) -> None:
+        def _apply() -> None:
+            if enabled:
+                self.btn_resume_verify.configure(state="normal", bg=ACCENT_AMBER)
+            else:
+                self.btn_resume_verify.configure(state="disabled", bg="#5A4212")
+
+        self.root.after(0, _apply)
+
+    def resume_after_verification(self) -> None:
+        self.skip_verify_event.set()
+        self.log("ผู้ใช้กด 'ทำต่อเลย' — ดำเนินการต่อ...", "info")
+
+    def _wait_for_human_verification(self, username: str, state: AccountMonitorState) -> bool:
+        """
+        Pause automation and bring the Roblox Security window to the front so the user
+        can complete human verification manually. Returns False if user stopped the app.
+        """
+        self.skip_verify_event.clear()
+        state.status = "verify"
+        state.status_detail = "รอกดยืนยัน Security"
+        self._update_account_badge(username, "verify", "รอกดยืนยัน Security")
+
+        brought = self.monitor.bring_pid_window_to_front(state.pid) if state.pid else False
+        if state.pid:
+            self.root.after(0, lambda p=state.pid, u=username: self._show_security_popup(p, u))
+        else:
+            try:
+                import winsound
+                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+            except Exception:
+                pass
+
+        focus_note = " (ดึงหน้าต่างขึ้นมาด้านหน้าแล้ว)" if brought else ""
+        self.log(
+            f"🔔 [{username}] พบหน้าต่างยืนยัน Security{focus_note} — หยุดรอให้คุณกดยืนยันด้วยตัวเอง โปรแกรมจะทำงานต่ออัตโนมัติเมื่อเข้าเกมได้",
+            "warn",
+        )
+        self._set_run_banner(
+            f"🔔 หยุดรอ: {username} ขึ้นหน้ายืนยัน Security",
+            "กรุณากดยืนยันด้วยตัวเองที่หน้าต่าง Roblox — จะทำงานต่ออัตโนมัติเมื่อผ่าน (หรือกด 'ทำต่อเลย')",
+            "#FF9F43",
+        )
+        self._set_verify_resume_enabled(True)
+
+        try:
+            while not self.stop_event.is_set() and not self.skip_verify_event.is_set():
+                res = self.monitor.poll_verification_state(state)
+                if res == "online":
+                    self._update_account_badge(username, "online", state.status_detail)
+                    self.log(f"✅ [{username}] ยืนยัน Security ผ่านและเข้าเกมแล้ว! ทำงานต่ออัตโนมัติ", "success")
+                    return True
+                if res == "dead":
+                    self._update_account_badge(username, "disconnected", "หน้าต่างถูกปิด")
+                    self.log(f"[{username}] หน้าต่าง Roblox ถูกปิดระหว่างรอยืนยัน Security", "warn")
+                    return True
+                self.stop_event.wait(0.5)
+
+            if self.skip_verify_event.is_set():
+                state.awaiting_verification = False
+                state.verification_notified = False
+                self.skip_verify_event.clear()
+                return True
+            return False
+        finally:
+            self._set_verify_resume_enabled(False)
+
+    def stop_work(self) -> None:
+        if not self.is_running:
+            return
+        self.stop_event.set()
+        self.skip_verify_event.set()
+        self.log("กำลังหยุดการทำงานตามคำสั่ง...", "warn")
+        self._set_run_banner("สถานะ: กำลังหยุด...", "รอจบขั้นตอนปัจจุบัน", ACCENT_AMBER)
+
+    def _sleep_interruptible(self, seconds: float, title: str = "", countdown_prefix: str = "") -> bool:
+        if seconds <= 0:
+            return not self.stop_event.is_set()
+
+        end_time = time.monotonic() + seconds
+        while not self.stop_event.is_set():
+            remaining = end_time - time.monotonic()
+            if remaining <= 0:
+                return True
+            if countdown_prefix:
+                mins, secs = divmod(int(remaining + 0.999), 60)
+                hrs, mins = divmod(mins, 60)
+                time_str = f"{hrs:02d}:{mins:02d}:{secs:02d}" if hrs else f"{mins:02d}:{secs:02d}"
+                self._set_run_banner(
+                    title or "สถานะ: รอเริ่มรอบถัดไป",
+                    f"{countdown_prefix} {time_str}",
+                    ACCENT_AMBER,
+                )
+            self.stop_event.wait(min(0.25, remaining))
+        return False
+
+    def _execute_one_round(self, cfg: AppConfig) -> bool:
+        usernames = cfg.selected_usernames
+        total = len(usernames)
+        self.round_count += 1
+        self.log(
+            f"─── เริ่มรอบที่ {self.round_count}: {total} ไอดี | ปุ่ม: {cfg.action} | ปิดจอเก่า: {cfg.close_old_before_rejoin} ({cfg.close_old_scope}) ───",
+            "info",
+        )
+        self.telegram.notify(
+            "▶️",
+            f"เริ่มรันรอบที่ {self.round_count} ({total} ไอดี)",
+            f"ปุ่ม: {cfg.action} | รายชื่อ: {', '.join(usernames)}",
+        )
+
+        # Close ALL old Roblox game windows upfront if selected
+        if cfg.close_old_before_rejoin and cfg.close_old_scope == "all_before_round":
+            self._set_run_banner(
+                "กำลังปิดหน้าต่าง Roblox เก่าทั้งหมด...",
+                "เคลียร์หน้าต่างเดิมก่อนเริ่ม Rejoin รอบใหม่",
+                ACCENT_AMBER,
+            )
+            closed = self.monitor.close_all_games()
+            for u in usernames:
+                st = self.tracked_states.get(u)
+                if st:
+                    st.pid = None
+                    st.log_path = None
+            if closed > 0:
+                self.log(f"ปิดหน้าต่าง Roblox เก่าทั้งหมดแล้ว ({closed} จอ)", "warn")
+                if not self._sleep_interruptible(1.5):
+                    return False
+
+        close_per_account = cfg.close_old_before_rejoin and cfg.close_old_scope == "per_account"
+
+        for idx, username in enumerate(usernames, start=1):
+            if self.stop_event.is_set():
+                return False
+
+            self._set_run_banner(
+                f"กำลังเปิด ({idx}/{total}): {username}",
+                f"เลือก '{username}' แล้วกด '{cfg.action}'...",
+                ACCENT_BLUE_HOVER,
+            )
+            t_start = time.monotonic()
+            state: Optional[AccountMonitorState] = None
+            try:
+                capture_wait = min(max(cfg.delay_between_accounts, 12.0), 25.0)
+                state = self._launch_and_track_account(
+                    username=username,
+                    cfg=cfg,
+                    capture_timeout=capture_wait,
+                    close_own_old=close_per_account,
+                )
+            except RAMError as exc:
+                self.log(f"[{idx}/{total}] '{username}' ผิดพลาด: {exc}", "error")
+                self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username)
+                self._update_account_badge(username, "disconnected", "ผิดพลาด")
+
+            # Check immediately if this account popped up the Security verification screen
+            if state and state.pid and not self.stop_event.is_set():
+                if self.monitor.poll_verification_state(state) == "verify":
+                    if not self._wait_for_human_verification(username, state):
+                        return False
+
+            # Wait any remaining delay_between_accounts while watching for Security popup & learning UserID
+            if idx < total and cfg.delay_between_accounts > 0:
+                elapsed = time.monotonic() - t_start
+                rem_total = cfg.delay_between_accounts - elapsed
+                if rem_total > 0:
+                    end_wait = time.monotonic() + rem_total
+                    while not self.stop_event.is_set():
+                        if state and state.pid:
+                            if not state.userid and state.log_path:
+                                uid = self.monitor.extract_userid_from_log(state.log_path)
+                                if uid:
+                                    owner = self._find_owner_username_for_userid(uid)
+                                    if owner and owner != username:
+                                        # Wrongly attributed late window -> detach from current & hand to true owner
+                                        owner_st = self.tracked_states.setdefault(
+                                            owner, AccountMonitorState(username=owner, userid=uid)
+                                        )
+                                        owner_st.pid = state.pid
+                                        owner_st.log_path = state.log_path
+                                        state.pid = None
+                                        state.log_path = None
+                                    elif self._remember_userid(username, uid):
+                                        self._deduplicate_same_userid(username, state, cfg)
+                            if state.pid and self.monitor.poll_verification_state(state) == "verify":
+                                if not self._wait_for_human_verification(username, state):
+                                    return False
+                                break
+                        rem = end_wait - time.monotonic()
+                        if rem <= 0:
+                            break
+                        self._set_run_banner(
+                            f"กำลังรอไปไอดีถัดไป ({idx}/{total} เสร็จแล้ว)",
+                            f"ไอดีถัดไป: {usernames[idx]} ในอีก {rem:.1f} วินาที",
+                            ACCENT_BLUE_HOVER,
+                        )
+                        self.stop_event.wait(min(0.4, rem))
+            elif state and state.pid and not state.userid and state.log_path:
+                # For the last account in the round, also capture UserID if already written
+                uid = self.monitor.extract_userid_from_log(state.log_path)
+                if uid:
+                    self._remember_userid(username, uid)
+                    self._deduplicate_same_userid(username, state, cfg)
+
+        # Re-sync all live windows by exact UserID after round finishes
+        self._sync_all_states_by_userid()
+
+        if cfg.auto_resize_windows and not self.stop_event.is_set():
+            count, (aw, ah) = self.monitor.resize_and_tile_windows(
+                cfg.window_width, cfg.window_height, per_row=cfg.windows_per_row
+            )
+            if count > 0:
+                self.log(
+                    f"📐 จัดเรียงหน้าต่าง Roblox อัตโนมัติแล้ว {count} จอ (แถวละ {cfg.windows_per_row} จอ | {aw}x{ah})",
+                    "info",
+                )
+
+        if cfg.auto_minimize_windows and not self.stop_event.is_set():
+            skip = set(self._security_popups.keys())
+            min_cnt = self.monitor.minimize_all_roblox_windows(exclude_pids=skip)
+            if min_cnt > 0:
+                self.log(f"🗕 พับจอ Roblox ลง Taskbar อัตโนมัติแล้ว {min_cnt} จอ", "info")
+
+        if cfg.auto_trim_ram and not self.stop_event.is_set():
+            trimmed = self.monitor.trim_roblox_memory(set_low_priority=True)
+            if trimmed > 0:
+                self.log(f"🧹 ล้าง RAM ส่วนเกิน + ปรับ Priority Below Normal แล้ว {trimmed} โปรเซส", "info")
+
+        used_gb, total_gb, pct = self.monitor.get_system_ram_gb()
+        self.log(f"จบการทำงานรอบที่ {self.round_count} เรียบร้อยแล้ว", "success")
+        self.telegram.notify(
+            "🏁",
+            f"จบรอบที่ {self.round_count} เรียบร้อยแล้ว ({total} ไอดี)",
+            f"RAM ปัจจุบัน: {used_gb}/{total_gb} GB ({pct}%)",
+        )
+        return not self.stop_event.is_set()
+
+    def _run_watchdog(self, cfg: AppConfig) -> None:
+        usernames = cfg.selected_usernames
+        self.log(
+            f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | รอย้ายแมพ {int(cfg.watchdog_teleport_grace)} วิ)",
+            "info",
+        )
+        self.telegram.notify(
+            "🛡",
+            f"เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี)",
+            f"เช็คทุก {int(cfg.watchdog_check_interval)} วิ | รายชื่อ: {', '.join(usernames)}",
+        )
+
+        # Phase 1: Initial launch or smart UserID-based attach to existing Roblox windows
+        if cfg.watchdog_launch_initial and not (
+            cfg.close_old_before_rejoin and cfg.close_old_scope == "all_before_round"
+        ):
+            # First attach any accounts that are ALREADY online with matching UserID so we never open duplicates
+            live_games = self.monitor.list_game_processes_with_userids(refresh_metadata=True)
+            already_online: List[str] = []
+            need_launch: List[str] = []
+            used_pids = set()
+
+            for u in usernames:
+                st = self.tracked_states.setdefault(u, AccountMonitorState(username=u))
+                known_uid = st.userid or self.config.username_userids.get(u)
+                matched_proc = None
+                if st.pid and self.monitor.is_pid_alive(st.pid):
+                    matched_proc = next((p for p in live_games if p.pid == st.pid), None)
+                if matched_proc is None and known_uid:
+                    matched_proc = next(
+                        (p for p in live_games if p.userid == known_uid and p.pid not in used_pids),
+                        None,
+                    )
+                if matched_proc:
+                    used_pids.add(matched_proc.pid)
+                    st.pid = matched_proc.pid
+                    st.log_path = matched_proc.log_path
+                    if matched_proc.userid:
+                        self._remember_userid(u, matched_proc.userid)
+                    st.log_offset = (
+                        matched_proc.log_path.stat().st_size
+                        if (matched_proc.log_path and matched_proc.log_path.is_file())
+                        else 0
+                    )
+                    st.launched_at = time.monotonic() - 30.0
+                    st.pending_disconnect_at = None
+                    st.hung_since = None
+                    st.status = "online"
+                    st.status_detail = f"ออนไลน์ (PID {matched_proc.pid})"
+                    self._update_account_badge(u, "online", st.status_detail)
+                    already_online.append(u)
+                    self.log(f"[{u}] พบหน้าต่างออนไลน์อยู่แล้ว (PID {matched_proc.pid}) — ผูกเฝ้าระวังทันทีโดยไม่เปิดซ้ำ", "info")
+                else:
+                    need_launch.append(u)
+
+            if need_launch:
+                sub_cfg = AppConfig(**{**cfg.__dict__, "selected_usernames": need_launch})
+                if not self._execute_one_round(sub_cfg):
+                    self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
+                    return
+        elif cfg.watchdog_launch_initial:
+            if not self._execute_one_round(cfg):
+                self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
+                return
+        else:
+            # Attach already-open Roblox game PIDs (matching exact UserID first, then remaining free windows)
+            live_games = self.monitor.list_game_processes_with_userids(refresh_metadata=True)
+            used_pids = {
+                st.pid
+                for u, st in self.tracked_states.items()
+                if u in usernames and st.pid and self.monitor.is_pid_alive(st.pid)
+            }
+
+            # Pass 1: Match by exact UserID
+            for u in usernames:
+                st = self.tracked_states.setdefault(u, AccountMonitorState(username=u))
+                if st.pid and self.monitor.is_pid_alive(st.pid):
+                    self._update_account_badge(u, "online", f"ออนไลน์ (PID {st.pid})")
+                    continue
+                known_uid = st.userid or self.config.username_userids.get(u)
+                if known_uid:
+                    for proc in live_games:
+                        if proc.userid == known_uid and proc.pid not in used_pids:
+                            used_pids.add(proc.pid)
+                            st.pid = proc.pid
+                            st.log_path = proc.log_path
+                            st.userid = known_uid
+                            st.log_offset = proc.log_path.stat().st_size if (proc.log_path and proc.log_path.is_file()) else 0
+                            st.launched_at = time.monotonic() - 30.0
+                            st.status = "online"
+                            st.status_detail = f"ออนไลน์ (PID {proc.pid})"
+                            self._update_account_badge(u, "online", st.status_detail)
+                            self.log(f"[{u}] ผูกเข้ากับหน้าต่างที่เปิดอยู่แล้วตรง UserID {known_uid} (PID {proc.pid})", "info")
+                            break
+
+            # Pass 2: Launch any selected accounts that do NOT have a matching live window
+            for u in usernames:
+                st = self.tracked_states.setdefault(u, AccountMonitorState(username=u))
+                if st.pid and self.monitor.is_pid_alive(st.pid):
+                    continue
+                if self.stop_event.is_set():
+                    return
+                self.log(f"[{u}] ยังไม่ได้เปิดเกม -> กำลังเปิดให้...", "warn")
+                try:
+                    self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
+                except RAMError as exc:
+                    self.log(f"[{u}] เปิดเกมไม่สำเร็จ: {exc}", "error")
+
+        # Phase 2: Continuous Watchdog Monitoring Loop
+        total_rejoins = 0
+        singleton_conflict_detected = False
+        while not self.stop_event.is_set():
+            # Always reconcile live windows to their true UserID owner before checking disconnects
+            self._sync_all_states_by_userid()
+            online_count = 0
+            verify_count = 0
+            for username in usernames:
+                if self.stop_event.is_set():
+                    break
+                st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+
+                # Before judging missing/dead PID as disconnected, try to adopt an existing matching PID
+                if (st.pid is None or not self.monitor.is_pid_alive(st.pid)) and (
+                    time.monotonic() - st.launched_at >= 12.0
+                ):
+                    if self._try_adopt_existing_pid(username, st):
+                        online_count += 1
+                        continue
+
+                disconnected, reason = self.monitor.inspect_account(
+                    st,
+                    startup_grace=45.0,
+                    teleport_grace=cfg.watchdog_teleport_grace,
+                    detect_hung=cfg.watchdog_detect_hung,
+                    hung_grace=20.0,
+                )
+                if st.userid:
+                    self._remember_userid(username, st.userid)
+                    self._deduplicate_same_userid(username, st, cfg)
+                self._update_account_badge(username, st.status, st.status_detail)
+
+                # If kicked with Error 273 (joined from another device), check if another live window
+                # on THIS PC is already online with the exact same UserID -> close the kicked one & adopt it!
+                if disconnected and st.userid and ("another device" in reason.lower() or "273" in reason):
+                    others = [
+                        p
+                        for p in self.monitor.find_pids_by_userid(st.userid)
+                        if p.pid != st.pid
+                    ]
+                    if others:
+                        kicked_pid = st.pid
+                        keeper = others[-1]
+                        if kicked_pid and self.monitor.is_pid_alive(kicked_pid):
+                            self.monitor.close_pid(kicked_pid)
+                        st.pid = keeper.pid
+                        st.log_path = keeper.log_path
+                        st.log_offset = (
+                            keeper.log_path.stat().st_size
+                            if (keeper.log_path and keeper.log_path.is_file())
+                            else 0
+                        )
+                        st.status = "online"
+                        st.status_detail = f"ออนไลน์ (PID {keeper.pid})"
+                        self._update_account_badge(username, "online", st.status_detail)
+                        self.log(
+                            f"♻️ [{username}] พบ Error 273 แต่มีอีกจอของ UserID {st.userid} ออนไลน์อยู่แล้ว (PID {keeper.pid}) — ปิดจอที่โดนเตะ (PID {kicked_pid}) และไม่เปิดซ้ำ",
+                            "warn",
+                        )
+                        online_count += 1
+                        continue
+
+                if st.awaiting_verification:
+                    verify_count += 1
+                    if not st.verification_notified:
+                        st.verification_notified = True
+                        if not self._wait_for_human_verification(username, st):
+                            break
+                    continue
+
+                if not disconnected:
+                    if st.status == "online":
+                        online_count += 1
+                    continue
+
+                # Stop auto-rejoining in a loop if Roblox closed due to Multi-Roblox singleton conflict!
+                if st.closed_by_singleton_conflict:
+                    singleton_conflict_detected = True
+                    self.log(f"⛔ [{username}] {reason}", "error")
+                    self.telegram.notify("⛔", "หยุดชั่วคราว: Multi-Roblox ชนกัน", reason, username=username)
+                    self._set_run_banner(
+                        "⛔ หยุดชั่วคราว: Multi-Roblox ชนกัน",
+                        "ปิด 'Auto Close Last Process' ใน RAM -> กด 'ปิด Roblox ทั้งหมด' -> รีสตาร์ท RAM แล้วลองใหม่",
+                        ACCENT_RED_HOVER,
+                    )
+                    self.stop_event.set()
+                    break
+
+                # Cooldown guard (avoid rapid spam if internet/Roblox is down)
+                if time.monotonic() - st.last_rejoin_at < 15.0:
+                    continue
+
+                self.log(f"⚠ [{username}] ตรวจพบอาการหลุด: {reason}", "error")
+                self.telegram.notify(
+                    "⚠️",
+                    "ตรวจพบอาการหลุด — กำลังปิดจอเก่าและ Rejoin อัตโนมัติ",
+                    reason,
+                    username=username,
+                )
+                self._set_run_banner(
+                    f"⚠ ตรวจพบ {username} หลุด!",
+                    "กำลังปิดหน้าต่างเก่าแล้ว Rejoin อัตโนมัติ...",
+                    ACCENT_RED_HOVER,
+                )
+
+                try:
+                    self._close_old_for_account(username, cfg, force_pid=cfg.close_old_before_rejoin)
+                    self._launch_and_track_account(
+                        username=username,
+                        cfg=cfg,
+                        capture_timeout=14.0,
+                        close_own_old=False,
+                    )
+                    st.rejoin_count += 1
+                    total_rejoins += 1
+                    self.log(
+                        f"✅ [{username}] Auto-Rejoin สำเร็จ! (ไอดีนี้ Rejoin แล้ว {st.rejoin_count} ครั้ง)",
+                        "success",
+                    )
+                    self.telegram.notify(
+                        "🔄",
+                        f"Auto-Rejoin สำเร็จ (สะสม {st.rejoin_count} ครั้ง)",
+                        f"PID ใหม่: {st.pid or '-'}",
+                        username=username,
+                    )
+                except RAMError as exc:
+                    st.last_rejoin_at = time.monotonic()
+                    self.log(f"[{username}] Auto-Rejoin ไม่สำเร็จ: {exc}", "error")
+                    self.telegram.notify("❌", "Auto-Rejoin ไม่สำเร็จ", str(exc).splitlines()[0], username=username)
+
+            if self.stop_event.is_set():
+                break
+
+            verify_note = f" | รอยืนยัน Security: {verify_count}" if verify_count else ""
+            self._set_run_banner(
+                f"🛡 กำลังเฝ้าระวัง: ออนไลน์ {online_count}/{len(usernames)} ไอดี{verify_note}",
+                f"เช็คทุก {int(cfg.watchdog_check_interval)} วิ | Auto-Rejoin ไปแล้ว {total_rejoins} ครั้ง (กด Esc เพื่อหยุด)",
+                ACCENT_AMBER if verify_count else ACCENT_TEAL_HOVER,
+            )
+            self.stop_event.wait(cfg.watchdog_check_interval)
+
+        if not singleton_conflict_detected:
+            self._set_run_banner(
+                "สถานะ: หยุดเฝ้าระวังแล้ว",
+                f"Auto-Rejoin รวมทั้งหมด {total_rejoins} ครั้ง",
+                ACCENT_AMBER,
+            )
+        self.log(f"หยุดโหมดเฝ้าระวังหลุดอัตโนมัติเรียบร้อยแล้ว (Auto-Rejoin รวม {total_rejoins} ครั้ง)", "warn")
+        self.telegram.notify("⏹", "หยุดโหมดเฝ้าระวังหลุดแล้ว", f"Auto-Rejoin รวมทั้งหมด {total_rejoins} ครั้ง")
+
+    def _run_worker(self, cfg: AppConfig, mode: str, interval_sec: int) -> None:
+        try:
+            if mode == "once":
+                completed = self._execute_one_round(cfg)
+                if completed:
+                    self._set_run_banner(
+                        "สถานะ: รันครบทุกไอดีแล้ว",
+                        f"เสร็จสิ้น {len(cfg.selected_usernames)} ไอดี ({cfg.action})",
+                        ACCENT_GREEN_HOVER,
+                    )
+                else:
+                    self._set_run_banner("สถานะ: หยุดการทำงานแล้ว", "ผู้ใช้สั่งหยุดกลางคัน", ACCENT_AMBER)
+                return
+
+            if mode == "watchdog":
+                self._run_watchdog(cfg)
+                return
+
+            # Timed auto-loop mode
+            self.log(
+                f"เริ่มโหมดวนลูปตั้งเวลา (ทุกๆ {cfg.loop_minutes} นาที {cfg.loop_seconds} วินาที)",
+                "info",
+            )
+            if not cfg.run_immediately_on_loop:
+                if not self._sleep_interruptible(
+                    interval_sec,
+                    title="สถานะ: รอเริ่มรอบแรก (Auto Loop)",
+                    countdown_prefix="เริ่มรอบแรกในอีก:",
+                ):
+                    self._set_run_banner("สถานะ: หยุดการทำงานแล้ว", "ยกเลิกโหมดวนลูปแล้ว", ACCENT_AMBER)
+                    return
+
+            while not self.stop_event.is_set():
+                if not self._execute_one_round(cfg):
+                    break
+                if not self._sleep_interruptible(
+                    interval_sec,
+                    title=f"สถานะ: รอเริ่มรอบถัดไป (เสร็จแล้ว {self.round_count} รอบ)",
+                    countdown_prefix="รอบถัดไปในอีก:",
+                ):
+                    break
+
+            self._set_run_banner(
+                "สถานะ: หยุดโหมดวนลูปแล้ว",
+                f"รันทั้งหมด {self.round_count} รอบ",
+                ACCENT_AMBER,
+            )
+            self.log("หยุดโหมดวนลูปเรียบร้อยแล้ว", "warn")
+        finally:
+            self._set_controls_running(False)
+
+    def _on_close(self) -> None:
+        self.stop_event.set()
+        self._save_current_config()
+        self.telegram.close()
+        self.root.destroy()
+
+
+def main() -> None:
+    import sys
+    import traceback
+    from pathlib import Path
+
+    enable_dpi_awareness()
+    if "--check" in sys.argv:
+        root = tk.Tk()
+        root.withdraw()
+        RobloxRejoinerApp(root)
+        root.update()
+        root.destroy()
+        return
+
+    try:
+        root = tk.Tk()
+        app_inst = RobloxRejoinerApp(root)
+        # If built with an enforced License Server URL, verify License Key on startup
+        if app_inst.license_client.is_enforced:
+            res = app_inst.license_client.verify(app_inst.config.license_key)
+            app_inst.license_info = res
+            if not res.ok:
+                root.after(200, lambda: app_inst.open_license_dialog(force_modal=True))
+            elif res.latest_release and is_newer_version(res.latest_release.version):
+                rel = res.latest_release
+                app_inst.log(f"🆕 พบเวอร์ชันใหม่ v{rel.version} พร้อมอัปเดต!", "warn")
+        root.mainloop()
+    except Exception:
+        err_text = traceback.format_exc()
+        try:
+            log_file = get_config_dir() / "error.log"
+            log_file.write_text(err_text, encoding="utf-8")
+        except Exception:
+            pass
+        try:
+            err_root = tk.Tk()
+            err_root.withdraw()
+            messagebox.showerror("Roblox Auto Rejoiner Error", err_text)
+            err_root.destroy()
+        except Exception:
+            pass
+        raise
+
+
+if __name__ == "__main__":
+    main()

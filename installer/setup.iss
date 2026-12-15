@@ -1,0 +1,40 @@
+; Inno Setup 6 script for Roblox Auto Rejoiner
+#define MyAppName "Roblox Auto Rejoiner"
+#define MyAppVersion "1.0.0"
+#define MyAppPublisher "Roblox Auto Rejoiner"
+#define MyAppExeName "RobloxAutoRejoiner.exe"
+
+[Setup]
+AppId={{8D6B4F7A-9C2E-4A31-9B18-4D9E61E2C510}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={autopf}\RobloxAutoRejoiner
+DefaultGroupName={#MyAppName}
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=..\output
+OutputBaseFilename=RobloxAutoRejoiner_Setup_v{#MyAppVersion}
+SetupIconFile=..\assets\roblox.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+DisableProgramGroupPage=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional icons:"; Flags: checkedonce
+
+[Files]
+Source: "..\dist\RobloxAutoRejoiner\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent

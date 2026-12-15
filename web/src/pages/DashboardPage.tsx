@@ -1,0 +1,252 @@
+import { useEffect, useState } from "react";
+import { Check, Copy, CreditCard, Download, KeyRound, Laptop, RefreshCw } from "lucide-react";
+import { apiFetch } from "../lib/api";
+import type { RouteName } from "../components/Navbar";
+
+interface DashboardData {
+  profile: { id: string; email: string; display_name: string; role: string };
+  license: {
+    id: string;
+    license_key: string;
+    hwid: string | null;
+    expires_at: string;
+    status: string;
+    last_seen_at: string | null;
+    app_version: string | null;
+  } | null;
+  payments: Array<{
+    id: string;
+    amount_thb: number;
+    status: string;
+    slip_trans_ref: string | null;
+    created_at: string;
+    plans?: { name: string; duration_days: number };
+  }>;
+  latest_release: {
+    version: string;
+    download_url: string;
+    changelog: string;
+  } | null;
+  hwid_cooldown_days: number;
+}
+
+export function DashboardPage({ navigate }: { navigate: (r: RouteName) => void }) {
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await apiFetch<DashboardData>("/api/license/me");
+      setData(res);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function copyKey(key: string) {
+    await navigator.clipboard.writeText(key);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  }
+
+  async function handleResetHwid() {
+    if (!confirm("ต้องการปลดล็อกเครื่องเดิม (HWID) เพื่อย้ายไปล็อกอินเครื่องใหม่ใช่หรือไม่?")) return;
+    setResetting(true);
+    setMsg("");
+    setError("");
+    try {
+      const res = await apiFetch<{ message: string }>("/api/license/reset-hwid", { method: "POST" });
+      setMsg(res.message);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  if (loading) {
+    return <div className="mx-auto max-w-5xl px-4 py-12 text-center text-slate-400">กำลังโหลดข้อมูลสมาชิก...</div>;
+  }
+
+  const lic = data?.license;
+  const expiresMs = lic ? new Date(lic.expires_at).getTime() : 0;
+  const isActive = Boolean(lic && lic.status === "active" && expiresMs > Date.now());
+  const daysLeft = isActive ? Math.max(0, Math.ceil((expiresMs - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-white">สวัสดี, {data?.profile.display_name || data?.profile.email}</h1>
+          <p className="text-sm text-slate-400">จัดการ License Key, ดาวน์โหลดโปรแกรม และตรวจสอบวันใช้งาน</p>
+        </div>
+        <button
+          onClick={() => navigate("topup")}
+          className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-500 cursor-pointer"
+        >
+          <CreditCard className="h-4 w-4" /> เติมวันใช้งาน (PromptPay)
+        </button>
+      </div>
+
+      {error && <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm text-red-300">{error}</div>}
+      {msg && <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-sm text-emerald-300">{msg}</div>}
+
+      {/* License & Download Grid */}
+      <div className="grid gap-5 md:grid-cols-2">
+        <div className="rounded-2xl border border-slate-800 bg-[#151922] p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-base font-bold text-white">
+              <KeyRound className="h-5 w-5 text-blue-400" /> License Key ของคุณ
+            </h2>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                isActive
+                  ? "bg-emerald-500/15 text-emerald-400"
+                  : "bg-amber-500/15 text-amber-300"
+              }`}
+            >
+              {isActive ? `ใช้งานได้ (เหลือ ${daysLeft} วัน)` : lic ? "หมดอายุ / ระงับ" : "ยังไม่มี License"}
+            </span>
+          </div>
+
+          {lic ? (
+            <div className="mt-4 space-y-4">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0e1118] px-3.5 py-2.5">
+                <code className="text-sm font-bold tracking-wider text-cyan-300">{lic.license_key}</code>
+                <button
+                  onClick={() => copyKey(lic.license_key)}
+                  className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? "คัดลอกแล้ว" : "คัดลอก"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl bg-[#0f131b] p-3">
+                  <div className="text-slate-400">วันหมดอายุ</div>
+                  <div className="mt-1 font-semibold text-white">
+                    {new Date(lic.expires_at).toLocaleString("th-TH")}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0f131b] p-3">
+                  <div className="text-slate-400">การผูกเครื่อง (HWID)</div>
+                  <div className="mt-1 font-semibold text-white">
+                    {lic.hwid ? `ผูกแล้ว (${lic.hwid.slice(0, 8)}...)` : "ยังไม่ผูกเครื่อง"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                  <Laptop className="h-3.5 w-3.5" /> รีเซ็ตเครื่องเองได้ทุก {data?.hwid_cooldown_days} วัน
+                </span>
+                <button
+                  disabled={!lic.hwid || resetting}
+                  onClick={handleResetHwid}
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> รีเซ็ตเครื่อง (HWID)
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-5 text-sm text-slate-400">
+              คุณยังไม่มี License Key กดปุ่ม <strong className="text-white">เติมวันใช้งาน</strong> เพื่อสั่งซื้อแพ็กเกจและรับ Key ทันที
+            </div>
+          )}
+        </div>
+
+        {/* Download Card */}
+        <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#151922] p-6">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold text-white">
+              <Download className="h-5 w-5 text-emerald-400" /> ดาวน์โหลดโปรแกรม (.exe)
+            </h2>
+            {data?.latest_release ? (
+              <div className="mt-3 space-y-2">
+                <div className="inline-block rounded-lg bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
+                  เวอร์ชันล่าสุด v{data.latest_release.version}
+                </div>
+                <p className="text-sm text-slate-400 whitespace-pre-line">
+                  {data.latest_release.changelog || "อัปเดตความเสถียรล่าสุด"}
+                </p>
+              </div>
+            ) : (
+              <p className="mt-3 text-sm text-slate-400">ยังไม่มีไฟล์ Release ในระบบ</p>
+            )}
+          </div>
+
+          {data?.latest_release?.download_url && (
+            <a
+              href={data.latest_release.download_url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500"
+            >
+              <Download className="h-4 w-4" /> ดาวน์โหลดตัวติดตั้ง Setup.exe
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Payment History */}
+      <div className="rounded-2xl border border-slate-800 bg-[#151922] p-6">
+        <h2 className="text-base font-bold text-white">ประวัติการเติมวันใช้งาน</h2>
+        {!data?.payments.length ? (
+          <p className="mt-3 text-sm text-slate-400">ยังไม่มีประวัติการชำระเงิน</p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs text-slate-400">
+                <tr>
+                  <th className="py-2 pr-4">วันที่</th>
+                  <th className="py-2 pr-4">แพ็กเกจ</th>
+                  <th className="py-2 pr-4">ยอดเงิน</th>
+                  <th className="py-2 pr-4">อ้างอิงสลิป</th>
+                  <th className="py-2">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                {data.payments.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2.5 pr-4 text-xs">{new Date(p.created_at).toLocaleString("th-TH")}</td>
+                    <td className="py-2.5 pr-4">{p.plans?.name || "-"}</td>
+                    <td className="py-2.5 pr-4 font-semibold">{p.amount_thb} ฿</td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-slate-400">{p.slip_trans_ref || "-"}</td>
+                    <td className="py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                          p.status === "paid"
+                            ? "bg-emerald-500/15 text-emerald-400"
+                            : p.status === "rejected"
+                              ? "bg-red-500/15 text-red-400"
+                              : "bg-slate-700 text-slate-300"
+                        }`}
+                      >
+                        {p.status === "paid" ? "สำเร็จ" : p.status === "rejected" ? "ไม่ผ่าน" : "รอตรวจสลิป"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

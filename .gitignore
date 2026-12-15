@@ -1,0 +1,18 @@
+# Python / Build artifacts
+.build_venv/
+__pycache__/
+*.pyc
+build/
+dist/
+output/
+*.spec
+error.log
+config.json
+
+# Web / Node / Cloudflare
+web/node_modules/
+web/dist/
+web/.wrangler/
+web/.env
+web/.env.local
+web/.dev.vars

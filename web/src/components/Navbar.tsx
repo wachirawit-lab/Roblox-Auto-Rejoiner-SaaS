@@ -1,0 +1,83 @@
+import { CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
+
+export type RouteName = "home" | "login" | "register" | "dashboard" | "topup" | "admin";
+
+interface NavbarProps {
+  route: RouteName;
+  navigate: (r: RouteName) => void;
+  userEmail: string | null;
+  isAdmin: boolean;
+  onLogout: () => void;
+}
+
+export function Navbar({ route, navigate, userEmail, isAdmin, onLogout }: NavbarProps) {
+  const navBtn = (target: RouteName, label: string, icon: React.ReactNode) => (
+    <button
+      onClick={() => navigate(target)}
+      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition cursor-pointer ${
+        route === target
+          ? "bg-blue-600 text-white"
+          : "text-slate-300 hover:bg-slate-800 hover:text-white"
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#12151d]/90 backdrop-blur">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+        <button
+          onClick={() => navigate("home")}
+          className="flex items-center gap-2.5 text-left cursor-pointer"
+        >
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 font-bold text-white shadow-lg shadow-blue-500/20">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-sm font-bold tracking-tight text-white">
+              Roblox Auto Rejoiner
+            </div>
+            <div className="text-[11px] text-slate-400">Multi-Account Watchdog & RAM Saver</div>
+          </div>
+        </button>
+
+        <nav className="flex items-center gap-1.5">
+          {userEmail ? (
+            <>
+              {navBtn("dashboard", "แดชบอร์ด", <LayoutDashboard className="h-4 w-4" />)}
+              {navBtn("topup", "เติมวันใช้งาน", <CreditCard className="h-4 w-4" />)}
+              {isAdmin && navBtn("admin", "หลังบ้าน Admin", <Shield className="h-4 w-4" />)}
+              <div className="ml-2 hidden items-center gap-2 border-l border-slate-800 pl-3 sm:flex">
+                <span className="max-w-[160px] truncate text-xs text-slate-400">{userEmail}</span>
+                <button
+                  onClick={onLogout}
+                  title="ออกจากระบบ"
+                  className="rounded-lg bg-slate-800 p-1.5 text-slate-300 transition hover:bg-red-600/80 hover:text-white cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => navigate("login")}
+                className="rounded-lg px-3.5 py-1.5 text-sm font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white cursor-pointer"
+              >
+                เข้าสู่ระบบ
+              </button>
+              <button
+                onClick={() => navigate("register")}
+                className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-blue-500 cursor-pointer"
+              >
+                สมัครสมาชิก
+              </button>
+            </>
+          )}
+        </nav>
+      </div>
+    </header>
+  );
+}

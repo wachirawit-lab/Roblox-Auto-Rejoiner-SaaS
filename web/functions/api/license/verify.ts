@@ -1,0 +1,103 @@
+import { hmacSha256Hex } from "../_shared/crypto";
+import { SupabaseAdmin } from "../_shared/supabaseAdmin";
+import { errorResponse, jsonResponse, type Env } from "../_shared/types";
+
+interface LicenseRow {
+  id: string;
+  user_id: string | null;
+  license_key: string;
+  hwid: string | null;
+  expires_at: string;
+  status: string;
+}
+
+interface ReleaseRow {
+  version: string;
+  download_url: string;
+  sha256: string;
+  changelog: string;
+  is_mandatory: boolean;
+}
+
+export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  try {
+    const body = (await request.json()) as {
+      license_key?: string;
+      hwid?: string;
+      app_version?: string;
+    };
+
+    const licenseKey = (body.license_key || "").trim().toUpperCase();
+    const hwid = (body.hwid || "").trim();
+    const appVersion = (body.app_version || "").trim().slice(0, 32);
+
+    if (!licenseKey || !hwid) {
+      return errorResponse("กรุณาระบุ License Key และ HWID ให้ครบถ้วน", 400);
+    }
+
+    const db = new SupabaseAdmin(env);
+    const rows = await db.select<LicenseRow>(
+      "licenses",
+      `license_key=eq.${encodeURIComponent(licenseKey)}&select=id,user_id,license_key,hwid,expires_at,status`
+    );
+
+    if (!rows.length) {
+      return errorResponse("ไม่พบ License Key นี้ในระบบ", 404);
+    }
+
+    const lic = rows[0];
+    if (lic.status === "suspended") {
+      return errorResponse("License Key นี้ถูกระงับการใช้งาน กรุณาติดต่อแอดมิน", 403);
+    }
+
+    const now = Date.now();
+    const expiresMs = new Date(lic.expires_at).getTime();
+    if (Number.isNaN(expiresMs) || expiresMs <= now) {
+      return errorResponse("License Key นี้หมดอายุแล้ว กรุณาเติมวันใช้งานบนหน้าเว็บไซต์", 403, {
+        expired: true,
+        expires_at: lic.expires_at,
+      });
+    }
+
+    // Bind HWID on first activation; enforce single-machine lock afterward
+    let boundHwid = lic.hwid;
+    if (!boundHwid) {
+      boundHwid = hwid;
+    } else if (boundHwid !== hwid) {
+      return errorResponse(
+        "License Key นี้ถูกผูกไว้กับเครื่องอื่นแล้ว — หากต้องการย้ายเครื่อง กรุณากด 'รีเซ็ตเครื่อง (HWID)' บนหน้าเว็บ",
+        403,
+        { hwid_mismatch: true }
+      );
+    }
+
+    await db.update("licenses", `id=eq.${encodeURIComponent(lic.id)}`, {
+      hwid: boundHwid,
+      last_seen_at: new Date().toISOString(),
+      app_version: appVersion || null,
+    });
+
+    const releases = await db.select<ReleaseRow>(
+      "app_releases",
+      "select=version,download_url,sha256,changelog,is_mandatory&order=published_at.desc&limit=1"
+    );
+
+    const serverTime = Math.floor(now / 1000);
+    const sigPayload = `${lic.license_key}|${boundHwid}|${lic.expires_at}|${serverTime}`;
+    const signature = env.LICENSE_HMAC_SECRET
+      ? await hmacSha256Hex(env.LICENSE_HMAC_SECRET, sigPayload)
+      : "";
+
+    return jsonResponse({
+      ok: true,
+      license_key: lic.license_key,
+      expires_at: lic.expires_at,
+      days_left: Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24))),
+      server_time: serverTime,
+      signature,
+      latest_release: releases[0] || null,
+    });
+  } catch (err) {
+    return errorResponse(`เกิดข้อผิดพลาดในการตรวจสอบ License: ${(err as Error).message}`, 500);
+  }
+};

@@ -1,0 +1,189 @@
+"""Persistent JSON configuration for standalone Roblox Auto Rejoiner."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import List, Optional
+
+
+APP_NAME = "RobloxAutoRejoiner"
+APP_VERSION = "1.0.0"
+
+
+def get_resource_path(relative_path: str) -> Path:
+    """Resolve bundled asset path for both PyInstaller (.exe) and source runs."""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        return Path(base) / relative_path
+    return Path(__file__).resolve().parent.parent / relative_path
+
+
+def get_config_dir() -> Path:
+    """Return writable per-user AppData config folder (safe when installed in Program Files)."""
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        cfg_dir = Path(appdata) / APP_NAME
+    else:
+        cfg_dir = Path.home() / f".{APP_NAME.lower()}"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    return cfg_dir
+
+
+CONFIG_PATH = get_config_dir() / "config.json"
+
+
+def auto_detect_ram_folder() -> str:
+    """Search common locations on Windows for Roblox Account Manager.exe."""
+    user_home = Path.home()
+    candidates = [
+        Path(r"D:\Roblox.Account.Manager"),
+        Path(r"D:\Roblox Account Manager"),
+        Path(r"C:\Roblox.Account.Manager"),
+        Path(r"C:\Roblox Account Manager"),
+        user_home / "Desktop" / "Roblox Account Manager",
+        user_home / "Desktop" / "Roblox.Account.Manager",
+        user_home / "Downloads" / "Roblox Account Manager",
+        user_home / "Downloads" / "Roblox.Account.Manager",
+    ]
+    for folder in candidates:
+        if (folder / "Roblox Account Manager.exe").is_file():
+            return str(folder)
+    return ""
+
+
+@dataclass
+class AppConfig:
+    ram_folder: str = ""
+    auto_launch_ram: bool = True
+    selected_usernames: List[str] = field(default_factory=list)
+    action: str = "Join Server"          # "Join Server" or "Follow"
+    click_mode: str = "real_click"       # "real_click" or "background"
+    delay_between_accounts: float = 15.0  # seconds between accounts
+    select_to_click_delay: float = 0.5   # seconds between clicking username and clicking button
+    loop_minutes: int = 30
+    loop_seconds: int = 0
+    run_immediately_on_loop: bool = True
+    restore_cursor: bool = True
+
+    # Close old Roblox window settings
+    close_old_before_rejoin: bool = True
+    close_old_scope: str = "per_account"  # "per_account" or "all_before_round"
+
+    # Auto-disconnect detection (Watchdog) settings
+    watchdog_check_interval: float = 60.0  # seconds between health checks
+    watchdog_teleport_grace: float = 12.0  # seconds to allow in-game teleports
+    watchdog_detect_hung: bool = True      # detect frozen / Not Responding window
+    watchdog_launch_initial: bool = True   # launch all selected accounts when starting watchdog
+
+    # Low-resolution / RAM saver settings
+    auto_resize_windows: bool = True
+    window_width: int = 480
+    window_height: int = 360
+    windows_per_row: int = 5
+    auto_trim_ram: bool = True
+    auto_minimize_windows: bool = False
+
+    # Telegram notifications
+    telegram_enabled: bool = False
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+
+    # SaaS License / Auto-Updater
+    license_key: str = ""
+    license_api_url: str = ""
+
+    # Learned mapping of Roblox Username -> numeric UserID (prevents duplicate launches)
+    username_userids: dict = field(default_factory=dict)
+
+
+def load_config() -> AppConfig:
+    cfg = AppConfig()
+    if not CONFIG_PATH.exists():
+        cfg.ram_folder = auto_detect_ram_folder()
+        return cfg
+
+    try:
+        raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw.get("ram_folder"), str):
+            cfg.ram_folder = raw["ram_folder"].strip()
+        if not cfg.ram_folder:
+            cfg.ram_folder = auto_detect_ram_folder()
+        if isinstance(raw.get("auto_launch_ram"), bool):
+            cfg.auto_launch_ram = raw["auto_launch_ram"]
+        if isinstance(raw.get("selected_usernames"), list):
+            cfg.selected_usernames = [str(u) for u in raw["selected_usernames"]]
+        if raw.get("action") in ("Join Server", "Follow"):
+            cfg.action = raw["action"]
+        if raw.get("click_mode") in ("real_click", "background"):
+            cfg.click_mode = raw["click_mode"]
+        if isinstance(raw.get("delay_between_accounts"), (int, float)):
+            cfg.delay_between_accounts = max(0.0, float(raw["delay_between_accounts"]))
+        if isinstance(raw.get("select_to_click_delay"), (int, float)):
+            cfg.select_to_click_delay = max(0.0, float(raw["select_to_click_delay"]))
+        if isinstance(raw.get("loop_minutes"), (int, float)):
+            cfg.loop_minutes = max(0, int(raw["loop_minutes"]))
+        if isinstance(raw.get("loop_seconds"), (int, float)):
+            cfg.loop_seconds = max(0, min(59, int(raw["loop_seconds"])))
+        if isinstance(raw.get("run_immediately_on_loop"), bool):
+            cfg.run_immediately_on_loop = raw["run_immediately_on_loop"]
+        if isinstance(raw.get("restore_cursor"), bool):
+            cfg.restore_cursor = raw["restore_cursor"]
+        if isinstance(raw.get("close_old_before_rejoin"), bool):
+            cfg.close_old_before_rejoin = raw["close_old_before_rejoin"]
+        if raw.get("close_old_scope") in ("per_account", "all_before_round"):
+            cfg.close_old_scope = raw["close_old_scope"]
+        if isinstance(raw.get("watchdog_check_interval"), (int, float)):
+            cfg.watchdog_check_interval = max(2.0, float(raw["watchdog_check_interval"]))
+        if isinstance(raw.get("watchdog_teleport_grace"), (int, float)):
+            cfg.watchdog_teleport_grace = max(3.0, float(raw["watchdog_teleport_grace"]))
+        if isinstance(raw.get("watchdog_detect_hung"), bool):
+            cfg.watchdog_detect_hung = raw["watchdog_detect_hung"]
+        if isinstance(raw.get("watchdog_launch_initial"), bool):
+            cfg.watchdog_launch_initial = raw["watchdog_launch_initial"]
+        if isinstance(raw.get("auto_resize_windows"), bool):
+            cfg.auto_resize_windows = raw["auto_resize_windows"]
+        if isinstance(raw.get("window_width"), (int, float)):
+            cfg.window_width = max(320, int(raw["window_width"]))
+        if isinstance(raw.get("window_height"), (int, float)):
+            cfg.window_height = max(240, int(raw["window_height"]))
+        if isinstance(raw.get("windows_per_row"), (int, float)):
+            cfg.windows_per_row = max(1, min(10, int(raw["windows_per_row"])))
+        if isinstance(raw.get("auto_trim_ram"), bool):
+            cfg.auto_trim_ram = raw["auto_trim_ram"]
+        if isinstance(raw.get("auto_minimize_windows"), bool):
+            cfg.auto_minimize_windows = raw["auto_minimize_windows"]
+        if isinstance(raw.get("telegram_enabled"), bool):
+            cfg.telegram_enabled = raw["telegram_enabled"]
+        if isinstance(raw.get("telegram_bot_token"), str):
+            cfg.telegram_bot_token = raw["telegram_bot_token"].strip()
+        if isinstance(raw.get("telegram_chat_id"), str):
+            cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
+        if isinstance(raw.get("license_key"), str):
+            cfg.license_key = raw["license_key"].strip().upper()
+        if isinstance(raw.get("license_api_url"), str):
+            cfg.license_api_url = raw["license_api_url"].strip().rstrip("/")
+        if isinstance(raw.get("username_userids"), dict):
+            uid_counts: dict = {}
+            cleaned = {str(k): str(v) for k, v in raw["username_userids"].items() if k and v}
+            for v in cleaned.values():
+                uid_counts[v] = uid_counts.get(v, 0) + 1
+            cfg.username_userids = {k: v for k, v in cleaned.items() if uid_counts.get(v, 0) == 1}
+        return cfg
+    except Exception:
+        cfg.ram_folder = auto_detect_ram_folder()
+        return cfg
+
+
+def save_config(cfg: AppConfig) -> None:
+    try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG_PATH.write_text(
+            json.dumps(asdict(cfg), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
