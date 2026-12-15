@@ -1,5 +1,5 @@
 import { requireAuth } from "../_shared/auth";
-import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, normalizeRelease, type Env } from "../_shared/types";
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   try {
@@ -33,7 +33,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       trial_eligible: licenses.length === 0,
       payments,
       plans,
-      latest_release: releases[0] || null,
+      latest_release: normalizeRelease(releases[0] as { version?: string; download_url?: string } | undefined),
       hwid_cooldown_days: getCfg(env).hwidDays,
     });
   } catch (err) {

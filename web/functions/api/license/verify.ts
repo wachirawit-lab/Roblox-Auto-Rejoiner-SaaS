@@ -1,6 +1,6 @@
 import { hmacSha256Hex } from "../_shared/crypto";
 import { SupabaseAdmin } from "../_shared/supabaseAdmin";
-import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
+import { errorResponse, getCfg, jsonResponse, normalizeRelease, type Env } from "../_shared/types";
 
 interface LicenseRow {
   id: string;
@@ -117,7 +117,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       days_left: Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24))),
       server_time: serverTime,
       signature,
-      latest_release: releases[0] || null,
+      latest_release: normalizeRelease(releases[0]),
     });
   } catch (err) {
     return errorResponse(`เกิดข้อผิดพลาดในการตรวจสอบ License: ${(err as Error).message}`, 500);

@@ -50,6 +50,23 @@ export interface AuthUser {
   is_banned: boolean;
 }
 
+export const DEFAULT_SETUP_DOWNLOAD_URL =
+  "https://github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/latest/download/RobloxAutoRejoiner_Setup_v1.0.0.exe";
+
+export function normalizeRelease<T extends { version?: string; download_url?: string }>(
+  rel: T | null | undefined
+): T | null {
+  if (!rel) return null;
+  const raw = (rel.download_url || "").trim();
+  const isPlaceholder = !raw || raw.includes("YOUR_GITHUB_USER") || raw.includes("YOUR_REPO");
+  if (!isPlaceholder) return rel;
+  const ver = (rel.version || "1.0.0").trim().replace(/^v/i, "");
+  return {
+    ...rel,
+    download_url: `https://github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/latest/download/RobloxAutoRejoiner_Setup_v${ver}.exe`,
+  };
+}
+
 export function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
