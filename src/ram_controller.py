@@ -45,6 +45,7 @@ LVIR_LABEL = 2
 # Window & Button Messages
 SW_RESTORE = 9
 SW_SHOW = 5
+WM_SETTEXT = 0x000C
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 0x0001
@@ -736,6 +737,51 @@ class RAMController:
             f"ยืนยันการเลือก Username '{username}' ใน RAM ไม่สำเร็จ (อาจมีหน้าต่างอื่นบังอยู่) — ยกเลิกการกดปุ่มเพื่อป้องกันเปิดไอดีซ้ำ"
         )
 
+    def _find_follow_username_edit(self, main_hwnd: int) -> Optional[int]:
+        """Locate the Username textbox directly to the left of the 'Follow' button in RAM."""
+        follow_btn = self._find_button(main_hwnd, "Follow")
+        if not follow_btn:
+            return None
+        btn_rc = wintypes.RECT()
+        if not user32.GetWindowRect(follow_btn, ctypes.byref(btn_rc)):
+            return None
+        btn_cy = (btn_rc.top + btn_rc.bottom) / 2.0
+
+        best_hwnd: Optional[int] = None
+        best_dist = 10_000.0
+        for child in self._enum_children(main_hwnd):
+            ch_hwnd = child[0] if isinstance(child, tuple) else child
+            cls = self._get_class_name(ch_hwnd).lower()
+            if "edit" not in cls or "richedit" in cls:
+                continue
+            rc = wintypes.RECT()
+            if not user32.GetWindowRect(ch_hwnd, ctypes.byref(rc)):
+                continue
+            cy = (rc.top + rc.bottom) / 2.0
+            # Same horizontal row as Follow button and immediately to its left
+            if abs(cy - btn_cy) <= 14.0 and rc.right <= btn_rc.left + 8:
+                dist = abs(btn_rc.left - rc.right)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_hwnd = ch_hwnd
+        return best_hwnd
+
+    def set_follow_username(self, target_username: str) -> bool:
+        """Populate RAM's 'Username' textbox next to the Follow button."""
+        target = (target_username or "").strip()
+        if not target:
+            return False
+        main_hwnd = self.find_main_window()
+        if not main_hwnd:
+            return False
+        edit_hwnd = self._find_follow_username_edit(main_hwnd)
+        if not edit_hwnd:
+            return False
+        buf = ctypes.create_unicode_buffer(target)
+        user32.SendMessageW(edit_hwnd, WM_SETTEXT, 0, ctypes.addressof(buf))
+        time.sleep(0.05)
+        return self._get_window_text(edit_hwnd).strip().lower() == target.lower()
+
     def click_action_button(
         self,
         action: str = "Join Server",
@@ -769,8 +815,12 @@ class RAMController:
         click_mode: str = "real_click",
         select_to_click_delay: float = 0.3,
         restore_cursor: bool = True,
+        follow_target: str = "",
     ) -> None:
         """Select a username, verify it is still selected, and press Join Server / Follow."""
+        if action == "Follow" and follow_target.strip():
+            self.set_follow_username(follow_target.strip())
+
         target_index = self.select_username(
             username, click_mode=click_mode, restore_cursor=restore_cursor
         )

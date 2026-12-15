@@ -7,7 +7,9 @@ import json
 import os
 import re
 import shutil
+import socket
 import string
+import struct
 import subprocess
 import threading
 import time
@@ -111,10 +113,28 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
     ]
 
 
+class MIB_UDPROW_OWNER_PID(ctypes.Structure):
+    _fields_ = [
+        ("dwLocalAddr", ctypes.c_uint32),
+        ("dwLocalPort", ctypes.c_uint32),
+        ("dwOwningPid", ctypes.c_uint32),
+    ]
+
+
+class MIB_UDP6ROW_OWNER_PID(ctypes.Structure):
+    _fields_ = [
+        ("ucLocalAddr", ctypes.c_ubyte * 16),
+        ("dwLocalScopeId", ctypes.c_uint32),
+        ("dwLocalPort", ctypes.c_uint32),
+        ("dwOwningPid", ctypes.c_uint32),
+    ]
+
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 ntdll = ctypes.WinDLL("ntdll")
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
+iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
 
 ENUM_WND_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -240,9 +260,14 @@ FATAL_DISCONNECT_PATTERNS = [
     re.compile(r"Client\s+has\s+been\s+disconnected\s+with\s+reason\s*:", re.IGNORECASE),
     re.compile(r"Lost\s+connection\s+with\s+reason\s*:", re.IGNORECASE),
     re.compile(r"GuiMessage.*(?:disconnect|error\s*code|kicked|lost connection|same account|idle)", re.IGNORECASE),
-    re.compile(r"(?:Error\s*Code|รหัสข้อผิดพลาด)\s*:\s*(?:266|267|272|273|277|278|279|280|291|524|529)", re.IGNORECASE),
+    re.compile(r"(?:Error\s*Code|รหัสข้อผิดพลาด)\s*:\s*(?:266|267|268|271|272|273|274|275|276|277|278|279|280|291|524|529|769|770|771|772|773)", re.IGNORECASE),
+    re.compile(r"raiseTeleportInitFailedEvent:.*(?:Unauthorized|Failure|GameEnded|GameFull)", re.IGNORECASE),
+    re.compile(r"User\s+does\s+not\s+have\s+access\s+to\s+this\s+reserved\s+server", re.IGNORECASE),
+    re.compile(r"Not\s+authorized\s+to\s+join\s+this\s+experience", re.IGNORECASE),
     re.compile(r"You\s+(?:were|have been)\s+kicked", re.IGNORECASE),
     re.compile(r"Same\s+account\s+launched", re.IGNORECASE),
+    re.compile(r"Your\s+save\s+was\s+updated\s+from\s+another\s+server", re.IGNORECASE),
+    re.compile(r"Nothing\s+is\s+lost\s*-\s*please\s+rejoin", re.IGNORECASE),
     re.compile(r"Disconnected\s+from\s+(?:the\s+)?game", re.IGNORECASE),
     re.compile(r"Lost\s+connection\s+to\s+the\s+game\s+server", re.IGNORECASE),
     re.compile(r"idle\s+for\s+20\s+minutes", re.IGNORECASE),
@@ -256,6 +281,7 @@ SOFT_DISCONNECT_PATTERNS = [
     re.compile(r"\[DFLog::NetworkClient\]\s*Client:Disconnect", re.IGNORECASE),
     re.compile(r"\[FLog::Network\]\s*NetworkClient:Remove", re.IGNORECASE),
     re.compile(r"\[FLog::Network\]\s*Replicator destroyed", re.IGNORECASE),
+    re.compile(r"\[DFLog::MegaReplicatorLogDisconnectCleanUpLog\]\s*Destroying MegaReplicator", re.IGNORECASE),
 ]
 
 # Pattern for extracting Roblox numeric UserID from game log
@@ -306,7 +332,12 @@ class RobloxMonitor:
         self._tray_cache: Dict[int, bool] = {}
         self._log_cache: Dict[int, Path] = {}
         self._crash_handler_cache: Dict[int, int] = {}
+        self._pid_userid_cache: Dict[int, str] = {}
         self._last_meta_refresh: float = 0.0
+
+    def cache_pid_userid(self, pid: Optional[int], userid: Optional[str]) -> None:
+        if pid and userid:
+            self._pid_userid_cache[int(pid)] = str(userid)
 
     @staticmethod
     def get_logs_dir() -> Path:
@@ -843,9 +874,17 @@ class RobloxMonitor:
     def list_game_processes_with_userids(self, refresh_metadata: bool = True) -> List[RobloxProcessInfo]:
         """Return active Roblox game processes with their resolved log_path and userid."""
         procs = self.list_game_processes(refresh_metadata=refresh_metadata, include_tray=False)
+        live_pids = {p.pid for p in procs}
+        for stale_pid in list(self._pid_userid_cache.keys()):
+            if stale_pid not in live_pids and not self.is_pid_alive(stale_pid):
+                self._pid_userid_cache.pop(stale_pid, None)
         for proc in procs:
-            if proc.log_path:
-                proc.userid = self.extract_userid_from_log(proc.log_path)
+            uid = self.extract_userid_from_log(proc.log_path) if proc.log_path else None
+            if uid:
+                self._pid_userid_cache[proc.pid] = uid
+                proc.userid = uid
+            else:
+                proc.userid = self._pid_userid_cache.get(proc.pid)
         return procs
 
     def find_pids_by_userid(self, userid: str) -> List[RobloxProcessInfo]:
@@ -1145,7 +1184,133 @@ class RobloxMonitor:
 
         if state.awaiting_verification:
             return "verify"
+        # Fallback when Roblox pruned/omitted the log file on disk: check active game UDP socket
+        if (not state.log_path or not state.log_path.is_file()) and self.has_active_game_udp(state.pid):
+            state.status = "online"
+            state.status_detail = f"ออนไลน์ (PID {state.pid})"
+            return "online"
         return "joining"
+
+    @staticmethod
+    def get_pids_with_active_game_udp() -> Optional[Set[int]]:
+        """
+        Return set of PIDs holding at least one non-loopback UDP socket (0.0.0.0 / :: / LAN IP)
+        via fast Win32 iphlpapi.GetExtendedUdpTable (<1.5ms).
+        Every connected Roblox client holds an external RakNet UDP socket; kicked/disconnected
+        windows (Error 267/273/277/278/279) immediately drop it and keep only 127.0.0.1 sockets.
+        Returns None if the Win32 call fails (caller treats as unknown/safe).
+        """
+        UDP_TABLE_OWNER_PID = 1
+        AF_INET = 2
+        AF_INET6 = 23
+        game_pids: Set[int] = set()
+        queried_any = False
+
+        # IPv4
+        try:
+            size = ctypes.c_uint32(0)
+            iphlpapi.GetExtendedUdpTable(None, ctypes.byref(size), False, AF_INET, UDP_TABLE_OWNER_PID, 0)
+            if size.value > 4:
+                buf = (ctypes.c_byte * (size.value + 512))()
+                buf_size = ctypes.c_uint32(len(buf))
+                if iphlpapi.GetExtendedUdpTable(buf, ctypes.byref(buf_size), False, AF_INET, UDP_TABLE_OWNER_PID, 0) == 0:
+                    queried_any = True
+                    count = struct.unpack_from("<I", buf, 0)[0]
+                    row_sz = ctypes.sizeof(MIB_UDPROW_OWNER_PID)
+                    for i in range(count):
+                        offset = 4 + i * row_sz
+                        if offset + row_sz > len(buf):
+                            break
+                        row = MIB_UDPROW_OWNER_PID.from_buffer(buf, offset)
+                        # 127.0.0.1 in little-endian DWORD is 0x0100007F
+                        if row.dwLocalAddr != 0x0100007F:
+                            game_pids.add(int(row.dwOwningPid))
+        except Exception:
+            pass
+
+        # IPv6
+        try:
+            size6 = ctypes.c_uint32(0)
+            iphlpapi.GetExtendedUdpTable(None, ctypes.byref(size6), False, AF_INET6, UDP_TABLE_OWNER_PID, 0)
+            if size6.value > 4:
+                buf6 = (ctypes.c_byte * (size6.value + 512))()
+                buf6_size = ctypes.c_uint32(len(buf6))
+                if iphlpapi.GetExtendedUdpTable(buf6, ctypes.byref(buf6_size), False, AF_INET6, UDP_TABLE_OWNER_PID, 0) == 0:
+                    queried_any = True
+                    count6 = struct.unpack_from("<I", buf6, 0)[0]
+                    row6_sz = ctypes.sizeof(MIB_UDP6ROW_OWNER_PID)
+                    loop6 = b"\x00" * 15 + b"\x01"
+                    for i in range(count6):
+                        offset = 4 + i * row6_sz
+                        if offset + row6_sz > len(buf6):
+                            break
+                        row6 = MIB_UDP6ROW_OWNER_PID.from_buffer(buf6, offset)
+                        if bytes(row6.ucLocalAddr) != loop6:
+                            game_pids.add(int(row6.dwOwningPid))
+        except Exception:
+            pass
+
+        return game_pids if queried_any else None
+
+    @classmethod
+    def has_active_game_udp(cls, pid: Optional[int]) -> bool:
+        if not pid:
+            return False
+        active = cls.get_pids_with_active_game_udp()
+        if active is None:
+            return True  # fail-safe: don't false-trigger disconnect if OS API failed
+        return pid in active
+
+    def cleanup_hidden_tray_zombies(self, min_age_seconds: float = 30.0) -> int:
+        """
+        Close hidden zombie `--launch-to-tray` RobloxPlayerBeta processes (no visible window
+        and no active game UDP socket) that waste RAM/CPU and exhaust Roblox's log file slots.
+        """
+        self._refresh_process_metadata(force=True)
+        raw = self._snapshot_roblox_pids()
+        active_udp = self.get_pids_with_active_game_udp()
+        if active_udp is None:
+            return 0
+
+        now_ft = time.time()
+        closed = 0
+        for pid, _exe in raw:
+            if not self._tray_cache.get(pid, False):
+                continue
+            if pid in active_udp:
+                continue
+            if self.find_windows_for_pid(pid, visible_only=True):
+                continue
+            # Ensure we never touch a freshly spawned process (< min_age_seconds)
+            created_ts = self._get_process_start_time(pid)
+            if created_ts is not None and (now_ft - created_ts) < min_age_seconds:
+                continue
+            if self.close_pid(pid, graceful_timeout=0.4):
+                closed += 1
+        return closed
+
+    @staticmethod
+    def _get_process_start_time(pid: int) -> Optional[float]:
+        """Return process creation time as Unix timestamp (seconds), or None."""
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not hproc:
+            return None
+        try:
+            creation = wintypes.FILETIME()
+            exit_t = wintypes.FILETIME()
+            kernel_t = wintypes.FILETIME()
+            user_t = wintypes.FILETIME()
+            if not kernel32.GetProcessTimes(
+                hproc, ctypes.byref(creation), ctypes.byref(exit_t), ctypes.byref(kernel_t), ctypes.byref(user_t)
+            ):
+                return None
+            ft = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
+            # Windows FILETIME (100ns since 1601-01-01) -> Unix epoch seconds
+            return (ft / 10_000_000.0) - 11644473600.0
+        except Exception:
+            return None
+        finally:
+            kernel32.CloseHandle(hproc)
 
     def inspect_account(
         self,
@@ -1244,6 +1409,18 @@ class RobloxMonitor:
                 state.status = "verify"
                 state.status_detail = "รอกดยืนยัน Security"
                 return False, ""
+
+        # 3.5. Live RakNet Game UDP socket check (catches Error 267/273/277/278/279 even if log file was pruned!)
+        if now - state.launched_at >= startup_grace:
+            has_udp = self.has_active_game_udp(state.pid)
+            if not has_udp:
+                if state.pending_disconnect_at is None:
+                    state.pending_disconnect_at = now
+                    state.pending_reason = "หลุดจากเซิร์ฟเวอร์เกม (Error 267/273/277/278 — ไม่พบการเชื่อมต่อ UDP)"
+            elif state.pending_disconnect_at is not None and "UDP" in state.pending_reason:
+                # Reconnected to game server after normal teleport
+                state.pending_disconnect_at = None
+                state.pending_reason = ""
 
         if state.pending_disconnect_at is not None:
             elapsed = now - state.pending_disconnect_at

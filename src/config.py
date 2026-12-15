@@ -60,8 +60,9 @@ class AppConfig:
     ram_folder: str = ""
     auto_launch_ram: bool = True
     selected_usernames: List[str] = field(default_factory=list)
-    action: str = "Join Server"          # "Join Server" or "Follow"
-    click_mode: str = "real_click"       # "real_click" or "background"
+    action: str = "MainJoinOthersFollow"  # "Join Server", "Follow", or "MainJoinOthersFollow"
+    main_account_username: str = ""       # Main account that joins first before alts Follow
+    click_mode: str = "real_click"        # "real_click" or "background"
     delay_between_accounts: float = 15.0  # seconds between accounts
     select_to_click_delay: float = 0.5   # seconds between clicking username and clicking button
     loop_minutes: int = 30
@@ -116,8 +117,10 @@ def load_config() -> AppConfig:
             cfg.auto_launch_ram = raw["auto_launch_ram"]
         if isinstance(raw.get("selected_usernames"), list):
             cfg.selected_usernames = [str(u) for u in raw["selected_usernames"]]
-        if raw.get("action") in ("Join Server", "Follow"):
+        if raw.get("action") in ("Join Server", "Follow", "MainJoinOthersFollow"):
             cfg.action = raw["action"]
+        if isinstance(raw.get("main_account_username"), str):
+            cfg.main_account_username = raw["main_account_username"].strip()
         if raw.get("click_mode") in ("real_click", "background"):
             cfg.click_mode = raw["click_mode"]
         if isinstance(raw.get("delay_between_accounts"), (int, float)):

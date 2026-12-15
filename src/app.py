@@ -680,11 +680,39 @@ class RobloxRejoinerApp:
         # 1. Button & Click Mode
         tk.Label(inner, text="1. ปุ่มที่จะกด & วิธีคลิกใน RAM", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
 
+        self.var_action = tk.StringVar(value="MainJoinOthersFollow")
+        self._make_radio(
+            inner,
+            "ตัวหลัก Join Server + ตัวอื่น Follow (แนะนำ — เข้าเซิร์ฟเดียวกันอัตโนมัติ)",
+            self.var_action,
+            "MainJoinOthersFollow",
+        ).pack(anchor="w", pady=(3, 1))
+
         act_row = tk.Frame(inner, bg=BG_CARD)
-        act_row.pack(fill="x", pady=(3, 4))
-        self.var_action = tk.StringVar(value="Join Server")
-        self._make_radio(act_row, "Join Server", self.var_action, "Join Server").pack(side="left", padx=(0, 14))
-        self._make_radio(act_row, "Follow (ตาม Username)", self.var_action, "Follow").pack(side="left")
+        act_row.pack(fill="x", pady=(0, 3))
+        self._make_radio(act_row, "Join Server (ทุกไอดี)", self.var_action, "Join Server").pack(side="left", padx=(0, 14))
+        self._make_radio(act_row, "Follow (ทุกไอดี)", self.var_action, "Follow").pack(side="left")
+
+        main_acc_row = tk.Frame(inner, bg=BG_CARD)
+        main_acc_row.pack(fill="x", pady=(1, 4))
+        tk.Label(main_acc_row, text="บัญชีตัวหลัก:", font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(side="left", padx=(0, 6))
+        self.var_main_account = tk.StringVar(value="")
+        self.cmb_main_account = ttk.Combobox(
+            main_acc_row,
+            textvariable=self.var_main_account,
+            state="readonly",
+            width=22,
+            font=("Segoe UI", 9),
+        )
+        self.cmb_main_account.pack(side="left", padx=(0, 6))
+        self.cmb_main_account.bind("<<ComboboxSelected>>", lambda _e: self._save_current_config())
+        tk.Label(
+            main_acc_row,
+            text="(เข้าเกมก่อน ตัวอื่นกด Follow ตาม)",
+            font=("Segoe UI", 8),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(side="left")
 
         clk_row = tk.Frame(inner, bg=BG_CARD)
         clk_row.pack(fill="x", pady=(0, 2))
@@ -1149,6 +1177,7 @@ class RobloxRejoinerApp:
         self.var_license_key.set(self.config.license_key)
         self.var_auto_launch_ram.set(self.config.auto_launch_ram)
         self.var_action.set(self.config.action)
+        self.var_main_account.set(self.config.main_account_username)
         self.var_click_mode.set(self.config.click_mode)
         self.var_delay_accounts.set(str(self.config.delay_between_accounts))
         self.var_delay_click.set(str(self.config.select_to_click_delay))
@@ -1222,6 +1251,7 @@ class RobloxRejoinerApp:
             auto_launch_ram=self.var_auto_launch_ram.get(),
             selected_usernames=selected,
             action=self.var_action.get(),
+            main_account_username=self.var_main_account.get().strip(),
             click_mode=self.var_click_mode.get(),
             delay_between_accounts=delay_acc,
             select_to_click_delay=delay_click,
@@ -1597,10 +1627,13 @@ class RobloxRejoinerApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _schedule_ram_trim(self) -> None:
-        """Periodically trim unused working-set RAM from Roblox processes every 60 seconds."""
+        """Periodically trim unused working-set RAM and clean hidden zombie tray processes every 60s."""
         if self.var_auto_trim_ram.get():
             def _bg_trim() -> None:
                 self.monitor.trim_roblox_memory(set_low_priority=True)
+                cleaned = self.monitor.cleanup_hidden_tray_zombies(min_age_seconds=35.0)
+                if cleaned > 0:
+                    self.log(f"🧹 ปิดโปรเซส Roblox Tray ค้างเบื้องหลัง {cleaned} ตัว (คืน RAM และกันไฟล์ Log เต็ม)", "info")
             threading.Thread(target=_bg_trim, daemon=True).start()
         self.root.after(60000, self._schedule_ram_trim)
 
@@ -3112,6 +3145,16 @@ class RobloxRejoinerApp:
 
         self._render_account_list()
         self._update_selected_counter()
+        # Populate Main Account selector dropdown for MainJoinOthersFollow mode
+        all_names = [acc.username for acc in accounts]
+        if hasattr(self, "cmb_main_account"):
+            self.cmb_main_account["values"] = all_names
+            cur_main = self.var_main_account.get().strip() or self.config.main_account_username
+            if cur_main in all_names:
+                self.var_main_account.set(cur_main)
+            elif all_names:
+                self.var_main_account.set(all_names[0])
+                self.config.main_account_username = all_names[0]
         self.log(f"โหลดรายชื่อจาก Roblox Account Manager สำเร็จ ({len(accounts)} ไอดี)", "success")
         # Immediately detect status of any Roblox windows that are already running
         self._detect_running_statuses_async(log_summary=True)
@@ -3312,6 +3355,11 @@ class RobloxRejoinerApp:
             else:
                 st.awaiting_verification = False
                 is_disc, _reason = self.monitor.is_log_disconnected(chosen.log_path)
+                if not is_disc and not self.monitor.has_active_game_udp(chosen.pid):
+                    # Only flag UDP-missing as disconnected if process has been running >= 25s
+                    started = self.monitor._get_process_start_time(chosen.pid)
+                    if started is None or (time.time() - started) >= 25.0:
+                        is_disc = True
                 if is_disc:
                     st.status = "disconnected"
                     st.status_detail = f"หลุดจากเกม (PID {chosen.pid})"
@@ -3357,7 +3405,7 @@ class RobloxRejoinerApp:
                 closed_any = True
 
         if closed_any:
-            time.sleep(0.8)
+            time.sleep(2.0)
 
     def _deduplicate_same_userid(self, username: str, state: AccountMonitorState, cfg: AppConfig) -> None:
         """If two live Roblox windows belong to the same UserID, close the older duplicate."""
@@ -3405,6 +3453,32 @@ class RobloxRejoinerApp:
                 return True
         return False
 
+    def _resolve_action_for_account(self, username: str, cfg: AppConfig) -> tuple[str, str]:
+        """
+        Return (ram_button_action, follow_target_username) for a given account.
+        In 'MainJoinOthersFollow' mode: main account uses 'Join Server', all others 'Follow' main.
+        """
+        if cfg.action == "MainJoinOthersFollow":
+            main_u = (cfg.main_account_username or "").strip()
+            if not main_u and cfg.selected_usernames:
+                main_u = cfg.selected_usernames[0]
+            if not main_u or username.lower() == main_u.lower():
+                return "Join Server", ""
+            return "Follow", main_u
+        return cfg.action, ""
+
+    @staticmethod
+    def _order_usernames_main_first(usernames: List[str], cfg: AppConfig) -> List[str]:
+        """Put main_account_username at index 0 when MainJoinOthersFollow mode is active."""
+        if cfg.action != "MainJoinOthersFollow":
+            return list(usernames)
+        main_u = (cfg.main_account_username or "").strip().lower()
+        if not main_u:
+            return list(usernames)
+        ordered = [u for u in usernames if u.lower() == main_u]
+        ordered.extend(u for u in usernames if u.lower() != main_u)
+        return ordered
+
     def _launch_and_track_account(
         self,
         username: str,
@@ -3413,12 +3487,15 @@ class RobloxRejoinerApp:
         close_own_old: bool = True,
     ) -> AccountMonitorState:
         """Close old window (if configured), click RAM to join, and bind new PID + log file."""
+        effective_action, follow_target = self._resolve_action_for_account(username, cfg)
+        action_label = f"Follow → {follow_target}" if (effective_action == "Follow" and follow_target) else effective_action
+
         state = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
         if not state.userid and username in self.config.username_userids:
             state.userid = self.config.username_userids[username]
         state.status = "joining"
-        state.status_detail = "กำลังเข้าเกม..."
-        self._update_account_badge(username, "joining", "กำลังเข้าเกม...")
+        state.status_detail = f"กำลัง {action_label}..."
+        self._update_account_badge(username, "joining", state.status_detail)
 
         if close_own_old:
             self._close_old_for_account(username, cfg)
@@ -3426,10 +3503,11 @@ class RobloxRejoinerApp:
         before_pids = self.monitor.get_all_roblox_pids()
         self.controller.rejoin_account(
             username=username,
-            action=cfg.action,
+            action=effective_action,
             click_mode=cfg.click_mode,
             select_to_click_delay=cfg.select_to_click_delay,
             restore_cursor=cfg.restore_cursor,
+            follow_target=follow_target,
         )
 
         now = time.monotonic()
@@ -3472,6 +3550,10 @@ class RobloxRejoinerApp:
                     state.log_path = proc.log_path
                     if proc.userid and self._remember_userid(username, proc.userid):
                         self._deduplicate_same_userid(username, state, cfg)
+                    # Remember PID -> UserID in memory even if Roblox later prunes the log file
+                    known_uid = proc.userid or state.userid or self.config.username_userids.get(username)
+                    if known_uid:
+                        self.monitor.cache_pid_userid(proc.pid, known_uid)
                     if self.monitor.is_log_awaiting_security(proc.log_path):
                         state.awaiting_verification = True
                         state.status = "verify"
@@ -3490,7 +3572,7 @@ class RobloxRejoinerApp:
                     uid_note = f" | UserID {proc.userid}" if proc.userid else ""
                     self.telegram.notify(
                         "✅",
-                        f"กด {cfg.action} และเปิดหน้าต่างเกมแล้ว",
+                        f"กด {action_label} และเปิดหน้าต่างเกมแล้ว",
                         f"PID {proc.pid}{uid_note}",
                         username=username,
                     )
@@ -3500,7 +3582,7 @@ class RobloxRejoinerApp:
                 self._update_account_badge(username, "joining", "รอดึง PID...")
                 self.telegram.notify(
                     "🚀",
-                    f"เลือกไอดีและกด {cfg.action} แล้ว",
+                    f"เลือกไอดีและกด {action_label} แล้ว",
                     "กำลังรอหน้าต่างเกมเปิดขึ้น...",
                     username=username,
                 )
@@ -3737,17 +3819,22 @@ class RobloxRejoinerApp:
         return False
 
     def _execute_one_round(self, cfg: AppConfig) -> bool:
-        usernames = cfg.selected_usernames
+        usernames = self._order_usernames_main_first(cfg.selected_usernames, cfg)
         total = len(usernames)
         self.round_count += 1
+        mode_desc = (
+            f"ตัวหลัก ({cfg.main_account_username or usernames[0]}) Join Server -> ตัวอื่น Follow"
+            if cfg.action == "MainJoinOthersFollow"
+            else cfg.action
+        )
         self.log(
-            f"─── เริ่มรอบที่ {self.round_count}: {total} ไอดี | ปุ่ม: {cfg.action} | ปิดจอเก่า: {cfg.close_old_before_rejoin} ({cfg.close_old_scope}) ───",
+            f"─── เริ่มรอบที่ {self.round_count}: {total} ไอดี | โหมด: {mode_desc} | ปิดจอเก่า: {cfg.close_old_before_rejoin} ({cfg.close_old_scope}) ───",
             "info",
         )
         self.telegram.notify(
             "▶️",
             f"เริ่มรันรอบที่ {self.round_count} ({total} ไอดี)",
-            f"ปุ่ม: {cfg.action} | รายชื่อ: {', '.join(usernames)}",
+            f"โหมด: {mode_desc} | รายชื่อ: {', '.join(usernames)}",
         )
 
         # Close ALL old Roblox game windows upfront if selected
@@ -3778,9 +3865,11 @@ class RobloxRejoinerApp:
             if not self._wait_for_any_active_security():
                 return False
 
+            eff_act, fol_tgt = self._resolve_action_for_account(username, cfg)
+            act_txt = f"Follow → {fol_tgt}" if (eff_act == "Follow" and fol_tgt) else eff_act
             self._set_run_banner(
                 f"กำลังเปิด ({idx}/{total}): {username}",
-                f"เลือก '{username}' แล้วกด '{cfg.action}'...",
+                f"เลือก '{username}' แล้วกด '{act_txt}'...",
                 ACCENT_BLUE_HOVER,
             )
             t_start = time.monotonic()
@@ -3868,6 +3957,23 @@ class RobloxRejoinerApp:
             if self.stop_event.is_set():
                 return False
 
+            # If this was the Main account in MainJoinOthersFollow mode and alts will Follow next,
+            # give Roblox Presence ~3.5s after entering game so Follow finds the server immediately!
+            if (
+                cfg.action == "MainJoinOthersFollow"
+                and idx == 1
+                and total > 1
+                and not self.stop_event.is_set()
+                and state
+                and state.status == "online"
+            ):
+                self._set_run_banner(
+                    f"✅ ตัวหลัก {username} เข้าเกมแล้ว!",
+                    "รอ Roblox อัปเดตสถานะ 3 วินาที ก่อนให้ไอดีอื่นกด Follow ตาม...",
+                    ACCENT_GREEN_HOVER,
+                )
+                self.stop_event.wait(3.5)
+
             # Phase B: Wait any remaining delay_between_accounts before launching the next account
             if idx < total and cfg.delay_between_accounts > 0:
                 elapsed = time.monotonic() - t_start
@@ -3928,7 +4034,7 @@ class RobloxRejoinerApp:
         return not self.stop_event.is_set()
 
     def _run_watchdog(self, cfg: AppConfig) -> None:
-        usernames = cfg.selected_usernames
+        usernames = self._order_usernames_main_first(cfg.selected_usernames, cfg)
         self.log(
             f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | รอย้ายแมพ {int(cfg.watchdog_teleport_grace)} วิ)",
             "info",
@@ -3962,6 +4068,12 @@ class RobloxRejoinerApp:
                     )
                 if matched_proc:
                     is_already_disc, disc_snip = self.monitor.is_log_disconnected(matched_proc.log_path)
+                    is_sec = self.monitor.is_log_awaiting_security(matched_proc.log_path)
+                    if not is_already_disc and not is_sec and not self.monitor.has_active_game_udp(matched_proc.pid):
+                        started = self.monitor._get_process_start_time(matched_proc.pid)
+                        if started is None or (time.time() - started) >= 25.0:
+                            is_already_disc = True
+                            disc_snip = "ไม่พบการเชื่อมต่อ UDP (เช่น Error 267/273/277/278)"
                     if is_already_disc:
                         st.pid = matched_proc.pid
                         st.log_path = matched_proc.log_path
@@ -4087,13 +4199,15 @@ class RobloxRejoinerApp:
                     self._deduplicate_same_userid(username, st, cfg)
                 self._update_account_badge(username, st.status, st.status_detail)
 
-                # If kicked with Error 273 (joined from another device), check if another live window
-                # on THIS PC is already online with the exact same UserID -> close the kicked one & adopt it!
-                if disconnected and st.userid and ("another device" in reason.lower() or "273" in reason):
+                # If kicked with Error 273 / 276 (joined from another device), check if another live window
+                # on THIS PC is already online (with active UDP) for the exact same UserID -> keep it & close kicked one!
+                if disconnected and st.userid and (
+                    "another device" in reason.lower() or "273" in reason or "276" in reason
+                ):
                     others = [
                         p
                         for p in self.monitor.find_pids_by_userid(st.userid)
-                        if p.pid != st.pid
+                        if p.pid != st.pid and self.monitor.has_active_game_udp(p.pid)
                     ]
                     if others:
                         kicked_pid = st.pid
