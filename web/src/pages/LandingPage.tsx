@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2, Cpu, Download, ExternalLink, ShieldCheck, Zap } from "lucide-react";
+import { Bell, CheckCircle2, Cpu, Download, ExternalLink, Gift, ShieldCheck, Zap } from "lucide-react";
+import { apiFetch } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
 
@@ -18,6 +19,10 @@ interface LandingProps {
 
 export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [trialEligible, setTrialEligible] = useState<boolean | null>(null);
+  const [claimingTrial, setClaimingTrial] = useState(false);
+  const [trialError, setTrialError] = useState("");
+  const [trialMsg, setTrialMsg] = useState("");
 
   useEffect(() => {
     supabase
@@ -29,6 +34,44 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
         if (data) setPlans(data as Plan[]);
       });
   }, []);
+
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setTrialEligible(null);
+      setTrialError("");
+      setTrialMsg("");
+      return;
+    }
+    apiFetch<{ trial_eligible?: boolean }>("/api/license/me")
+      .then((res) => setTrialEligible(Boolean(res.trial_eligible)))
+      .catch(() => setTrialEligible(null));
+  }, [isLoggedIn]);
+
+  async function handleClaimTrial() {
+    if (!isLoggedIn) {
+      navigate("register");
+      return;
+    }
+    if (trialEligible === false) {
+      navigate("dashboard");
+      return;
+    }
+    setClaimingTrial(true);
+    setTrialError("");
+    setTrialMsg("");
+    try {
+      const res = await apiFetch<{ message: string }>("/api/license/claim-trial", {
+        method: "POST",
+      });
+      setTrialEligible(false);
+      setTrialMsg(res.message || "เปิดสิทธิ์ทดลองใช้งานฟรี 7 วันสำเร็จ!");
+      setTimeout(() => navigate("dashboard"), 900);
+    } catch (err) {
+      setTrialError((err as Error).message || "ไม่สามารถรับสิทธิ์ทดลองฟรีได้");
+    } finally {
+      setClaimingTrial(false);
+    }
+  }
 
   const features = [
     {
@@ -71,20 +114,67 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           ล้าง RAM อัตโนมัติ, จัดเรียงหน้าต่าง และส่งแจ้งเตือน Telegram ครบทุกไอดี
         </p>
 
+        {trialError && (
+          <div className="mx-auto mt-5 max-w-xl rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-300">
+            {trialError}
+          </div>
+        )}
+        {trialMsg && (
+          <div className="mx-auto mt-5 max-w-xl rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-300">
+            {trialMsg}
+          </div>
+        )}
+
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <button
-            onClick={() => navigate(isLoggedIn ? "topup" : "register")}
-            className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-500 cursor-pointer"
-          >
-            {isLoggedIn ? "เติมวันใช้งานทันที" : "สมัครรับสิทธิ์ทดลองฟรี 7 วัน"}
-          </button>
-          <button
-            onClick={() => navigate(isLoggedIn ? "dashboard" : "login")}
-            className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-6 py-3 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 cursor-pointer"
-          >
-            <Download className="h-4 w-4" />
-            {isLoggedIn ? "ไปที่แดชบอร์ด & ดาวน์โหลด" : "เข้าสู่ระบบสมาชิก"}
-          </button>
+          {isLoggedIn ? (
+            <>
+              <button
+                onClick={handleClaimTrial}
+                disabled={claimingTrial}
+                className={`flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold transition cursor-pointer disabled:opacity-50 ${
+                  trialEligible === false
+                    ? "border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                    : "bg-emerald-600 text-white shadow-lg shadow-emerald-600/25 hover:bg-emerald-500"
+                }`}
+              >
+                <Gift className="h-4 w-4" />
+                {claimingTrial
+                  ? "กำลังเปิดสิทธิ์ทดลองฟรี..."
+                  : trialEligible === false
+                    ? "รับสิทธิ์ทดลอง 7 วันแล้ว (ดูคีย์)"
+                    : "กดรับทดลองฟรี 7 วันทันที"}
+              </button>
+              <button
+                onClick={() => navigate("topup")}
+                className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-500 cursor-pointer"
+              >
+                เติมวันใช้งานทันที
+              </button>
+              <button
+                onClick={() => navigate("dashboard")}
+                className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-6 py-3 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                ไปที่แดชบอร์ด & ดาวน์โหลด
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => navigate("register")}
+                className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-500 cursor-pointer"
+              >
+                สมัครรับสิทธิ์ทดลองฟรี 7 วัน
+              </button>
+              <button
+                onClick={() => navigate("login")}
+                className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-6 py-3 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                เข้าสู่ระบบสมาชิก
+              </button>
+            </>
+          )}
         </div>
       </section>
 
@@ -141,10 +231,21 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
               </ul>
             </div>
             <button
-              onClick={() => navigate(isLoggedIn ? "topup" : "register")}
-              className="mt-6 w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500 cursor-pointer"
+              onClick={handleClaimTrial}
+              disabled={claimingTrial}
+              className={`mt-6 w-full rounded-xl py-2.5 text-sm font-bold transition cursor-pointer disabled:opacity-50 ${
+                isLoggedIn && trialEligible === false
+                  ? "border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                  : "bg-emerald-600 text-white hover:bg-emerald-500"
+              }`}
             >
-              รับสิทธิ์ทดลองฟรี 7 วัน
+              {claimingTrial
+                ? "กำลังเปิดสิทธิ์..."
+                : isLoggedIn
+                  ? trialEligible === false
+                    ? "รับสิทธิ์แล้ว — ดูคีย์ในแดชบอร์ด"
+                    : "กดรับสิทธิ์ทดลองฟรี 7 วันทันที"
+                  : "สมัครรับสิทธิ์ทดลองฟรี 7 วัน"}
             </button>
           </div>
 

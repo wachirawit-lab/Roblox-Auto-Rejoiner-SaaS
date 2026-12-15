@@ -12,17 +12,23 @@ import urllib.request
 import webbrowser
 import winreg
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Optional, Tuple
 
 from config import APP_VERSION
 
 
+PRODUCTION_LICENSE_API_URL = "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev"
+
 # Injected automatically during production GitHub Actions / build.py release builds
 try:
     from build_config import DEFAULT_LICENSE_API_URL, EMBEDDED_HMAC_SECRET  # type: ignore
 except Exception:
-    DEFAULT_LICENSE_API_URL = ""
+    DEFAULT_LICENSE_API_URL = PRODUCTION_LICENSE_API_URL
     EMBEDDED_HMAC_SECRET = ""
+
+if not DEFAULT_LICENSE_API_URL:
+    DEFAULT_LICENSE_API_URL = PRODUCTION_LICENSE_API_URL
 
 
 def get_machine_hwid() -> str:
@@ -76,6 +82,32 @@ class LicenseVerifyResult:
     expires_at: str = ""
     days_left: int = 0
     latest_release: Optional[ReleaseInfo] = None
+
+    def is_expired_now(self) -> bool:
+        if not self.expires_at:
+            return False
+        try:
+            iso = self.expires_at.replace("Z", "+00:00")
+            exp = datetime.fromisoformat(iso)
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            return exp <= datetime.now(timezone.utc)
+        except Exception:
+            return False
+
+    def format_expiry_local(self) -> str:
+        if not self.expires_at:
+            return "-"
+        try:
+            iso = self.expires_at.replace("Z", "+00:00")
+            exp = datetime.fromisoformat(iso)
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            local_dt = exp.astimezone()
+            thai_year = local_dt.year + 543
+            return f"{local_dt.day:02d}/{local_dt.month:02d}/{thai_year} {local_dt.hour:02d}:{local_dt.minute:02d}"
+        except Exception:
+            return self.expires_at
 
 
 class LicenseClient:

@@ -34,7 +34,10 @@ def generate_build_config() -> None:
     """Inject optional LICENSE_API_URL and LICENSE_HMAC_SECRET from env into build_config.py."""
     import os
 
-    api_url = os.environ.get("LICENSE_API_URL", "").strip().rstrip("/")
+    api_url = os.environ.get(
+        "LICENSE_API_URL",
+        "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev",
+    ).strip().rstrip("/")
     hmac_secret = os.environ.get("LICENSE_HMAC_SECRET", "").strip()
     out = SRC / "build_config.py"
     out.write_text(

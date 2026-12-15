@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import re
 import subprocess
 import threading
 import time
+import urllib.request
+import winreg
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 # Win32 Constants
@@ -91,9 +94,25 @@ class MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
+class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 ntdll = ctypes.WinDLL("ntdll")
+psapi = ctypes.WinDLL("psapi", use_last_error=True)
 
 ENUM_WND_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -361,7 +380,7 @@ class RobloxMonitor:
         """
         Trim unused working-set memory from all running Roblox processes via Windows
         SetProcessWorkingSetSize(-1, -1) and optionally lower CPU priority to Below Normal
-        so Windows stays responsive when running 8-10 instances.
+        so Windows stays responsive when running many multi-window instances.
         """
         pids = self._snapshot_roblox_pids()
         trimmed = 0
@@ -1201,3 +1220,239 @@ class RobloxMonitor:
         state.status = "online"
         state.status_detail = f"ออนไลน์ (PID {state.pid})"
         return False, ""
+
+    @staticmethod
+    def resolve_usernames_to_userids(usernames: List[str], timeout: float = 5.0) -> Dict[str, str]:
+        """
+        Resolve Roblox usernames -> numeric UserIDs via Roblox public batch API.
+        Allows immediate detection of already-running Roblox windows on startup
+        even before Auto Rejoiner has ever launched those accounts.
+        """
+        cleaned = [u.strip() for u in usernames if u and u.strip()]
+        if not cleaned:
+            return {}
+
+        result: Dict[str, str] = {}
+        # Map lowercase -> original username to preserve exact casing from RAM
+        lower_map = {u.lower(): u for u in cleaned}
+
+        for i in range(0, len(cleaned), 100):
+            batch = cleaned[i : i + 100]
+            payload = json.dumps(
+                {"usernames": batch, "excludeBannedUsers": False}
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                "https://users.roblox.com/v1/usernames/users",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "Mozilla/5.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                for item in data.get("data") or []:
+                    req_name = str(item.get("requestedUsername") or "").strip().lower()
+                    uid = item.get("id")
+                    if req_name in lower_map and uid is not None:
+                        result[lower_map[req_name]] = str(uid)
+            except Exception:
+                continue
+        return result
+
+    @staticmethod
+    def is_log_disconnected(log_path: Optional[Path]) -> Tuple[bool, str]:
+        """Check if a live Roblox log currently sits on a fatal disconnect error."""
+        if not log_path or not log_path.is_file():
+            return False, ""
+        try:
+            size = log_path.stat().st_size
+            read_from = max(0, size - 65536)
+            with open(log_path, "rb") as fh:
+                fh.seek(read_from)
+                text = fh.read().decode("utf-8", errors="ignore")
+        except Exception:
+            return False, ""
+
+        disconnected = False
+        reason = ""
+        for line in text.splitlines():
+            if any(p.search(line) for p in CONNECTED_PATTERNS):
+                disconnected = False
+                reason = ""
+                continue
+            if any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
+                disconnected = False
+                reason = ""
+                continue
+            for pat in FATAL_DISCONNECT_PATTERNS:
+                if pat.search(line):
+                    disconnected = True
+                    reason = line.strip()[-90:]
+                    break
+        return disconnected, reason
+
+    def get_hardware_capacity_report(self) -> Dict[str, Any]:
+        """
+        Inspect real Windows hardware (RAM, Pagefile/Commit, CPU threads, GPU VRAM,
+        and live Roblox memory footprint) to estimate maximum concurrent Roblox windows.
+        """
+        stat = MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            total_ram_gb = stat.ullTotalPhys / (1024 ** 3)
+            avail_ram_gb = stat.ullAvailPhys / (1024 ** 3)
+            used_ram_gb = max(0.0, total_ram_gb - avail_ram_gb)
+            ram_pct = int(stat.dwMemoryLoad)
+            total_commit_gb = stat.ullTotalPageFile / (1024 ** 3)
+            avail_commit_gb = stat.ullAvailPageFile / (1024 ** 3)
+            pagefile_gb = max(0.0, total_commit_gb - total_ram_gb)
+        else:
+            total_ram_gb = avail_ram_gb = used_ram_gb = total_commit_gb = avail_commit_gb = pagefile_gb = 0.0
+            ram_pct = 0
+
+        # CPU info
+        cpu_threads = os.cpu_count() or 4
+        cpu_name = "Unknown CPU"
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as k:
+                val, _ = winreg.QueryValueEx(k, "ProcessorNameString")
+                if val:
+                    cpu_name = str(val).strip()
+        except Exception:
+            pass
+
+        # GPU & VRAM info from Windows display class registry (pick largest dedicated VRAM)
+        gpu_name = "ไม่ทราบ (Integrated / Generic)"
+        gpu_vram_gb = 0.0
+        try:
+            base_key = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base_key) as root_k:
+                for idx in range(16):
+                    sub = f"{idx:04d}"
+                    try:
+                        with winreg.OpenKey(root_k, sub) as sk:
+                            desc = ""
+                            try:
+                                desc = str(winreg.QueryValueEx(sk, "DriverDesc")[0]).strip()
+                            except Exception:
+                                continue
+                            vram_bytes = 0
+                            for vname in ("HardwareInformation.qwMemorySize", "HardwareInformation.MemorySize"):
+                                try:
+                                    raw_v, _ = winreg.QueryValueEx(sk, vname)
+                                    if isinstance(raw_v, int) and raw_v > 0:
+                                        vram_bytes = raw_v
+                                        break
+                                    if isinstance(raw_v, bytes) and len(raw_v) >= 4:
+                                        vram_bytes = int.from_bytes(raw_v[:8], "little", signed=False)
+                                        break
+                                except Exception:
+                                    pass
+                            vram_gb = vram_bytes / (1024 ** 3)
+                            if vram_gb > gpu_vram_gb or (gpu_vram_gb == 0.0 and desc):
+                                gpu_vram_gb = vram_gb
+                                gpu_name = desc
+                    except OSError:
+                        continue
+        except Exception:
+            pass
+
+        # Live Roblox per-process working set measurement (if any running)
+        live_procs = self.list_game_processes(refresh_metadata=False, include_tray=False)
+        live_count = len(live_procs)
+        live_ws_mb_list: List[float] = []
+        for p in live_procs:
+            hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, p.pid)
+            if not hproc:
+                continue
+            try:
+                pmc = PROCESS_MEMORY_COUNTERS()
+                pmc.cb = ctypes.sizeof(pmc)
+                if psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
+                    live_ws_mb_list.append(pmc.WorkingSetSize / (1024 * 1024))
+            finally:
+                kernel32.CloseHandle(hproc)
+        avg_roblox_mb = round(sum(live_ws_mb_list) / len(live_ws_mb_list), 0) if live_ws_mb_list else 0.0
+
+        # Usable memory headroom (reserve ~3.5 GB physical + ~4.5 GB commit for Windows/RAM Manager)
+        usable_phys = max(0.0, total_ram_gb - 3.5)
+        usable_commit = max(0.0, total_commit_gb - 4.5)
+        usable_vram = max(0.5, gpu_vram_gb - 0.5) if gpu_vram_gb > 0 else 2.0
+
+        # Mode 1: Normal (default graphics, windows open)
+        n_ram = int(usable_phys / 1.10)
+        n_commit = int(usable_commit / 1.30)
+        n_vram = int(usable_vram / 0.25)
+        n_cpu = int(cpu_threads * 0.9)
+        normal_max = max(1, min(100, n_ram, n_commit, n_vram, n_cpu))
+
+        # Mode 2: 100-Window Mode (Lv1 + 15 FPS + Mute + Auto Trim RAM, windows visible)
+        l_ram = int(usable_phys / 0.65)
+        l_commit = int(usable_commit / 0.95)
+        l_vram = int(usable_vram / 0.14)
+        l_cpu = int(cpu_threads * 1.35)
+        low_mode_max = max(normal_max, min(100, l_ram, l_commit, l_vram, l_cpu))
+
+        # Mode 3: Ultra Max (100-Window Mode + Minimize to Taskbar + Pagefile)
+        u_ram = int(usable_phys / 0.42)
+        u_commit = int(usable_commit / 0.92)
+        u_vram = int(usable_vram / 0.06) if gpu_vram_gb > 0 else 100
+        u_cpu = int(cpu_threads * 1.65)
+        ultra_max = max(low_mode_max, min(100, u_ram, u_commit, u_vram, u_cpu))
+
+        # Determine primary bottleneck for Ultra Max mode
+        limits = [
+            ("RAM จริง (Physical RAM)", u_ram),
+            ("Pagefile / Virtual Memory", u_commit),
+            ("การ์ดจอ (VRAM)", u_vram),
+            ("ซีพียู (CPU Threads)", u_cpu),
+        ]
+        bottleneck_name, _ = min(limits, key=lambda kv: kv[1])
+
+        recs: List[str] = [
+            "เปิด 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' และติ๊ก 'ล้าง RAM ส่วนเกินอัตโนมัติ' + 'พับจอ Roblox ลง Taskbar'",
+        ]
+        if pagefile_gb < 24.0:
+            recs.append(
+                f"Pagefile ปัจจุบันอยู่ที่ {pagefile_gb:.1f} GB — แนะนำขยาย Pagefile เป็น 32–64 GB บน SSD จะช่วยเปิดเพิ่มได้อีกหลายจอ"
+            )
+        if total_ram_gb <= 16.5:
+            recs.append("RAM 16 GB เปิดได้เสถียรราว 12–16 จอ (ถ้าอัปเกรดเป็น 32 GB จะขยับไปได้ 25–35+ จอ)")
+        elif total_ram_gb <= 32.5:
+            recs.append("RAM 32 GB เปิดได้เสถียรราว 25–35 จอ (ถ้าอัปเกรดเป็น 64 GB + Pagefile 64 GB จะเปิดได้ 50–80+ จอ)")
+        else:
+            recs.append("สเปค RAM สูงมาก! สามารถเปิด 50–100 จอได้สบาย แนะนำตั้งหน่วงระหว่างไอดี 10–15 วิ เพื่อลดโหลด CPU ตอนเปิดพร้อมกัน")
+
+        return {
+            "total_ram_gb": round(total_ram_gb, 1),
+            "used_ram_gb": round(used_ram_gb, 1),
+            "avail_ram_gb": round(avail_ram_gb, 1),
+            "ram_pct": ram_pct,
+            "total_commit_gb": round(total_commit_gb, 1),
+            "avail_commit_gb": round(avail_commit_gb, 1),
+            "pagefile_gb": round(pagefile_gb, 1),
+            "cpu_name": cpu_name,
+            "cpu_threads": cpu_threads,
+            "gpu_name": gpu_name,
+            "gpu_vram_gb": round(gpu_vram_gb, 1),
+            "live_roblox_count": live_count,
+            "avg_roblox_mb": avg_roblox_mb,
+            "normal_max": normal_max,
+            "low_mode_max": low_mode_max,
+            "ultra_max": ultra_max,
+            "bottleneck": bottleneck_name,
+            "recommendations": recs,
+            "limits_detail": {
+                "ram": min(100, u_ram),
+                "commit": min(100, u_commit),
+                "vram": min(100, u_vram),
+                "cpu": min(100, u_cpu),
+            },
+        }

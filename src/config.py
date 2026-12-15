@@ -94,7 +94,7 @@ class AppConfig:
 
     # SaaS License / Auto-Updater
     license_key: str = ""
-    license_api_url: str = ""
+    license_api_url: str = "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev"
 
     # Learned mapping of Roblox Username -> numeric UserID (prevents duplicate launches)
     username_userids: dict = field(default_factory=dict)
@@ -151,7 +151,7 @@ def load_config() -> AppConfig:
         if isinstance(raw.get("window_height"), (int, float)):
             cfg.window_height = max(240, int(raw["window_height"]))
         if isinstance(raw.get("windows_per_row"), (int, float)):
-            cfg.windows_per_row = max(1, min(10, int(raw["windows_per_row"])))
+            cfg.windows_per_row = max(1, min(20, int(raw["windows_per_row"])))
         if isinstance(raw.get("auto_trim_ram"), bool):
             cfg.auto_trim_ram = raw["auto_trim_ram"]
         if isinstance(raw.get("auto_minimize_windows"), bool):
@@ -164,7 +164,7 @@ def load_config() -> AppConfig:
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
         if isinstance(raw.get("license_key"), str):
             cfg.license_key = raw["license_key"].strip().upper()
-        if isinstance(raw.get("license_api_url"), str):
+        if isinstance(raw.get("license_api_url"), str) and raw["license_api_url"].strip():
             cfg.license_api_url = raw["license_api_url"].strip().rstrip("/")
         if isinstance(raw.get("username_userids"), dict):
             uid_counts: dict = {}
