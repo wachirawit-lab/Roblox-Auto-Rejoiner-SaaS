@@ -73,6 +73,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       await db.update("licenses", `id=eq.${encodeURIComponent(existingLic[0].id)}`, {
         expires_at: new Date(base + addMs).toISOString(),
         status: "active",
+        is_trial: false,
       });
       licenseId = existingLic[0].id;
     } else {
@@ -81,6 +82,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
         license_key: generateLicenseKey("RAMX"),
         expires_at: new Date(Date.now() + addMs).toISOString(),
         status: "active",
+        is_trial: false,
       });
       licenseId = created[0].id;
     }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { CheckCircle2, QrCode, Upload } from "lucide-react";
+import { CheckCircle2, Gift, QrCode, Upload } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { generatePromptPayPayload } from "../lib/promptpay";
 import type { RouteName } from "../components/Navbar";
@@ -24,6 +24,8 @@ interface PendingOrder {
 
 export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [trialEligible, setTrialEligible] = useState(false);
+  const [claimingTrial, setClaimingTrial] = useState(false);
   const [order, setOrder] = useState<PendingOrder | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [slipFile, setSlipFile] = useState<File | null>(null);
@@ -33,10 +35,32 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
   const [success, setSuccess] = useState<{ message: string; license_key: string; expires_at: string } | null>(null);
 
   useEffect(() => {
-    apiFetch<{ plans: Plan[] }>("/api/license/me")
-      .then((res) => setPlans(res.plans || []))
+    apiFetch<{ plans: Plan[]; trial_eligible: boolean }>("/api/license/me")
+      .then((res) => {
+        setPlans(res.plans || []);
+        setTrialEligible(Boolean(res.trial_eligible));
+      })
       .catch((e) => setError((e as Error).message));
   }, []);
+
+  async function handleClaimTrial() {
+    setClaimingTrial(true);
+    setError("");
+    setSuccess(null);
+    setOrder(null);
+    try {
+      const res = await apiFetch<{ message: string; license_key: string; expires_at: string }>(
+        "/api/license/claim-trial",
+        { method: "POST" }
+      );
+      setTrialEligible(false);
+      setSuccess(res);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setClaimingTrial(false);
+    }
+  }
 
   async function selectPlan(planId: string) {
     setLoading(true);
@@ -73,6 +97,7 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
         { method: "POST", body: fd }
       );
       setSuccess(res);
+      setTrialEligible(false);
       setOrder(null);
     } catch (err) {
       setError((err as Error).message);
@@ -82,11 +107,11 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-8">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
       <div>
-        <h1 className="text-2xl font-bold text-white">เติมวันใช้งาน (PromptPay อัตโนมัติ)</h1>
+        <h1 className="text-2xl font-bold text-white">เลือกแพ็กเกจ & เติมวันใช้งาน</h1>
         <p className="text-sm text-slate-400">
-          เลือกแพ็กเกจ → สแกนจ่าย QR PromptPay → อัปโหลดสลิป (ตรวจสอบอัตโนมัติผ่าน SlipOK)
+          ทดลองใช้งานฟรี 7 วัน (1 บัญชี / 1 ครั้ง) หรือเลือกแพ็กเกจจ่ายผ่าน PromptPay ตรวจสลิปอัตโนมัติ (1 คีย์ / 1 เครื่องเท่านั้น)
         </p>
       </div>
 
@@ -102,10 +127,13 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
             <CheckCircle2 className="h-6 w-6" /> {success.message}
           </div>
           <div className="mt-3 text-sm text-slate-200">
-            License Key: <code className="rounded bg-slate-900 px-2 py-1 font-bold text-cyan-300">{success.license_key}</code>
+            License Key:{" "}
+            <code className="rounded bg-slate-900 px-2 py-1 font-bold text-cyan-300">
+              {success.license_key}
+            </code>
           </div>
           <div className="mt-1 text-xs text-slate-400">
-            วันหมดอายุใหม่: {new Date(success.expires_at).toLocaleString("th-TH")}
+            วันหมดอายุ: {new Date(success.expires_at).toLocaleString("th-TH")}
           </div>
           <button
             onClick={() => navigate("dashboard")}
@@ -116,24 +144,73 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
         </div>
       )}
 
-      {/* Step 1: Plan Selector */}
-      <div className="grid gap-4 md:grid-cols-3">
+      {/* Step 1: 4 Cards (Free 7-Day Trial + 3 Paid Plans) */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Free 7-Day Trial Card */}
+        <button
+          disabled={!trialEligible || claimingTrial}
+          onClick={handleClaimTrial}
+          className={`flex flex-col justify-between rounded-2xl border p-5 text-left transition ${
+            trialEligible
+              ? "border-emerald-500/60 bg-gradient-to-b from-emerald-950/35 to-[#151922] hover:border-emerald-400 cursor-pointer"
+              : "border-slate-800 bg-[#151922]/60 opacity-60 cursor-not-allowed"
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-sm font-bold text-emerald-300">
+                <Gift className="h-4 w-4" /> ทดลองใช้งานฟรี 7 วัน
+              </span>
+            </div>
+            <div className="mt-2 text-2xl font-extrabold text-emerald-400">
+              ฟรี <span className="text-xs font-normal text-slate-400">/ 7 วัน</span>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-400">
+              1 คีย์ ใช้ได้ 1 เครื่อง • ไม่ต้องโอนเงิน (จำกัด 1 บัญชี / 1 ครั้ง)
+            </p>
+          </div>
+          <div className="mt-4">
+            <span
+              className={`inline-block w-full rounded-lg py-1.5 text-center text-xs font-bold ${
+                trialEligible
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-800 text-slate-400"
+              }`}
+            >
+              {claimingTrial
+                ? "กำลังสร้างคีย์..."
+                : trialEligible
+                  ? "กดรับสิทธิ์ฟรี 7 วัน"
+                  : "ใช้สิทธิ์ทดลองฟรีแล้ว"}
+            </span>
+          </div>
+        </button>
+
+        {/* Paid Plans */}
         {plans.map((p) => (
           <button
             key={p.id}
             disabled={loading}
             onClick={() => selectPlan(p.id)}
-            className={`rounded-2xl border p-5 text-left transition cursor-pointer ${
+            className={`flex flex-col justify-between rounded-2xl border p-5 text-left transition cursor-pointer ${
               order?.plan_name === p.name
                 ? "border-blue-500 bg-blue-950/30"
                 : "border-slate-800 bg-[#151922] hover:border-slate-700"
             }`}
           >
-            <div className="text-sm font-bold text-white">{p.name}</div>
-            <div className="mt-2 text-2xl font-extrabold text-cyan-300">
-              {p.price_thb} <span className="text-xs font-normal text-slate-400">บาท / {p.duration_days} วัน</span>
+            <div>
+              <div className="text-sm font-bold text-white">{p.name}</div>
+              <div className="mt-2 text-2xl font-extrabold text-cyan-300">
+                {p.price_thb}{" "}
+                <span className="text-xs font-normal text-slate-400">บาท / {p.duration_days} วัน</span>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-400">{p.description}</p>
             </div>
-            <p className="mt-1.5 text-xs text-slate-400">{p.description}</p>
+            <div className="mt-4">
+              <span className="inline-block w-full rounded-lg bg-slate-800 py-1.5 text-center text-xs font-semibold text-slate-200">
+                เลือกแพ็กเกจนี้
+              </span>
+            </div>
           </button>
         ))}
       </div>

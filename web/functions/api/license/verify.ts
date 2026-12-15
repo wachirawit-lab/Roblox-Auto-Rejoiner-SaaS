@@ -9,6 +9,7 @@ interface LicenseRow {
   hwid: string | null;
   expires_at: string;
   status: string;
+  is_trial: boolean;
 }
 
 interface ReleaseRow {
@@ -38,7 +39,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const db = new SupabaseAdmin(env);
     const rows = await db.select<LicenseRow>(
       "licenses",
-      `license_key=eq.${encodeURIComponent(licenseKey)}&select=id,user_id,license_key,hwid,expires_at,status`
+      `license_key=eq.${encodeURIComponent(licenseKey)}&select=id,user_id,license_key,hwid,expires_at,status,is_trial`
     );
 
     if (!rows.length) {
@@ -69,6 +70,28 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         403,
         { hwid_mismatch: true }
       );
+    }
+
+    // Strict Anti-Trial-Abuse Lock: 1 Physical PC (HWID) can ONLY EVER use 1 Free Trial
+    if (lic.is_trial) {
+      const usedTrial = await db.select<{ hwid: string; license_key: string }>(
+        "used_trial_hwids",
+        `hwid=eq.${encodeURIComponent(boundHwid)}&select=hwid,license_key&limit=1`
+      );
+      if (usedTrial.length && usedTrial[0].license_key !== lic.license_key) {
+        return errorResponse(
+          "เครื่องนี้ (HWID) เคยใช้สิทธิ์ทดลองใช้งานฟรี 7 วันไปแล้ว — ไม่สามารถสมัครไอดีใหม่เพื่อทดลองฟรีซ้ำบนเครื่องเดิมได้ กรุณาเติมแพ็กเกจบนหน้าเว็บ",
+          403,
+          { trial_already_used: true }
+        );
+      }
+      if (!usedTrial.length) {
+        await db.insert("used_trial_hwids", {
+          hwid: boundHwid,
+          user_id: lic.user_id,
+          license_key: lic.license_key,
+        });
+      }
     }
 
     await db.update("licenses", `id=eq.${encodeURIComponent(lic.id)}`, {

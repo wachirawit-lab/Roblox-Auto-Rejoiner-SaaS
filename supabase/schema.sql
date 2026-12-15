@@ -36,6 +36,8 @@ create table if not exists public.licenses (
     hwid text,
     expires_at timestamptz not null,
     status text not null default 'active' check (status in ('active', 'suspended', 'expired')),
+    is_trial boolean not null default false,
+    claim_ip text,
     hwid_reset_count integer not null default 0,
     last_hwid_reset_at timestamptz,
     last_seen_at timestamptz,
@@ -43,6 +45,14 @@ create table if not exists public.licenses (
     note text not null default '',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
+);
+
+-- Permanent lock of Machine HWIDs that have already consumed a Free Trial
+create table if not exists public.used_trial_hwids (
+    hwid text primary key,
+    user_id uuid references public.profiles(id) on delete set null,
+    license_key text not null,
+    created_at timestamptz not null default now()
 );
 
 create index if not exists idx_licenses_user_id on public.licenses(user_id);
@@ -87,8 +97,6 @@ returns trigger
 language plpgsql
 security definer set search_path = public
 as $$
-declare
-    v_key text;
 begin
     insert into public.profiles (id, email, display_name, role)
     values (
@@ -98,15 +106,6 @@ begin
         'user'
     )
     on conflict (id) do nothing;
-
-    -- Auto-grant 1-time 7-day Free Trial license (1 key = 1 device)
-    v_key := 'RAMX-' || upper(substr(encode(gen_random_bytes(2), 'hex'), 1, 4))
-             || '-' || upper(substr(encode(gen_random_bytes(2), 'hex'), 1, 4))
-             || '-' || upper(substr(encode(gen_random_bytes(2), 'hex'), 1, 4));
-    insert into public.licenses (user_id, license_key, expires_at, status, note)
-    values (new.id, v_key, now() + interval '7 days', 'active', 'Free Trial 7 วัน')
-    on conflict do nothing;
-
     return new;
 end;
 $$;
@@ -139,6 +138,7 @@ create trigger trg_licenses_updated_at
 alter table public.profiles enable row level security;
 alter table public.plans enable row level security;
 alter table public.licenses enable row level security;
+alter table public.used_trial_hwids enable row level security;
 alter table public.payments enable row level security;
 alter table public.app_releases enable row level security;
 

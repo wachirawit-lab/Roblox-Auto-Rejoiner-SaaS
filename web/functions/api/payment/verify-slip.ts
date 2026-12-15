@@ -187,6 +187,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         {
           expires_at: newExpiry,
           status: "active",
+          is_trial: false,
         }
       );
       activeLicense = updated[0];
@@ -197,6 +198,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         license_key: generateLicenseKey("RAMX"),
         expires_at: newExpiry,
         status: "active",
+        is_trial: false,
       });
       activeLicense = created[0];
     }

@@ -113,7 +113,41 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           </p>
         </div>
 
-        <div className="mt-7 grid gap-5 md:grid-cols-3">
+        <div className="mt-7 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Free 7-Day Trial Card */}
+          <div className="flex flex-col justify-between rounded-2xl border border-emerald-500/50 bg-gradient-to-b from-emerald-950/30 to-[#151922] p-6">
+            <div>
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-emerald-300">ทดลองใช้งานฟรี</h3>
+                <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                  ฟรี
+                </span>
+              </div>
+              <div className="mt-4 flex items-baseline gap-1">
+                <span className="text-3xl font-extrabold text-emerald-400">0</span>
+                <span className="text-sm text-slate-400">บาท / 7 วัน</span>
+              </div>
+              <p className="mt-2 text-sm text-slate-400">ลองใช้งานครบทุกฟีเจอร์ได้ฟรีทันที 7 วันเต็ม</p>
+              <ul className="mt-4 space-y-2 text-xs text-slate-300">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" /> 1 คีย์ ใช้ได้ 1 เครื่องเท่านั้น (ล็อก HWID)
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" /> จำกัด 1 บัญชี / 1 สิทธิ์
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" /> ไม่ต้องโอนเงินก่อน
+                </li>
+              </ul>
+            </div>
+            <button
+              onClick={() => navigate(isLoggedIn ? "topup" : "register")}
+              className="mt-6 w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500 cursor-pointer"
+            >
+              รับสิทธิ์ทดลองฟรี 7 วัน
+            </button>
+          </div>
+
           {(plans.length
             ? plans
             : [
