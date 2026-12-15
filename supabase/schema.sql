@@ -87,6 +87,8 @@ returns trigger
 language plpgsql
 security definer set search_path = public
 as $$
+declare
+    v_key text;
 begin
     insert into public.profiles (id, email, display_name, role)
     values (
@@ -96,6 +98,15 @@ begin
         'user'
     )
     on conflict (id) do nothing;
+
+    -- Auto-grant 1-time 7-day Free Trial license (1 key = 1 device)
+    v_key := 'RAMX-' || upper(substr(encode(gen_random_bytes(2), 'hex'), 1, 4))
+             || '-' || upper(substr(encode(gen_random_bytes(2), 'hex'), 1, 4))
+             || '-' || upper(substr(encode(gen_random_bytes(2), 'hex'), 1, 4));
+    insert into public.licenses (user_id, license_key, expires_at, status, note)
+    values (new.id, v_key, now() + interval '7 days', 'active', 'Free Trial 7 วัน')
+    on conflict do nothing;
+
     return new;
 end;
 $$;
@@ -166,9 +177,9 @@ create policy "releases_select_all"
 -- ============================================================================
 insert into public.plans (name, description, duration_days, price_thb, max_devices, sort_order, is_active)
 select * from (values
-    ('แพ็กเกจทดลอง 7 วัน', 'เหมาะสำหรับทดลองฟาร์ม 10-16 จอ + แจ้งเตือน Telegram', 7, 49, 1, 1, true),
-    ('แพ็กเกจรายเดือน (30 วัน)', 'คุ้มสุดยอดนิยม ครบทุกฟีเจอร์ + อัปเดตอัตโนมัติตลอดเดือน', 30, 149, 1, 2, true),
-    ('แพ็กเกจ 3 เดือน (90 วัน)', 'ประหยัดกว่าเดิม สายฟาร์มยาว 24 ชม.', 90, 399, 1, 3, true)
+    ('แพ็กเกจ 30 วัน', '1 คีย์ ใช้ได้ 1 เครื่อง • ครบทุกฟีเจอร์ + อัปเดตฟรี', 30, 49, 1, 1, true),
+    ('แพ็กเกจ 90 วัน', '1 คีย์ ใช้ได้ 1 เครื่อง • สุดคุ้ม ประหยัดกว่าเดิม', 90, 99, 1, 2, true),
+    ('แพ็กเกจ 365 วัน (รายปี)', '1 คีย์ ใช้ได้ 1 เครื่อง • สายฟาร์มยาว 1 ปีเต็ม คุ้มที่สุด', 365, 149, 1, 3, true)
 ) as v(name, description, duration_days, price_thb, max_devices, sort_order, is_active)
 where not exists (select 1 from public.plans);
 

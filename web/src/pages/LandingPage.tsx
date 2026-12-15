@@ -57,8 +57,8 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
     <div className="mx-auto max-w-6xl px-4 py-12">
       {/* Hero */}
       <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#161b26] via-[#131722] to-[#0f131c] p-8 text-center sm:p-14">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-blue-500/10 px-3.5 py-1 text-xs font-semibold text-blue-300">
-          Auto-Updater ผ่าน GitHub Releases • รองรับ Windows 10 / 11
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
+          🎁 สมัครสมาชิกวันนี้ ทดลองใช้งานฟรี 7 วันทันที! • รองรับ Windows 10 / 11
         </span>
         <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
           ระบบฟาร์ม Roblox หลายจออัตโนมัติ
@@ -76,7 +76,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
             onClick={() => navigate(isLoggedIn ? "topup" : "register")}
             className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-500 cursor-pointer"
           >
-            {isLoggedIn ? "เติมวันใช้งานทันที" : "สมัครสมาชิก & เริ่มใช้งาน"}
+            {isLoggedIn ? "เติมวันใช้งานทันที" : "สมัครรับสิทธิ์ทดลองฟรี 7 วัน"}
           </button>
           <button
             onClick={() => navigate(isLoggedIn ? "dashboard" : "login")}
@@ -109,7 +109,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
         <div className="text-center">
           <h2 className="text-2xl font-bold text-white">แพ็กเกจสมาชิก</h2>
           <p className="mt-1 text-sm text-slate-400">
-            ชำระเงินผ่าน PromptPay พร้อมตรวจสลิปอัตโนมัติ เปิดใช้งานทันทีตลอด 24 ชม.
+            ทดลองใช้งานฟรี 7 วันทันทีเมื่อสมัคร • เติมวันเพิ่มผ่าน PromptPay อัตโนมัติ 24 ชม. (1 คีย์ / 1 เครื่องเท่านั้น)
           </p>
         </div>
 
@@ -117,15 +117,15 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           {(plans.length
             ? plans
             : [
-                { id: "1", name: "แพ็กเกจทดลอง 7 วัน", description: "ทดลองเปิดหลายจอครบทุกฟีเจอร์", duration_days: 7, price_thb: 49 },
-                { id: "2", name: "แพ็กเกจรายเดือน (30 วัน)", description: "คุ้มสุดยอดนิยม อัปเดตฟรีตลอดเดือน", duration_days: 30, price_thb: 149 },
-                { id: "3", name: "แพ็กเกจ 3 เดือน (90 วัน)", description: "ประหยัดกว่าเดิมสำหรับสายฟาร์มยาว", duration_days: 90, price_thb: 399 },
+                { id: "1", name: "แพ็กเกจ 30 วัน", description: "1 คีย์ ใช้ได้ 1 เครื่อง • ครบทุกฟีเจอร์ + อัปเดตฟรี", duration_days: 30, price_thb: 49 },
+                { id: "2", name: "แพ็กเกจ 90 วัน", description: "1 คีย์ ใช้ได้ 1 เครื่อง • สุดคุ้ม ประหยัดกว่าเดิม", duration_days: 90, price_thb: 99 },
+                { id: "3", name: "แพ็กเกจ 365 วัน (รายปี)", description: "1 คีย์ ใช้ได้ 1 เครื่อง • สายฟาร์มยาว 1 ปีเต็ม คุ้มที่สุด", duration_days: 365, price_thb: 149 },
               ]
           ).map((plan, idx) => (
             <div
               key={plan.id}
               className={`flex flex-col justify-between rounded-2xl border p-6 ${
-                idx === 1
+                idx === 2
                   ? "border-blue-500/60 bg-gradient-to-b from-blue-950/30 to-[#151922] shadow-xl shadow-blue-900/15"
                   : "border-slate-800 bg-[#151922]"
               }`}
@@ -133,9 +133,9 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
               <div>
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-white">{plan.name}</h3>
-                  {idx === 1 && (
+                  {idx === 2 && (
                     <span className="rounded-full bg-blue-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                      ยอดนิยม
+                      คุ้มที่สุด
                     </span>
                   )}
                 </div>
@@ -146,20 +146,20 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
                 <p className="mt-2 text-sm text-slate-400">{plan.description}</p>
                 <ul className="mt-4 space-y-2 text-xs text-slate-300">
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" /> ไม่จำกัดจำนวนจอ Roblox
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" /> 1 คีย์ ใช้ได้ 1 เครื่องเท่านั้น (ล็อก HWID)
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" /> ไม่จำกัดจำนวนจอ Roblox ในเครื่องเดียว
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="h-4 w-4 text-emerald-400" /> Auto-Update เวอร์ชันใหม่อัตโนมัติ
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" /> รีเซ็ตเครื่อง (HWID) ได้เองบนหน้าเว็บ
                   </li>
                 </ul>
               </div>
               <button
                 onClick={() => navigate(isLoggedIn ? "topup" : "register")}
                 className={`mt-6 w-full rounded-xl py-2.5 text-sm font-bold transition cursor-pointer ${
-                  idx === 1
+                  idx === 2
                     ? "bg-blue-600 text-white hover:bg-blue-500"
                     : "bg-slate-800 text-slate-200 hover:bg-slate-700"
                 }`}
