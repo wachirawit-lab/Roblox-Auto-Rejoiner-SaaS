@@ -2160,20 +2160,31 @@ class RobloxRejoinerApp:
                     newer = is_newer_version(rel.version)
                     if newer:
                         self._highlight_update_button(rel.version)
-                        lbl_ver.configure(text=f"🆕 พบเวอร์ชันใหม่ v{rel.version} พร้อมอัปเดต!", fg=ACCENT_GREEN_HOVER)
-                        btn_install.configure(state="normal", text=f"ดาวน์โหลด & อัปเดตเป็น v{rel.version} ทันที")
+                        lbl_ver.configure(
+                            text=f"🆕 พบเวอร์ชันใหม่ v{rel.version} พร้อมอัปเดต! (ปัจจุบัน v{APP_VERSION})",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                        btn_install.configure(
+                            state="normal",
+                            bg=ACCENT_GREEN,
+                            text=f"ดาวน์โหลด & อัปเดตเป็น v{rel.version} ทันที",
+                        )
                         lbl_progress.configure(
                             text="กดปุ่มด้านล่าง ระบบจะดาวน์โหลด ปิดโปรแกรมเดิม ติดตั้ง และเปิดใหม่ให้อัตโนมัติ",
                             fg=ACCENT_GREEN_HOVER,
                         )
                     else:
                         lbl_ver.configure(
-                            text=f"✅ เวอร์ชันล่าสุดบนเซิร์ฟเวอร์คือ v{rel.version} (ติดตั้งซ้ำ/รีเฟรชอัปเดตได้)",
-                            fg=ACCENT_BLUE_HOVER,
+                            text=f"✅ คุณกำลังใช้งานเวอร์ชันล่าสุดแล้ว (v{APP_VERSION})",
+                            fg=ACCENT_GREEN_HOVER,
                         )
-                        btn_install.configure(state="normal", text=f"ดาวน์โหลด & ติดตั้ง v{rel.version} ล่าสุดทันที")
+                        btn_install.configure(
+                            state="disabled",
+                            bg=BG_INPUT,
+                            text="เป็นเวอร์ชันล่าสุดแล้ว",
+                        )
                         lbl_progress.configure(
-                            text="หากมีการอัปเดตแพตช์ย่อยในเวอร์ชันเดิม สามารถกดติดตั้งทับอัตโนมัติได้ทันที",
+                            text=f"เวอร์ชันบนเซิร์ฟเวอร์คือ v{rel.version} — โปรแกรมของคุณเป็นเวอร์ชันปัจจุบันเรียบร้อยแล้ว",
                             fg=FG_MUTED,
                         )
                     lbl_log.configure(text=rel.changelog or "อัปเดตปรับปรุงความเสถียรและแก้ไขบั๊กล่าสุด")
