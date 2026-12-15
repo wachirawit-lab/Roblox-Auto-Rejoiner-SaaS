@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { CheckCircle2 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
 
 interface AuthPageProps {
   mode: "login" | "register";
   navigate: (r: RouteName) => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void> | void;
 }
 
 export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
@@ -14,36 +15,51 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
   const [displayName, setDisplayName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
+  const [pendingConfirmEmail, setPendingConfirmEmail] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setInfo("");
+    setPendingConfirmEmail(null);
     setLoading(true);
     try {
+      const cleanEmail = email.trim();
       if (mode === "register") {
         const { data, error: err } = await supabase.auth.signUp({
-          email: email.trim(),
+          email: cleanEmail,
           password,
           options: {
-            data: { display_name: displayName.trim() || email.split("@")[0] },
+            data: { display_name: displayName.trim() || cleanEmail.split("@")[0] },
           },
         });
         if (err) throw err;
+
+        // If session returned immediately, or try immediate signIn when Confirm Email is OFF
         if (data.session) {
-          onSuccess();
+          await onSuccess();
           navigate("dashboard");
-        } else {
-          setInfo("สมัครสมาชิกสำเร็จ! กรุณาเช็คอีเมลเพื่อยืนยันบัญชี หรือลองเข้าสู่ระบบ");
+          return;
         }
+
+        const signIn = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (!signIn.error && signIn.data.session) {
+          await onSuccess();
+          navigate("dashboard");
+          return;
+        }
+
+        // Supabase still requires email confirmation -> hide signup form cleanly
+        setPendingConfirmEmail(cleanEmail);
       } else {
         const { error: err } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
+          email: cleanEmail,
           password,
         });
         if (err) throw err;
-        onSuccess();
+        await onSuccess();
         navigate("dashboard");
       }
     } catch (err) {
@@ -51,6 +67,32 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
     } finally {
       setLoading(false);
     }
+  }
+
+  if (pendingConfirmEmail) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-14">
+        <div className="rounded-2xl border border-emerald-500/40 bg-[#151922] p-7 text-center shadow-2xl">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+            <CheckCircle2 className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-xl font-bold text-white">สมัครสมาชิกสำเร็จ!</h1>
+          <p className="mt-2 text-sm text-slate-300">
+            ระบบได้ส่งลิงก์ยืนยันไปยัง <strong className="text-cyan-300">{pendingConfirmEmail}</strong> แล้ว
+            กรุณากดยืนยันในอีเมลแล้วเข้าสู่ระบบได้เลยครับ
+          </p>
+          <button
+            onClick={() => {
+              setPendingConfirmEmail(null);
+              navigate("login");
+            }}
+            className="mt-6 w-full rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white transition hover:bg-blue-500 cursor-pointer"
+          >
+            ไปหน้าเข้าสู่ระบบ
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -68,11 +110,6 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
         {error && (
           <div className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300">
             {error}
-          </div>
-        )}
-        {info && (
-          <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-300">
-            {info}
           </div>
         )}
 
