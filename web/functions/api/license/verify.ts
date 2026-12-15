@@ -110,6 +110,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const hmacSecret = getCfg(env).hmacSecret;
     const signature = hmacSecret ? await hmacSha256Hex(hmacSecret, sigPayload) : "";
 
+    const origin = new URL(request.url).origin;
     return jsonResponse({
       ok: true,
       license_key: lic.license_key,
@@ -117,7 +118,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       days_left: Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24))),
       server_time: serverTime,
       signature,
-      latest_release: normalizeRelease(releases[0]),
+      latest_release: normalizeRelease(releases[0], origin),
     });
   } catch (err) {
     return errorResponse(`เกิดข้อผิดพลาดในการตรวจสอบ License: ${(err as Error).message}`, 500);

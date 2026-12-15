@@ -199,7 +199,7 @@ where not exists (select 1 from public.plans);
 insert into public.app_releases (version, download_url, changelog, is_mandatory)
 values (
     '1.0.0',
-    'https://github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/latest/download/RobloxAutoRejoiner_Setup_v1.0.0.exe',
+    '/downloads/RobloxAutoRejoiner_Setup_v1.0.0.exe',
     'เวอร์ชัน 1.0.0: โหมด 100 จอ, ตรวจจับสถานะ Roblox อัตโนมัติ, ใส่ License Key & เช็ควันหมดอายุ, คำนวณจอสูงสุด, แจ้งเตือน Telegram, Browse โฟลเดอร์ RAM',
     false
 )

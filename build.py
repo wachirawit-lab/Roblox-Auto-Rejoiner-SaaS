@@ -96,7 +96,13 @@ def main() -> int:
     subprocess.check_call([str(iscc), str(ISS_FILE)], cwd=str(ROOT))
     installers = sorted(OUTPUT_DIR.glob("RobloxAutoRejoiner_Setup_*.exe"))
     if installers:
-        print(f"[OK] Built Windows Installer: {installers[-1]} ({installers[-1].stat().st_size / (1024*1024):.2f} MB)")
+        latest = installers[-1]
+        print(f"[OK] Built Windows Installer: {latest} ({latest.stat().st_size / (1024*1024):.2f} MB)")
+        web_dl_dir = ROOT / "web" / "public" / "downloads"
+        web_dl_dir.mkdir(parents=True, exist_ok=True)
+        dest = web_dl_dir / latest.name
+        shutil.copy2(latest, dest)
+        print(f"[OK] Synced installer to web CDN folder: {dest}")
     return 0
 
 

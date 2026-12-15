@@ -26,6 +26,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       ),
     ]);
 
+    const origin = new URL(request.url).origin;
     return jsonResponse({
       ok: true,
       profile: user,
@@ -33,7 +34,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       trial_eligible: licenses.length === 0,
       payments,
       plans,
-      latest_release: normalizeRelease(releases[0] as { version?: string; download_url?: string } | undefined),
+      latest_release: normalizeRelease(
+        releases[0] as { version?: string; download_url?: string } | undefined,
+        origin
+      ),
       hwid_cooldown_days: getCfg(env).hwidDays,
     });
   } catch (err) {

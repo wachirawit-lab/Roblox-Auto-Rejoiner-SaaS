@@ -50,20 +50,25 @@ export interface AuthUser {
   is_banned: boolean;
 }
 
-export const DEFAULT_SETUP_DOWNLOAD_URL =
-  "https://github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/latest/download/RobloxAutoRejoiner_Setup_v1.0.0.exe";
+export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.0.0.exe";
 
 export function normalizeRelease<T extends { version?: string; download_url?: string }>(
-  rel: T | null | undefined
+  rel: T | null | undefined,
+  origin = ""
 ): T | null {
   if (!rel) return null;
   const raw = (rel.download_url || "").trim();
-  const isPlaceholder = !raw || raw.includes("YOUR_GITHUB_USER") || raw.includes("YOUR_REPO");
-  if (!isPlaceholder) return rel;
+  const useLocalAsset =
+    !raw ||
+    raw.includes("YOUR_GITHUB_USER") ||
+    raw.includes("YOUR_REPO") ||
+    raw.includes("github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/");
+  if (!useLocalAsset) return rel;
   const ver = (rel.version || "1.0.0").trim().replace(/^v/i, "");
+  const cleanOrigin = origin.replace(/\/+$/, "");
   return {
     ...rel,
-    download_url: `https://github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/latest/download/RobloxAutoRejoiner_Setup_v${ver}.exe`,
+    download_url: `${cleanOrigin}/downloads/RobloxAutoRejoiner_Setup_v${ver}.exe`,
   };
 }
 

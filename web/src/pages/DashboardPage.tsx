@@ -194,8 +194,7 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName) => void }
             {data?.latest_release?.download_url && (
               <a
                 href={data.latest_release.download_url}
-                target="_blank"
-                rel="noreferrer"
+                download
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500"
               >
                 <Download className="h-4 w-4" /> ดาวน์โหลดตัวติดตั้ง Setup.exe
