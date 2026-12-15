@@ -25,7 +25,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
       title: "ติดตั้ง Roblox Account Manager (RAM) และ Roblox Auto Rejoiner",
       items: [
         "ดาวน์โหลดและแตกไฟล์ Roblox Account Manager (RAM) ไว้ในโฟลเดอร์ที่ต้องการ เช่น D:\\Roblox.Account.Manager",
-        "เข้าสู่ระบบสมาชิก แล้วไปที่หน้า แดชบอร์ด เพื่อดาวน์โหลดตัวติดตั้ง RobloxAutoRejoiner_Setup_v1.0.0.exe",
+        "เข้าสู่ระบบสมาชิก แล้วไปที่หน้า แดชบอร์ด เพื่อดาวน์โหลดตัวติดตั้ง RobloxAutoRejoiner_Setup_v1.0.1.exe",
         "หาก Windows ขึ้นหน้าต่างสีฟ้า \"Windows protected your PC\" ให้กด More info → Run anyway เพื่อติดตั้งตามปกติ",
       ],
       action: (

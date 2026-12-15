@@ -832,6 +832,69 @@ class RAMController:
                 j_ok = self._get_window_text(ed_j).strip() == j_val
         return p_ok, j_ok
 
+    @staticmethod
+    def sync_ram_settings_ini(
+        ram_folder: str = "",
+        place_id: str = "",
+        follow_user: str = "",
+        disable_shuffle: bool = False,
+    ) -> bool:
+        """Persist SavedPlaceId, SavedFollowUser, and ShuffleJobId=false directly into RAMSettings.ini."""
+        exe = resolve_ram_exe(ram_folder)
+        folder = exe.parent if exe else (Path(ram_folder) if ram_folder else None)
+        if not folder or not folder.is_dir():
+            return False
+        ini_path = folder / "RAMSettings.ini"
+        if not ini_path.is_file():
+            return False
+
+        updates: dict[str, str] = {}
+        if place_id.strip():
+            updates["SavedPlaceId"] = place_id.strip()
+        if follow_user.strip():
+            updates["SavedFollowUser"] = follow_user.strip()
+        if disable_shuffle:
+            updates["ShuffleJobId"] = "false"
+        if not updates:
+            return False
+
+        try:
+            lines = ini_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            seen = set()
+            new_lines = []
+            for ln in lines:
+                stripped = ln.strip()
+                matched_key = None
+                for k in updates:
+                    if stripped.lower().startswith(k.lower() + "="):
+                        matched_key = k
+                        break
+                if matched_key:
+                    new_lines.append(f"{matched_key}={updates[matched_key]}")
+                    seen.add(matched_key)
+                else:
+                    new_lines.append(ln)
+
+            # Insert any missing keys inside [General]
+            missing = [f"{k}={v}" for k, v in updates.items() if k not in seen]
+            if missing:
+                inserted = False
+                final_lines = []
+                for ln in new_lines:
+                    final_lines.append(ln)
+                    if not inserted and ln.strip().lower() == "[general]":
+                        final_lines.extend(missing)
+                        inserted = True
+                if not inserted:
+                    final_lines.append("[General]")
+                    final_lines.extend(missing)
+                new_lines = final_lines
+
+            ini_path.write_text("\r\n".join(new_lines) + "\r\n", encoding="utf-8")
+            return True
+        except Exception:
+            return False
+
     def set_follow_username(self, target_username: str) -> bool:
         """Populate RAM's 'Username' textbox next to the Follow button."""
         target = (target_username or "").strip()

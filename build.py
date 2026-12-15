@@ -100,6 +100,9 @@ def main() -> int:
         print(f"[OK] Built Windows Installer: {latest} ({latest.stat().st_size / (1024*1024):.2f} MB)")
         web_dl_dir = ROOT / "web" / "public" / "downloads"
         web_dl_dir.mkdir(parents=True, exist_ok=True)
+        for old_file in web_dl_dir.glob("RobloxAutoRejoiner_Setup_*.exe"):
+            if old_file.name != latest.name:
+                old_file.unlink(missing_ok=True)
         dest = web_dl_dir / latest.name
         shutil.copy2(latest, dest)
         print(f"[OK] Synced installer to web CDN folder: {dest}")

@@ -241,6 +241,11 @@ class RobloxRejoinerApp:
             w = event.widget
             if not isinstance(w, tk.Entry) or str(w.cget("state")) == "disabled":
                 return None
+            # When keyboard is English, Tkinter's built-in Entry bindings already handle Ctrl+V/C/X/A.
+            # Only intercept when keyboard layout is non-English (e.g. Thai) to prevent double-paste!
+            ks = (getattr(event, "keysym", "") or "").lower()
+            if ks in ("v", "c", "x", "a"):
+                return None
             kc = getattr(event, "keycode", 0)
             if kc == 86:  # Ctrl+V (Paste)
                 _paste_into_entry(w)
@@ -705,7 +710,7 @@ class RobloxRejoinerApp:
             font=("Segoe UI", 9),
         )
         self.cmb_main_account.pack(side="left", padx=(0, 6))
-        self.cmb_main_account.bind("<<ComboboxSelected>>", lambda _e: self._save_current_config())
+        self.cmb_main_account.bind("<<ComboboxSelected>>", lambda _e: self._on_place_job_changed())
         tk.Label(
             main_acc_row,
             text="(เข้าเกมก่อน ตัวอื่นกด Follow ตาม)",
@@ -1368,24 +1373,46 @@ class RobloxRejoinerApp:
         self._save_current_config()
         p_id = self.var_ram_place_id.get().strip()
         j_id = self.var_ram_job_id.get().strip()
-        if (p_id or j_id) and self.controller.get_status().connected:
-            self.controller.set_place_and_job_id(place_id=p_id, job_id=j_id)
+        main_u = self.var_main_account.get().strip()
+        # Sync directly into RAMSettings.ini (SavedPlaceId, SavedFollowUser, ShuffleJobId=false)
+        self.controller.sync_ram_settings_ini(
+            ram_folder=self.var_ram_folder.get().strip(),
+            place_id=p_id,
+            follow_user=main_u,
+            disable_shuffle=bool(j_id),
+        )
+        if self.controller.get_status().connected:
+            if p_id or j_id:
+                self.controller.set_place_and_job_id(place_id=p_id, job_id=j_id)
+            if main_u:
+                self.controller.set_follow_username(main_u)
 
     def _apply_place_job_to_ram_now(self) -> None:
         self._save_current_config()
         p_id = self.var_ram_place_id.get().strip()
         j_id = self.var_ram_job_id.get().strip()
-        if not p_id and not j_id:
+        main_u = self.var_main_account.get().strip()
+        if not p_id and not j_id and not main_u:
             self.log("ยังไม่ได้กรอก Place ID หรือ Job ID / VIP Link", "warn")
             return
+        ini_ok = self.controller.sync_ram_settings_ini(
+            ram_folder=self.var_ram_folder.get().strip(),
+            place_id=p_id,
+            follow_user=main_u,
+            disable_shuffle=bool(j_id),
+        )
         p_ok, j_ok = self.controller.set_place_and_job_id(place_id=p_id, job_id=j_id)
-        if p_ok or j_ok:
+        if main_u:
+            self.controller.set_follow_username(main_u)
+        if p_ok or j_ok or ini_ok:
             parts = []
-            if p_ok:
+            if p_ok or p_id:
                 parts.append(f"Place ID={p_id}")
-            if j_ok:
+            if j_ok or j_id:
                 parts.append("Job ID/VIP Link")
-            self.log(f"💾 บันทึกและเติม {', '.join(parts)} ลงใน RAM เรียบร้อยแล้ว (เปิด RAM ใหม่จะเติมให้อัตโนมัติ)", "success")
+            if ini_ok:
+                parts.append("บันทึก RAMSettings.ini แล้ว")
+            self.log(f"💾 บันทึกและเติม {', '.join(parts)} ลงใน RAM เรียบร้อยแล้ว", "success")
         else:
             self.log("⚠ ยังไม่พบหน้าต่าง RAM สำหรับเติม Place ID / Job ID (ค่าถูกบันทึกไว้แล้ว จะเติมให้อัตโนมัติเมื่อเปิด RAM)", "warn")
 

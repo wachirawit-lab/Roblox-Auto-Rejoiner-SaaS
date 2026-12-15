@@ -50,7 +50,7 @@ export interface AuthUser {
   is_banned: boolean;
 }
 
-export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.0.0.exe";
+export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.0.1.exe";
 
 export function normalizeRelease<T extends { version?: string; download_url?: string }>(
   rel: T | null | undefined,
@@ -63,9 +63,14 @@ export function normalizeRelease<T extends { version?: string; download_url?: st
     raw.includes("YOUR_GITHUB_USER") ||
     raw.includes("YOUR_REPO") ||
     raw.includes("github.com/wachirawit-lab/Roblox-Auto-Rejoiner-SaaS/releases/");
-  if (!useLocalAsset) return rel;
-  const ver = (rel.version || "1.0.0").trim().replace(/^v/i, "");
   const cleanOrigin = origin.replace(/\/+$/, "");
+  if (!useLocalAsset) {
+    if (raw.startsWith("/") && cleanOrigin) {
+      return { ...rel, download_url: `${cleanOrigin}${raw}` };
+    }
+    return rel;
+  }
+  const ver = (rel.version || "1.0.1").trim().replace(/^v/i, "");
   return {
     ...rel,
     download_url: `${cleanOrigin}/downloads/RobloxAutoRejoiner_Setup_v${ver}.exe`,

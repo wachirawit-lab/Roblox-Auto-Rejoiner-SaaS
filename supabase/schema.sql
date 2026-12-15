@@ -198,9 +198,9 @@ where not exists (select 1 from public.plans);
 
 insert into public.app_releases (version, download_url, changelog, is_mandatory)
 values (
-    '1.0.0',
-    '/downloads/RobloxAutoRejoiner_Setup_v1.0.0.exe',
-    'เวอร์ชัน 1.0.0: โหมด 100 จอ, ตรวจจับสถานะ Roblox อัตโนมัติ, ใส่ License Key & เช็ควันหมดอายุ, คำนวณจอสูงสุด, แจ้งเตือน Telegram, Browse โฟลเดอร์ RAM',
+    '1.0.1',
+    '/downloads/RobloxAutoRejoiner_Setup_v1.0.1.exe',
+    'เวอร์ชัน 1.0.1: โหมดตัวหลัก Join Server + ตัวอื่น Follow อัตโนมัติ, จำค่า Place ID & Private Server Link (ซิงค์ RAMSettings.ini), ตรวจจับหลุดระดับ UDP (Error 267/273/276/529/773), รอ Security ครบทุกจอก่อนเปิดจอถัดไป, ล้าง Tray ค้างอัตโนมัติ, Setup Pagefile 16/32/64 GB, คำนวณจอสูงสุด, คู่มือในตัว, อัปเดตอัตโนมัติ 1 คลิก',
     false
 )
 on conflict (version) do nothing;
