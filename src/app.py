@@ -2075,18 +2075,27 @@ class RobloxRejoinerApp:
         current_pid = os.getpid()
         if getattr(sys, "frozen", False):
             relaunch_exe = str(Path(sys.executable).resolve())
+            install_dir = str(Path(sys.executable).resolve().parent)
         else:
-            relaunch_exe = str(
+            install_dir = str(
                 Path(os.environ.get("LOCALAPPDATA", ""))
                 / "Programs"
                 / "RobloxAutoRejoiner"
-                / "RobloxAutoRejoiner.exe"
             )
+            relaunch_exe = str(Path(install_dir) / "RobloxAutoRejoiner.exe")
+
+        is_all_users = "program files" in install_dir.lower()
+        scope_flag = "/ALLUSERS" if is_all_users else "/CURRENTUSER"
 
         inst_esc = str(installer_path).replace("'", "''")
         exe_esc = relaunch_exe.replace("'", "''")
+        dir_esc = install_dir.replace("'", "''")
+        log_esc = str(updates_dir / "update.log").replace("'", "''")
         ps_code = (
-            "$ErrorActionPreference = 'SilentlyContinue'\n"
+            "$ErrorActionPreference = 'Continue'\n"
+            f"$logFile = '{log_esc}'\n"
+            "function Write-Log($m) { Add-Content -Path $logFile -Value ((Get-Date -Format 'HH:mm:ss') + ' ' + $m) -Encoding UTF8 }\n"
+            "Set-Content -Path $logFile -Value '=== Auto-Update Started ===' -Encoding UTF8\n"
             f"$oldPid = {current_pid}\n"
             "$deadline = (Get-Date).AddSeconds(12)\n"
             "while ((Get-Date) -lt $deadline) {\n"
@@ -2097,9 +2106,11 @@ class RobloxRejoinerApp:
             "    Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue\n"
             "    Start-Sleep -Milliseconds 600\n"
             "}\n"
+            "Write-Log 'Old process exited. Launching installer...'\n"
             f"$setup = '{inst_esc}'\n"
-            "$argsList = @('/SP-', '/SILENT', '/CLOSEAPPLICATIONS', '/FORCECLOSEAPPLICATIONS', '/NORESTART')\n"
+            f"$argsList = @('/SP-', '/SILENT', '/SUPPRESSMSGBOXES', '{scope_flag}', '/DIR=\"{dir_esc}\"', '/CLOSEAPPLICATIONS', '/FORCECLOSEAPPLICATIONS', '/NORESTART')\n"
             "$p = Start-Process -FilePath $setup -ArgumentList $argsList -PassThru -Wait\n"
+            "Write-Log ('Installer exited with code: ' + $p.ExitCode)\n"
             "Start-Sleep -Milliseconds 800\n"
             "$candidates = @(\n"
             f"    '{exe_esc}',\n"
@@ -2108,6 +2119,7 @@ class RobloxRejoinerApp:
             ")\n"
             "foreach ($c in $candidates) {\n"
             "    if ($c -and (Test-Path $c)) {\n"
+            "        Write-Log ('Relaunching: ' + $c)\n"
             "        Start-Process -FilePath $c\n"
             "        break\n"
             "    }\n"
@@ -2115,7 +2127,7 @@ class RobloxRejoinerApp:
         )
         ps_path.write_text(ps_code, encoding="utf-8")
 
-        DETACHED_PROCESS = 0x00000008
+        # Note: NEVER combine DETACHED_PROCESS with CREATE_NO_WINDOW on Windows (mutually exclusive!)
         CREATE_NEW_PROCESS_GROUP = 0x00000200
         CREATE_NO_WINDOW = 0x08000000
         subprocess.Popen(
@@ -2130,7 +2142,10 @@ class RobloxRejoinerApp:
                 str(ps_path),
             ],
             cwd=str(updates_dir),
-            creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
             close_fds=True,
         )
 
