@@ -1504,7 +1504,9 @@ class RobloxMonitor:
             return False, ""
         try:
             size = log_path.stat().st_size
-            read_from = max(0, size - 65536)
+            # Read up to 1 MB from the tail so waitForNewPlayerProcess spam never pushes
+            # Error 276 / disconnect lines out of the detection buffer.
+            read_from = max(0, size - 1_048_576)
             with open(log_path, "rb") as fh:
                 fh.seek(read_from)
                 text = fh.read().decode("utf-8", errors="ignore")

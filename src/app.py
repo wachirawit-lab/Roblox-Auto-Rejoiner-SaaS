@@ -1369,9 +1369,22 @@ class RobloxRejoinerApp:
         except ValueError:
             pass
 
+    @staticmethod
+    def _sanitize_place_id(raw: str) -> str:
+        s = "".join(ch for ch in (raw or "").strip() if ch.isdigit())
+        # Guard against accidental double-paste (e.g. "127888232241302127888232241302")
+        if len(s) >= 12 and len(s) % 2 == 0:
+            half = len(s) // 2
+            if s[:half] == s[half:]:
+                s = s[:half]
+        return s
+
     def _on_place_job_changed(self) -> None:
+        raw_p = self.var_ram_place_id.get().strip()
+        p_id = self._sanitize_place_id(raw_p)
+        if p_id != raw_p and p_id:
+            self.var_ram_place_id.set(p_id)
         self._save_current_config()
-        p_id = self.var_ram_place_id.get().strip()
         j_id = self.var_ram_job_id.get().strip()
         main_u = self.var_main_account.get().strip()
         # Sync directly into RAMSettings.ini (SavedPlaceId, SavedFollowUser, ShuffleJobId=false)
@@ -3478,8 +3491,31 @@ class RobloxRejoinerApp:
                         self._update_account_badge(username, "idle", "พร้อม")
                 continue
 
-            # If current tracked PID is already one of this user's live windows, keep it; else take newest
-            chosen = next((p for p in procs if p.pid == st.pid), None) or procs[-1]
+            # If multiple live windows exist for the exact same UserID (e.g. Error 276 duplicate),
+            # prefer the healthiest online window (not disconnected, active UDP, newest) and close extras.
+            if len(procs) > 1:
+                udp_pids = self.monitor.get_pids_with_active_game_udp()
+                def _proc_score(proc_item) -> tuple[int, int, int, int]:
+                    d_flag, _ = self.monitor.is_log_disconnected(proc_item.log_path)
+                    has_u = (udp_pids is not None and proc_item.pid in udp_pids)
+                    sec_flag = self.monitor.is_log_awaiting_security(proc_item.log_path)
+                    is_tracked = 1 if proc_item.pid == st.pid else 0
+                    return (0 if d_flag else 1, 1 if has_u else 0, 0 if sec_flag else 1, is_tracked)
+
+                ranked = sorted(procs, key=_proc_score, reverse=True)
+                chosen = ranked[0]
+                for dup in ranked[1:]:
+                    d_flag, _ = self.monitor.is_log_disconnected(dup.log_path)
+                    has_u = (udp_pids is not None and dup.pid in udp_pids)
+                    # Always close disconnected/no-UDP duplicate windows (Error 276), or any duplicate during active run
+                    if d_flag or not has_u or not reset_missing_to_idle:
+                        self.monitor.close_pid(dup.pid)
+                        self.log(
+                            f"♻️ [{username}] ปิดหน้าต่างซ้ำ (PID {dup.pid}) ที่ทำให้ขึ้น Error 276 — คงไว้เฉพาะ PID {chosen.pid}",
+                            "warn",
+                        )
+            else:
+                chosen = procs[0]
             rebound = chosen.pid != st.pid
             st.pid = chosen.pid
             st.log_path = chosen.log_path
@@ -3681,23 +3717,33 @@ class RobloxRejoinerApp:
             if proc:
                 true_owner = self._find_owner_username_for_userid(proc.userid)
                 if true_owner and true_owner != username:
-                    # Late-arriving window belongs to another account — hand it to its true owner!
+                    # Late-arriving or duplicate window belongs to another account — hand it to its true owner
+                    # and immediately deduplicate so Error 276 doesn't linger!
                     owner_st = self.tracked_states.setdefault(
                         true_owner, AccountMonitorState(username=true_owner, userid=proc.userid)
                     )
+                    owner_st.userid = proc.userid
                     owner_st.pid = proc.pid
                     owner_st.log_path = proc.log_path
+                    self._deduplicate_same_userid(true_owner, owner_st, cfg)
                     owner_st.status = "online"
                     owner_st.status_detail = f"ออนไลน์ (PID {proc.pid})"
                     self._update_account_badge(true_owner, "online", owner_st.status_detail)
+                    state.pid = None
+                    state.log_path = None
+                    state.status = "disconnected"
+                    state.status_detail = "ยังไม่ได้เปิด (จะลองใหม่)"
+                    self._update_account_badge(username, "disconnected", state.status_detail)
                     self.log(
-                        f"[{username}] พบหน้าต่างที่เพิ่งโผล่ช้าเป็นของ '{true_owner}' (PID {proc.pid}) — คืนให้เจ้าของจริงแล้ว",
-                        "info",
+                        f"⚠ [{username}] พบหน้าต่างที่โผล่มาเป็นของ '{true_owner}' (PID {proc.pid}) — คืนให้เจ้าของจริงและปิดจอซ้ำแล้ว",
+                        "warn",
                     )
                 else:
                     state.pid = proc.pid
                     state.log_path = proc.log_path
-                    if proc.userid and self._remember_userid(username, proc.userid):
+                    if proc.userid:
+                        self._remember_userid(username, proc.userid)
+                        state.userid = proc.userid
                         self._deduplicate_same_userid(username, state, cfg)
                     # Remember PID -> UserID in memory even if Roblox later prunes the log file
                     known_uid = proc.userid or state.userid or self.config.username_userids.get(username)

@@ -212,6 +212,13 @@ user32.SendMessageW.restype = ctypes.c_ssize_t
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.PostMessageW.restype = wintypes.BOOL
 
+GA_ROOT = 2
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
@@ -687,10 +694,26 @@ class RAMController:
                 return False
         return True
 
+    def get_selected_usernames(self) -> List[str]:
+        """Read live selected row username texts directly from RAM's ListView."""
+        try:
+            return [acc.username for acc in self.get_accounts() if acc.selected]
+        except Exception:
+            return []
+
+    def _is_only_username_selected(self, username: str) -> bool:
+        """Verify by ACTUAL username text (not just index) that ONLY this user is selected in RAM."""
+        want = username.strip().lower()
+        selected = self.get_selected_usernames()
+        return len(selected) == 1 and selected[0].strip().lower() == want
+
     def select_username(
         self, username: str, click_mode: str = "real_click", restore_cursor: bool = True
     ) -> int:
-        """Find username in RAM ListView, select/click it, and verify selection succeeded."""
+        """
+        Find username in RAM ListView, select it via safe window messages (no physical drag-click
+        that could accidentally reorder RAM's rows), and verify by actual Username text.
+        """
         main_hwnd = self.find_main_window()
         if not main_hwnd:
             raise RAMError("ไม่พบหน้าต่าง Roblox Account Manager")
@@ -699,42 +722,51 @@ class RAMController:
         if not lv_hwnd:
             raise RAMError("ไม่พบตารางรายชื่อบัญชีใน Roblox Account Manager")
 
-        accounts = self.get_accounts()
-        target_index: Optional[int] = None
-        for acc in accounts:
-            if acc.username.lower() == username.strip().lower():
-                target_index = acc.index
-                break
+        want = username.strip().lower()
+        for _attempt in range(4):
+            accounts = self.get_accounts()
+            target_index: Optional[int] = None
+            for acc in accounts:
+                if acc.username.strip().lower() == want:
+                    target_index = acc.index
+                    break
 
-        if target_index is None:
-            raise RAMError(f"ไม่พบ Username '{username}' ใน Roblox Account Manager")
+            if target_index is None:
+                raise RAMError(f"ไม่พบ Username '{username}' ใน Roblox Account Manager")
 
-        total_count = len(accounts)
-        for attempt in range(3):
+            total_count = len(accounts)
             if click_mode == "real_click":
                 self._bring_to_front(main_hwnd)
-                client_pt = self._set_listview_selection(lv_hwnd, target_index)
-                if client_pt is not None:
-                    pt = wintypes.POINT(client_pt[0], client_pt[1])
-                    if user32.ClientToScreen(lv_hwnd, ctypes.byref(pt)):
-                        self._send_real_click(pt.x, pt.y, restore_cursor=restore_cursor)
-                # Ensure exact selection state even if another window popped up during click
-                self._set_listview_selection(lv_hwnd, target_index)
-            else:
-                client_pt = self._set_listview_selection(lv_hwnd, target_index)
-                if client_pt is not None:
-                    lp = self._make_lparam(client_pt[0], client_pt[1])
-                    user32.SendMessageW(lv_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
-                    time.sleep(0.02)
-                    user32.SendMessageW(lv_hwnd, WM_LBUTTONUP, 0, lp)
 
+            # Use LVM_SETITEMSTATE + direct WM_LBUTTONDOWN/UP on lv_hwnd (never physical SendInput
+            # on the ListView, which can trigger RAM's drag-and-drop row reordering if the mouse moves).
+            client_pt = self._set_listview_selection(lv_hwnd, target_index)
+            if client_pt is not None:
+                lp = self._make_lparam(client_pt[0], client_pt[1])
+                user32.SendMessageW(lv_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
+                time.sleep(0.025)
+                user32.SendMessageW(lv_hwnd, WM_LBUTTONUP, 0, lp)
+                time.sleep(0.04)
+
+            # Re-verify BOTH exact index state AND actual selected Username text
+            if (
+                self._is_only_index_selected(lv_hwnd, target_index, total_count)
+                and self._is_only_username_selected(username)
+            ):
+                return target_index
+
+            # Fallback: force exact LVM_SETITEMSTATE and re-verify text
+            self._set_listview_selection(lv_hwnd, target_index)
             time.sleep(0.08)
-            if self._is_only_index_selected(lv_hwnd, target_index, total_count):
+            if (
+                self._is_only_index_selected(lv_hwnd, target_index, total_count)
+                and self._is_only_username_selected(username)
+            ):
                 return target_index
             time.sleep(0.15)
 
         raise RAMError(
-            f"ยืนยันการเลือก Username '{username}' ใน RAM ไม่สำเร็จ (อาจมีหน้าต่างอื่นบังอยู่) — ยกเลิกการกดปุ่มเพื่อป้องกันเปิดไอดีซ้ำ"
+            f"ยืนยันการเลือก Username '{username}' ใน RAM ไม่สำเร็จ — ยกเลิกการกดปุ่มเพื่อป้องกันเปิดไอดีซ้ำ"
         )
 
     def _find_follow_username_edit(self, main_hwnd: int) -> Optional[int]:
@@ -933,7 +965,13 @@ class RAMController:
                 raise RAMError(f"อ่านตำแหน่งปุ่ม '{action}' ไม่สำเร็จ")
             cx = (rc.left + rc.right) // 2
             cy = (rc.top + rc.bottom) // 2
-            self._send_real_click(cx, cy, restore_cursor=restore_cursor)
+            # Verify RAM's button is actually unobstructed at (cx, cy); otherwise use BM_CLICK
+            hit = user32.WindowFromPoint(wintypes.POINT(cx, cy))
+            hit_root = user32.GetAncestor(hit, GA_ROOT) if hit else 0
+            if hit == btn_hwnd or hit_root == main_hwnd:
+                self._send_real_click(cx, cy, restore_cursor=restore_cursor)
+            else:
+                user32.SendMessageW(btn_hwnd, BM_CLICK, 0, 0)
         else:
             user32.SendMessageW(btn_hwnd, BM_CLICK, 0, 0)
 
@@ -948,24 +986,28 @@ class RAMController:
         place_id: str = "",
         job_id: str = "",
     ) -> None:
-        """Select a username, verify it is still selected, and press Join Server / Follow."""
+        """Select a username, verify by EXACT text that ONLY it is selected, and press Join/Follow."""
         if action == "Join Server" and (place_id.strip() or job_id.strip()):
             self.set_place_and_job_id(place_id=place_id, job_id=job_id)
         if action == "Follow" and follow_target.strip():
             self.set_follow_username(follow_target.strip())
 
-        target_index = self.select_username(
+        self.select_username(
             username, click_mode=click_mode, restore_cursor=restore_cursor
         )
         if select_to_click_delay > 0:
             time.sleep(select_to_click_delay)
 
-        # Double-check the intended username is STILL selected right before clicking Join/Follow
-        main_hwnd = self.find_main_window()
-        lv_hwnd = self._find_listview(main_hwnd) if main_hwnd else None
-        if lv_hwnd and not bool(user32.SendMessageW(lv_hwnd, LVM_GETITEMSTATE, target_index, LVIS_SELECTED)):
+        # Double-check by ACTUAL username text right before clicking Join/Follow
+        # (protects against row-index drift/reordering and prevents Error 276 duplicate launches!)
+        if not self._is_only_username_selected(username):
             self.select_username(username, click_mode=click_mode, restore_cursor=restore_cursor)
             time.sleep(0.12)
+            if not self._is_only_username_selected(username):
+                actual = self.get_selected_usernames()
+                raise RAMError(
+                    f"แถวที่เลือกใน RAM ไม่ตรงกับ '{username}' (กำลังเลือก: {actual}) — ยกเลิกการกดปุ่มเพื่อกัน Error 276"
+                )
 
         self.click_action_button(
             action=action, click_mode=click_mode, restore_cursor=restore_cursor
