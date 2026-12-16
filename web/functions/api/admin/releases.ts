@@ -1,4 +1,5 @@
 import { requireAdmin } from "../_shared/auth";
+import { syncBundledReleaseToSupabase } from "../_shared/releaseSync";
 import { errorResponse, jsonResponse, type Env } from "../_shared/types";
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -7,6 +8,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     if (auth instanceof Response) return auth;
     const { db } = auth;
 
+    await syncBundledReleaseToSupabase(db, env, request.url);
     const releases = await db.select("app_releases", "select=*&order=published_at.desc&limit=30");
     return jsonResponse({ ok: true, releases });
   } catch (err) {

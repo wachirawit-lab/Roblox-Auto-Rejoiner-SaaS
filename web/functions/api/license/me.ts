@@ -1,4 +1,5 @@
 import { requireAuth } from "../_shared/auth";
+import { getSyncedLatestRelease } from "../_shared/releaseSync";
 import { errorResponse, getCfg, jsonResponse, normalizeRelease, type Env } from "../_shared/types";
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -7,7 +8,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     if (auth instanceof Response) return auth;
     const { user, db } = auth;
 
-    const [licenses, payments, plans, releases] = await Promise.all([
+    const [licenses, payments, plans, latestRelease] = await Promise.all([
       db.select(
         "licenses",
         `user_id=eq.${encodeURIComponent(user.id)}&select=id,license_key,hwid,expires_at,status,hwid_reset_count,last_hwid_reset_at,last_seen_at,app_version&order=expires_at.desc&limit=1`
@@ -20,10 +21,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         "plans",
         "is_active=eq.true&select=id,name,description,duration_days,price_thb,max_devices,sort_order&order=sort_order.asc"
       ),
-      db.select(
-        "app_releases",
-        "select=version,download_url,sha256,changelog,is_mandatory,published_at&order=published_at.desc&limit=1"
-      ),
+      getSyncedLatestRelease(db, env, request.url),
     ]);
 
     const origin = new URL(request.url).origin;
@@ -34,10 +32,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       trial_eligible: licenses.length === 0,
       payments,
       plans,
-      latest_release: normalizeRelease(
-        releases[0] as { version?: string; download_url?: string } | undefined,
-        origin
-      ),
+      latest_release: normalizeRelease(latestRelease, origin),
       hwid_cooldown_days: getCfg(env).hwidDays,
     });
   } catch (err) {

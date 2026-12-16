@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -106,6 +110,38 @@ def main() -> int:
         dest = web_dl_dir / latest.name
         shutil.copy2(latest, dest)
         print(f"[OK] Synced installer to web CDN folder: {dest}")
+
+        # Generate latest-release.json so Cloudflare Workers auto-syncs Supabase app_releases on deploy
+        ver_match = re.search(r"Setup_v([0-9]+\.[0-9]+\.[0-9]+)", latest.name)
+        ver = ver_match.group(1) if ver_match else ""
+        if not ver:
+            cfg_text = (SRC / "config.py").read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', cfg_text)
+            ver = m.group(1) if m else "1.0.0"
+
+        sha256 = hashlib.sha256(latest.read_bytes()).hexdigest().lower()
+        manifest_path = web_dl_dir / "latest-release.json"
+        changelog = f"อัปเดต Roblox Auto Rejoiner v{ver}"
+        is_mandatory = False
+        if manifest_path.is_file():
+            try:
+                prev = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if prev.get("version") == ver and prev.get("changelog"):
+                    changelog = prev["changelog"]
+                    is_mandatory = bool(prev.get("is_mandatory", False))
+            except Exception:
+                pass
+
+        manifest_data = {
+            "version": ver,
+            "download_url": f"/downloads/{latest.name}",
+            "sha256": sha256,
+            "changelog": changelog,
+            "is_mandatory": is_mandatory,
+            "published_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        manifest_path.write_text(json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[OK] Wrote release manifest: {manifest_path} (v{ver} | sha256={sha256})")
     return 0
 
 
