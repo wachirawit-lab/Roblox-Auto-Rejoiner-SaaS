@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.8"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -70,13 +70,14 @@ class AppConfig:
     ram_folder: str = ""
     auto_launch_ram: bool = True
     selected_usernames: List[str] = field(default_factory=list)
-    action: str = "MainJoinOthersFollow"  # "Join Server", "Follow", or "MainJoinOthersFollow"
+    action: str = "Join Server"           # "Join Server", "Follow", or "MainJoinOthersFollow"
     main_account_username: str = ""       # Main account that joins first before alts Follow
     ram_place_id: str = ""                # Optional Place ID auto-filled into RAM
     ram_job_id: str = ""                  # Optional Job ID / Private Server Link auto-filled into RAM
     click_mode: str = "real_click"        # "real_click" or "background"
     delay_between_accounts: float = 15.0  # seconds between accounts
     select_to_click_delay: float = 0.5   # seconds between clicking username and clicking button
+    pid_wait_timeout: float = 60.0       # seconds to wait for PID / Security / game load before reopening
     loop_minutes: int = 30
     loop_seconds: int = 0
     run_immediately_on_loop: bool = True
@@ -143,6 +144,8 @@ def load_config() -> AppConfig:
             cfg.delay_between_accounts = max(0.0, float(raw["delay_between_accounts"]))
         if isinstance(raw.get("select_to_click_delay"), (int, float)):
             cfg.select_to_click_delay = max(0.0, float(raw["select_to_click_delay"]))
+        if isinstance(raw.get("pid_wait_timeout"), (int, float)):
+            cfg.pid_wait_timeout = max(10.0, float(raw["pid_wait_timeout"]))
         if isinstance(raw.get("loop_minutes"), (int, float)):
             cfg.loop_minutes = max(0, int(raw["loop_minutes"]))
         if isinstance(raw.get("loop_seconds"), (int, float)):

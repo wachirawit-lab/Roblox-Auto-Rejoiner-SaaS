@@ -282,12 +282,14 @@ FATAL_DISCONNECT_PATTERNS = [
     re.compile(r"idle\s+for\s+20\s+minutes", re.IGNORECASE),
     re.compile(r"Server\s+has\s+shut\s+down", re.IGNORECASE),
     re.compile(r"leaveUGCGameInternal", re.IGNORECASE),
-    re.compile(r"Sending\s+disconnect\s+with\s+reason", re.IGNORECASE),
+    # reason: 285 occurs routinely during normal in-game teleports (doTeleport); treat only non-285 reasons as immediate fatal
+    re.compile(r"Sending\s+disconnect\s+with\s+reason\s*:\s*(?!285\b)\d+", re.IGNORECASE),
 ]
 
 # Soft disconnect patterns (can also occur briefly during in-game teleports)
 SOFT_DISCONNECT_PATTERNS = [
     re.compile(r"\[DFLog::NetworkClient\]\s*Client:Disconnect", re.IGNORECASE),
+    re.compile(r"Sending\s+disconnect\s+with\s+reason\s*:\s*285\b", re.IGNORECASE),
     re.compile(r"\[FLog::Network\]\s*NetworkClient:Remove", re.IGNORECASE),
     re.compile(r"\[FLog::Network\]\s*Replicator destroyed", re.IGNORECASE),
     re.compile(r"\[DFLog::MegaReplicatorLogDisconnectCleanUpLog\]\s*Destroying MegaReplicator", re.IGNORECASE),
@@ -1316,6 +1318,7 @@ class RobloxMonitor:
         lines = self._read_new_log_lines(state)
         saw_connected = False
         saw_failed = False
+        failed_reason_line = ""
         for line in lines:
             if any(p.search(line) for p in CONNECTED_PATTERNS):
                 state.awaiting_verification = False
@@ -1327,6 +1330,7 @@ class RobloxMonitor:
                 state.status_detail = f"ออนไลน์ (PID {state.pid})"
                 saw_connected = True
                 saw_failed = False
+                failed_reason_line = ""
             elif any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
                 state.awaiting_verification = True
                 if state.verify_started_at is None:
@@ -1337,6 +1341,7 @@ class RobloxMonitor:
                 state.status_detail = "รอกดยืนยัน Security"
                 saw_connected = False
                 saw_failed = False
+                failed_reason_line = ""
             elif any(p.search(line) for p in CHALLENGE_COMPLETED_PATTERNS):
                 state.awaiting_verification = False
                 if state.challenge_completed_at is None:
@@ -1345,6 +1350,7 @@ class RobloxMonitor:
                 state.status_detail = "กำลังเข้าเกมหลังยืนยัน..."
             elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
                 saw_failed = True
+                failed_reason_line = line
 
         if saw_connected:
             return "online"
@@ -1353,7 +1359,11 @@ class RobloxMonitor:
             state.awaiting_verification = False
             state.verification_notified = False
             state.status = "disconnected"
-            state.status_detail = "Security หมดเวลา/ติด Error 529"
+            low_ln = failed_reason_line.lower()
+            if "276" in low_ln or "273" in low_ln or "another device" in low_ln or "same account" in low_ln:
+                state.status_detail = "ติด Error 276/273 (เปิดซ้ำ/หลุด)"
+            else:
+                state.status_detail = "Security หมดเวลา/ติด Error 529"
             return "failed"
 
         # Cross-check against full log tail so nothing is ever missed even if log_offset moved
@@ -1535,12 +1545,14 @@ class RobloxMonitor:
         teleport_grace: float = 12.0,
         detect_hung: bool = True,
         hung_grace: float = 20.0,
+        pid_wait_timeout: float = 60.0,
     ) -> Tuple[bool, str]:
         """
         Inspect a tracked account's live status.
         Returns (is_disconnected, reason).
         """
         now = time.monotonic()
+        wait_limit = max(10.0, float(pid_wait_timeout))
         state.closed_by_singleton_conflict = False
 
         # 1. No PID captured
@@ -1549,10 +1561,11 @@ class RobloxMonitor:
             state.verification_notified = False
             state.verify_started_at = None
             state.challenge_completed_at = None
-            if now - state.launched_at >= max(startup_grace, 60.0):
+            pid_limit = max(startup_grace, wait_limit)
+            if now - state.launched_at >= pid_limit:
                 state.status = "disconnected"
-                state.status_detail = "รอดึง PID เกิน 1 นาที"
-                return True, "รอดึง PID / ไม่พบหน้าต่างเกมเกิน 60 วินาที — จะปิดและเปิดใหม่"
+                state.status_detail = f"รอดึง PID เกิน {int(pid_limit)} วิ"
+                return True, f"รอดึง PID / ไม่พบหน้าต่างเกมเกิน {int(pid_limit)} วินาที — จะปิดและเปิดใหม่"
             state.status = "joining"
             state.status_detail = "รอดึง PID..."
             return False, ""
@@ -1576,6 +1589,7 @@ class RobloxMonitor:
 
         # 3. Inspect paired Roblox log file incrementally
         lines = self._read_new_log_lines(state)
+        fatal_reason = ""
         for line in lines:
             # Learn numeric userid as soon as it appears in the log
             if not state.userid:
@@ -1583,12 +1597,13 @@ class RobloxMonitor:
                 if m_uid:
                     state.userid = m_uid.group(1)
 
-            # Entered game / Reconnected / Teleport succeeded
+            # Entered game / Reconnected / Teleport succeeded -> clears any prior disconnect/fatal trace in same batch
             if any(p.search(line) for p in CONNECTED_PATTERNS):
                 state.pending_disconnect_at = None
                 state.pending_reason = ""
                 state.awaiting_verification = False
                 state.verification_notified = False
+                fatal_reason = ""
                 continue
 
             # Human verification / Security challenge prompt -> pause monitoring for this account!
@@ -1596,6 +1611,7 @@ class RobloxMonitor:
                 state.awaiting_verification = True
                 state.pending_disconnect_at = None
                 state.hung_since = None
+                fatal_reason = ""
                 continue
 
             # While waiting for human to complete Security verification, check for Error 529 / challengeInvalidated
@@ -1612,21 +1628,29 @@ class RobloxMonitor:
                     return True, "กด Security ช้าหรือติด Error (เช่น 529) — จะปิดและเปิดใหม่"
                 continue
 
-            # Immediate fatal disconnect / kick / error prompt
+            # Immediate fatal disconnect / kick / error prompt (deferred until end of chunk so post-teleport reconnects aren't killed)
+            matched_fatal = False
             for pat in FATAL_DISCONNECT_PATTERNS:
                 if pat.search(line):
                     if now - state.launched_at < 8.0 and "leaveUGCGameInternal" not in line:
                         continue
                     snippet = line.strip()[-110:]
-                    state.status = "disconnected"
-                    state.status_detail = "หลุด/โดนเตะ"
-                    return True, f"ตรวจพบอาการหลุดใน Log ({snippet})"
+                    fatal_reason = f"ตรวจพบอาการหลุดใน Log ({snippet})"
+                    matched_fatal = True
+                    break
+            if matched_fatal:
+                continue
 
             # Soft disconnect (could be an in-game teleport)
             if any(p.search(line) for p in SOFT_DISCONNECT_PATTERNS):
                 if state.pending_disconnect_at is None and (now - state.launched_at >= 10.0):
                     state.pending_disconnect_at = now
                     state.pending_reason = "Client:Disconnect / NetworkClient:Remove"
+
+        if fatal_reason:
+            state.status = "disconnected"
+            state.status_detail = "หลุด/โดนเตะ"
+            return True, fatal_reason
 
         # If Roblox is showing Security / human verification, check failed/timeout (>60s) so it never gets stuck
         if state.awaiting_verification:
@@ -1644,13 +1668,13 @@ class RobloxMonitor:
                     if state.challenge_completed_at is None:
                         state.challenge_completed_at = now
             if state.awaiting_verification:
-                if state.verify_started_at is not None and (now - state.verify_started_at) >= 60.0:
+                if state.verify_started_at is not None and (now - state.verify_started_at) >= wait_limit:
                     state.awaiting_verification = False
                     state.verification_notified = False
                     state.verify_started_at = None
                     state.status = "disconnected"
-                    state.status_detail = "รอ Security เกิน 1 นาที"
-                    return True, "รอยืนยัน Security เกิน 60 วินาที — ปิดและเปิดใหม่เพื่อกัน Error 529"
+                    state.status_detail = f"รอ Security เกิน {int(wait_limit)} วิ"
+                    return True, f"รอยืนยัน Security เกิน {int(wait_limit)} วินาที — ปิดและเปิดใหม่เพื่อกัน Error 529"
                 state.status = "verify"
                 state.status_detail = "รอกดยืนยัน Security"
                 return False, ""
@@ -1666,16 +1690,16 @@ class RobloxMonitor:
                 state.status_detail = "ติด Error 529 หลัง Security"
                 return True, "ยืนยัน Security แล้วแต่เข้าเกมไม่ได้ (Error 529) — จะปิดและเปิดใหม่"
 
-        # Stuck loading > 60s without Connection accepted and without UDP (never got into game)
+        # Stuck loading > pid_wait_timeout without Connection accepted and without UDP (never got into game)
         if (
-            now - state.launched_at >= 60.0
+            now - state.launched_at >= wait_limit
             and state.status == "joining"
             and not self.is_log_connected(state.log_path)
             and not self.has_active_game_udp(state.pid)
         ):
             state.status = "disconnected"
-            state.status_detail = "โหลดเข้าเกมค้างเกิน 1 นาที"
-            return True, f"รอเข้าเกมค้างเกิน 60 วินาที (PID {state.pid}) — จะปิดและเปิดใหม่"
+            state.status_detail = f"โหลดเข้าเกมค้างเกิน {int(wait_limit)} วิ"
+            return True, f"รอเข้าเกมค้างเกิน {int(wait_limit)} วินาที (PID {state.pid}) — จะปิดและเปิดใหม่"
 
         # 3.5. Live RakNet Game UDP socket check (catches Error 267/273/277/278/279 even if log file was pruned!)
         if now - state.launched_at >= startup_grace:

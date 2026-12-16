@@ -1,8 +1,8 @@
 {
-  "version": "1.0.6",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.6.exe",
-  "sha256": "bfe9e61f98407ccedfcde33e4868d6c6b4c9b76c851b4f15b718df975b29c91e",
-  "changelog": "แก้ปัญหากด Join Server/Follow แล้วหน้าต่าง RAM ไม่โฟกัสหรือคลิกไม่ติด, กดซ้ำอัตโนมัติในโหมดเบื้องหลังหากยังไม่เริ่มโปรเซสใน 12 วิ, ล้าง Place ID เบิ้ลซ้ำ, และแก้ค้างรอ PID/Security เกิน 1 นาที",
+  "version": "1.0.8",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.8.exe",
+  "sha256": "86edb27d9d3af43da5c71708d680545da28cac125e30df03a47f02fa358e3614",
+  "changelog": "1) แก้บั๊กพอดึง PID ไม่ได้แล้วทำให้ไอดีถัดไปหลุด/แย่ง PID: แยก PID ระดับ UserID 1-ต่อ-1 เต็มรูปแบบ ตรวจเจ้าของ PID ก่อนผูก/ปิดทุกจุด และไม่รายงาน Rejoin สำเร็จปลอมเมื่อค้าง 2) แก้ false disconnect จาก reason: 285 ตอนเกมวาร์ป/รีโหลด 3) รองรับ Recovery Error 276, ตั้งเวลา รอ PID สูงสุด ใน UI, และ Join Server เป็นค่าเริ่มต้น",
   "is_mandatory": false,
-  "published_at": "2026-12-16T04:14:51Z"
+  "published_at": "2026-12-16T04:34:32Z"
 }

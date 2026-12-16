@@ -690,7 +690,7 @@ class RobloxRejoinerApp:
         # 1. Button & Click Mode
         tk.Label(inner, text="1. ปุ่มที่จะกด & วิธีคลิกใน RAM", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
 
-        self.var_action = tk.StringVar(value="MainJoinOthersFollow")
+        self.var_action = tk.StringVar(value="Join Server")
         self._make_radio(
             inner,
             "ตัวหลัก Join Server + ตัวอื่น Follow (แนะนำ — เข้าเซิร์ฟเดียวกันอัตโนมัติ)",
@@ -829,6 +829,11 @@ class RobloxRejoinerApp:
         tk.Label(t_grid, text="หน่วงก่อนกดปุ่ม (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_delay_click = tk.StringVar(value="0.3")
         self._make_entry(t_grid, self.var_delay_click, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
+
+        tk.Label(t_grid, text="รอ PID / เข้าเกมสูงสุด (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
+        self.var_pid_wait_timeout = tk.StringVar(value="60")
+        self._make_entry(t_grid, self.var_pid_wait_timeout, width=6).grid(row=1, column=1, sticky="w", padx=(6, 14), pady=2)
+        tk.Label(t_grid, text="(ถ้าค้างเกินนี้จะปิดเปิดใหม่)", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=2, columnspan=2, sticky="w", pady=2)
 
         loop_row = tk.Frame(inner, bg=BG_CARD)
         loop_row.pack(fill="x", pady=(4, 2))
@@ -1262,6 +1267,7 @@ class RobloxRejoinerApp:
         self.var_click_mode.set(self.config.click_mode)
         self.var_delay_accounts.set(str(self.config.delay_between_accounts))
         self.var_delay_click.set(str(self.config.select_to_click_delay))
+        self.var_pid_wait_timeout.set(str(int(self.config.pid_wait_timeout)))
         self.var_loop_min.set(str(self.config.loop_minutes))
         self.var_loop_sec.set(str(self.config.loop_seconds))
         self.var_run_immediate.set(self.config.run_immediately_on_loop)
@@ -1301,6 +1307,11 @@ class RobloxRejoinerApp:
             raise ValueError("กรุณากรอก 'หน่วงก่อนกดปุ่ม' เป็นตัวเลข (เช่น 0.3)")
 
         try:
+            pid_wait_timeout = max(10.0, float(self.var_pid_wait_timeout.get().strip() or "60"))
+        except ValueError:
+            raise ValueError("กรุณากรอก 'รอ PID / เข้าเกมสูงสุด (วิ)' เป็นตัวเลขตั้งแต่ 10 ขึ้นไป (เช่น 60)")
+
+        try:
             loop_min = max(0, int(self.var_loop_min.get().strip() or "0"))
             loop_sec = max(0, min(59, int(self.var_loop_sec.get().strip() or "0")))
         except ValueError:
@@ -1338,6 +1349,7 @@ class RobloxRejoinerApp:
             click_mode=self.var_click_mode.get(),
             delay_between_accounts=delay_acc,
             select_to_click_delay=delay_click,
+            pid_wait_timeout=pid_wait_timeout,
             loop_minutes=loop_min,
             loop_seconds=loop_sec,
             run_immediately_on_loop=self.var_run_immediate.get(),
@@ -3609,7 +3621,7 @@ class RobloxRejoinerApp:
                 closed_any = True
 
         if closed_any:
-            time.sleep(2.0)
+            time.sleep(2.5)
 
     def _deduplicate_same_userid(self, username: str, state: AccountMonitorState, cfg: AppConfig) -> None:
         """If two live Roblox windows belong to the same UserID, close the older duplicate."""
@@ -3656,6 +3668,89 @@ class RobloxRejoinerApp:
                 self.log(f"[{username}] จับคู่กับหน้าต่างที่เปิดอยู่แล้วได้ตรง UserID {known_uid} (PID {proc.pid}) — ไม่เปิดซ้ำ", "info")
                 return True
         return False
+
+    def _other_tracked_pids(self, username: str) -> Set[int]:
+        """Return live PIDs currently owned by any OTHER tracked account."""
+        return {
+            st.pid
+            for u, st in self.tracked_states.items()
+            if u != username and st.pid and self.monitor.is_pid_alive(st.pid)
+        }
+
+    def _try_bind_late_pid(
+        self,
+        username: str,
+        state: AccountMonitorState,
+        before_pids: Set[int],
+        cfg: AppConfig,
+    ) -> bool:
+        """
+        Safely bind a newly-appeared or already-open PID to `username` ONLY if it is not
+        owned by another tracked account and its UserID does not belong to someone else.
+        """
+        if self._try_adopt_existing_pid(username, state):
+            self._deduplicate_same_userid(username, state, cfg)
+            return True
+
+        exclude = before_pids | self._other_tracked_pids(username)
+        late_proc = self.monitor.try_capture_new_game_pid(exclude)
+        if not late_proc or late_proc.pid in self._other_tracked_pids(username):
+            return False
+
+        true_owner = self._find_owner_username_for_userid(late_proc.userid)
+        if true_owner and true_owner != username:
+            owner_st = self.tracked_states.setdefault(
+                true_owner, AccountMonitorState(username=true_owner, userid=late_proc.userid)
+            )
+            owner_st.userid = late_proc.userid
+            owner_st.pid = late_proc.pid
+            owner_st.log_path = late_proc.log_path
+            self._deduplicate_same_userid(true_owner, owner_st, cfg)
+            self.log(
+                f"⚠ [{username}] พบหน้าต่างเปิดช้าเป็นของ '{true_owner}' (PID {late_proc.pid}) — คืนให้เจ้าของจริงแล้ว (ไม่แย่ง PID)",
+                "warn",
+            )
+            return False
+
+        state.pid = late_proc.pid
+        state.log_path = late_proc.log_path
+        known_uid = late_proc.userid or state.userid or self.config.username_userids.get(username)
+        if known_uid:
+            if self._remember_userid(username, known_uid):
+                self.monitor.cache_pid_userid(late_proc.pid, known_uid)
+                self._deduplicate_same_userid(username, state, cfg)
+        state.status = "joining"
+        state.status_detail = f"กำลังโหลดเข้าเกม (PID {late_proc.pid})"
+        self._update_account_badge(username, "joining", state.status_detail)
+        self.log(f"[{username}] จับ PID ที่เปิดช้าได้แล้ว (PID {late_proc.pid})", "info")
+        return True
+
+    def _cleanup_unowned_stray_pids(self, before_pids: Set[int], username: str) -> None:
+        """
+        After a failed launch / PID timeout, first re-sync all known accounts by UserID so we never
+        misclassify another account's window, then close ONLY genuinely unowned or `username`-owned strays.
+        """
+        self._sync_all_states_by_userid(reset_missing_to_idle=False)
+        owned_pids = {
+            st.pid
+            for st in self.tracked_states.values()
+            if st.pid and self.monitor.is_pid_alive(st.pid)
+        }
+        for stray_pid in self.monitor.get_all_roblox_pids() - before_pids:
+            if stray_pid in owned_pids or not self.monitor.is_pid_alive(stray_pid):
+                continue
+            log_p = self.monitor.resolve_log_for_pid(stray_pid)
+            uid = self.monitor.extract_userid_from_log(log_p) if log_p else None
+            uid_owner = self._find_owner_username_for_userid(uid) if uid else None
+            if uid_owner and uid_owner != username:
+                owner_st = self.tracked_states.setdefault(
+                    uid_owner, AccountMonitorState(username=uid_owner, userid=uid)
+                )
+                if not owner_st.pid or not self.monitor.is_pid_alive(owner_st.pid):
+                    owner_st.pid = stray_pid
+                    owner_st.log_path = log_p
+                continue
+            self.monitor.close_pid(stray_pid)
 
     def _resolve_action_for_account(self, username: str, cfg: AppConfig) -> tuple[str, str]:
         """
@@ -3734,14 +3829,18 @@ class RobloxRejoinerApp:
 
         if capture_timeout > 0:
             first_wait = min(capture_timeout, 12.0)
+            search_before = before_pids | self._other_tracked_pids(username)
             proc = self.monitor.wait_for_new_game_pid(
-                before_pids=before_pids,
+                before_pids=search_before,
                 timeout=first_wait,
                 stop_event=self.stop_event,
             )
             rem_wait = max(0.0, capture_timeout - first_wait)
             if proc is None and not self.stop_event.is_set():
-                new_pids_started = self.monitor.get_all_roblox_pids() - before_pids
+                if self._try_adopt_existing_pid(username, state):
+                    self._deduplicate_same_userid(username, state, cfg)
+                    return state
+                new_pids_started = self.monitor.get_all_roblox_pids() - search_before
                 if not new_pids_started:
                     self.log(
                         f"🔁 [{username}] ยังไม่พบโปรเซส Roblox เริ่มทำงานภายใน {int(first_wait)} วิ — ส่งคำสั่งกด {action_label} ซ้ำให้อัตโนมัติ",
@@ -3763,10 +3862,12 @@ class RobloxRejoinerApp:
                     rem_wait = max(rem_wait, 14.0)
                 if rem_wait > 0 and not self.stop_event.is_set():
                     proc = self.monitor.wait_for_new_game_pid(
-                        before_pids=before_pids,
+                        before_pids=before_pids | self._other_tracked_pids(username),
                         timeout=rem_wait,
                         stop_event=self.stop_event,
                     )
+            if proc and proc.pid in self._other_tracked_pids(username):
+                proc = None
             if proc:
                 true_owner = self._find_owner_username_for_userid(proc.userid)
                 if true_owner and true_owner != username:
@@ -4140,6 +4241,75 @@ class RobloxRejoinerApp:
             self.stop_event.wait(min(0.25, remaining))
         return False
 
+    @staticmethod
+    def _is_error_276_or_273(reason: str, log_path: Optional[Path] = None) -> bool:
+        """Detect Error 276 / 273 ('same account launched on another device')."""
+        low = (reason or "").lower()
+        if any(k in low for k in ("another device", "same account", "276", "273")):
+            return True
+        if log_path and log_path.is_file():
+            try:
+                size = log_path.stat().st_size
+                with log_path.open("rb") as fh:
+                    fh.seek(max(0, size - 65536))
+                    tail = fh.read().decode("utf-8", errors="ignore").lower()
+                if any(k in tail for k in ("another device", "same account", "error code: 276", "error code: 273")):
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _handle_error_276_recovery(self, username: str, st: AccountMonitorState, reason: str = "") -> bool:
+        """
+        Handle Error 276 / 273:
+        1. Close the kicked PID immediately.
+        2. Recheck EVERY account ID against all live Roblox PIDs so mappings are 100% accurate.
+        3. Return True if this account is already online on another valid PID (no relaunch needed),
+           or False if the account still needs to be relaunched after the full ID recheck.
+        """
+        kicked_pid = st.pid
+        if kicked_pid and self.monitor.is_pid_alive(kicked_pid):
+            self.monitor.close_pid(kicked_pid)
+            self._sleep_interruptible(0.8)
+
+        st.pid = None
+        st.log_path = None
+        st.log_offset = 0
+        st.awaiting_verification = False
+        st.verification_notified = False
+        st.verify_started_at = None
+        st.challenge_completed_at = None
+        st.pending_disconnect_at = None
+        st.pending_reason = ""
+
+        self.log(
+            f"🔄 [{username}] พบ Error 276/273 (PID {kicked_pid or '-'}) — ปิดหน้าต่างนี้แล้วกำลังสแกน Recheck ทุกไอดีให้ตรง PID ใหม่ก่อนรัน...",
+            "warn",
+        )
+        online_cnt, verify_cnt, disc_cnt = self._sync_all_states_by_userid(reset_missing_to_idle=True)
+        self.log(
+            f"🔎 Recheck ทุกไอดีกับ PID เรียบร้อย (ออนไลน์ {online_cnt} | รอ Security {verify_cnt} | หลุด/รอเปิด {disc_cnt})",
+            "info",
+        )
+
+        # After syncing every ID against live PIDs, check if `username` already has another healthy window online
+        if st.pid and self.monitor.is_pid_alive(st.pid) and (
+            self.monitor.has_active_game_udp(st.pid) or self.monitor.is_log_connected(st.log_path)
+        ):
+            st.status = "online"
+            st.status_detail = f"ออนไลน์ (PID {st.pid})"
+            self._update_account_badge(username, "online", st.status_detail)
+            self.log(
+                f"♻️ [{username}] หลัง Recheck พบว่ามีหน้าต่างที่ยังออนไลน์อยู่แล้ว (PID {st.pid}) — ไม่เปิดซ้ำ",
+                "success",
+            )
+            return True
+
+        st.status = "disconnected"
+        st.status_detail = "ติด Error 276 — เตรียมเปิดใหม่"
+        self._update_account_badge(username, "disconnected", st.status_detail)
+        return False
+
     def _wait_for_any_active_security(self) -> bool:
         """
         Ensure NO currently running Roblox window is waiting on a Security verification prompt
@@ -4159,7 +4329,7 @@ class RobloxRejoinerApp:
             else:
                 st.pid = pid
                 st.log_path = log_path
-            if not self._wait_for_human_verification(uname, st):
+            if not self._wait_for_human_verification(uname, st, max_wait_seconds=self.config.pid_wait_timeout):
                 return False
             if st.needs_security_rejoin and uname in self.tracked_states:
                 try:
@@ -4358,9 +4528,10 @@ class RobloxRejoinerApp:
                             f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
                         )
 
-                # Phase A: Wait up to 60s total until account enters game ('online'), completes Security,
-                # OR times out / hits Error 529 -> close stuck window and retry automatically!
-                stuck_deadline = t_start + 60.0
+                # Phase A: Wait up to pid_wait_timeout until account enters game ('online'), completes Security,
+                # OR times out / hits Error 529/276 -> close stuck window and retry automatically!
+                wait_limit = max(10.0, float(cfg.pid_wait_timeout))
+                stuck_deadline = t_start + wait_limit
                 last_global_sec_scan = 0.0
                 need_retry = False
                 while not self.stop_event.is_set():
@@ -4373,26 +4544,9 @@ class RobloxRejoinerApp:
                                 f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
                             )
 
-                    # If still waiting for PID, keep checking newly spawned processes & existing UserID windows!
+                    # If still waiting for PID, keep checking newly spawned processes & existing UserID windows safely!
                     if state and state.pid is None:
-                        if self._try_adopt_existing_pid(username, state):
-                            self._deduplicate_same_userid(username, state, cfg)
-                        else:
-                            late_proc = self.monitor.try_capture_new_game_pid(before_all_pids)
-                            if late_proc:
-                                true_owner = self._find_owner_username_for_userid(late_proc.userid)
-                                if not (true_owner and true_owner != username):
-                                    state.pid = late_proc.pid
-                                    state.log_path = late_proc.log_path
-                                    known_uid = late_proc.userid or state.userid or self.config.username_userids.get(username)
-                                    if known_uid:
-                                        self._remember_userid(username, known_uid)
-                                        self.monitor.cache_pid_userid(late_proc.pid, known_uid)
-                                    self._deduplicate_same_userid(username, state, cfg)
-                                    state.status = "joining"
-                                    state.status_detail = f"กำลังโหลดเข้าเกม (PID {late_proc.pid})"
-                                    self._update_account_badge(username, "joining", state.status_detail)
-                                    self.log(f"[{username}] จับ PID ที่เปิดช้าได้แล้ว (PID {late_proc.pid})", "info")
+                        self._try_bind_late_pid(username, state, before_all_pids, cfg)
 
                     if state and state.pid:
                         if not state.userid and state.log_path:
@@ -4412,7 +4566,7 @@ class RobloxRejoinerApp:
 
                         poll = self.monitor.poll_verification_state(state)
                         if poll == "verify":
-                            if not self._wait_for_human_verification(username, state, max_wait_seconds=60.0):
+                            if not self._wait_for_human_verification(username, state, max_wait_seconds=wait_limit):
                                 return False
                             if state.needs_security_rejoin:
                                 need_retry = True
@@ -4429,6 +4583,12 @@ class RobloxRejoinerApp:
                             self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
                             break
                         if poll in ("failed", "dead"):
+                            if self._is_error_276_or_273(state.status_detail, state.log_path):
+                                if self._handle_error_276_recovery(username, state, state.status_detail):
+                                    need_retry = False
+                                    break
+                                need_retry = True
+                                break
                             if state.pid and self.monitor.is_pid_alive(state.pid):
                                 self.monitor.close_pid(state.pid)
                             state.pid = None
@@ -4458,24 +4618,23 @@ class RobloxRejoinerApp:
                     if rem_stuck <= 0:
                         if state and state.pid and self.monitor.is_pid_alive(state.pid):
                             self.log(
-                                f"⏰ [{username}] รอเข้าเกมค้างเกิน 1 นาที (PID {state.pid}) — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ",
+                                f"⏰ [{username}] รอเข้าเกมค้างเกิน {int(wait_limit)} วินาที (PID {state.pid}) — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ",
                                 "warn",
                             )
                             self.monitor.close_pid(state.pid)
+                            self._sleep_interruptible(1.5)
                         else:
-                            for stray_pid in self.monitor.get_all_roblox_pids() - before_all_pids:
-                                owner = self._find_username_for_pid(stray_pid)
-                                if owner.startswith("Roblox PID "):
-                                    self.monitor.close_pid(stray_pid)
+                            self._cleanup_unowned_stray_pids(before_all_pids, username)
+                            self._sleep_interruptible(1.5)
                             self.log(
-                                f"⏰ [{username}] รอดึง PID เกิน 1 นาที — ปิดตัวค้างและเปิดใหม่ให้อัตโนมัติ",
+                                f"⏰ [{username}] รอดึง PID เกิน {int(wait_limit)} วินาที — ปิดตัวค้างและเปิดใหม่ให้อัตโนมัติ",
                                 "warn",
                             )
                         if state:
                             state.pid = None
                             state.log_path = None
                             state.status = "disconnected"
-                            state.status_detail = "ค้างเกิน 1 นาที — เปิดใหม่"
+                            state.status_detail = f"ค้างเกิน {int(wait_limit)} วิ — เปิดใหม่"
                             self._update_account_badge(username, "disconnected", state.status_detail)
                         need_retry = True
                         break
@@ -4534,7 +4693,7 @@ class RobloxRejoinerApp:
                     end_wait = time.monotonic() + rem_total
                     while not self.stop_event.is_set():
                         if state and state.pid and self.monitor.poll_verification_state(state) == "verify":
-                            if not self._wait_for_human_verification(username, state):
+                            if not self._wait_for_human_verification(username, state, max_wait_seconds=wait_limit):
                                 return False
                             break
                         rem = end_wait - time.monotonic()
@@ -4742,53 +4901,47 @@ class RobloxRejoinerApp:
 
                 disconnected, reason = self.monitor.inspect_account(
                     st,
-                    startup_grace=45.0,
+                    startup_grace=min(45.0, float(cfg.pid_wait_timeout)),
                     teleport_grace=cfg.watchdog_teleport_grace,
                     detect_hung=cfg.watchdog_detect_hung,
                     hung_grace=20.0,
+                    pid_wait_timeout=cfg.pid_wait_timeout,
                 )
                 if st.userid:
-                    self._remember_userid(username, st.userid)
-                    self._deduplicate_same_userid(username, st, cfg)
+                    owner = self._find_owner_username_for_userid(st.userid)
+                    if owner and owner != username:
+                        # Window actually belongs to another account — return it safely without closing!
+                        owner_st = self.tracked_states.setdefault(
+                            owner, AccountMonitorState(username=owner, userid=st.userid)
+                        )
+                        if not owner_st.pid or not self.monitor.is_pid_alive(owner_st.pid):
+                            owner_st.pid = st.pid
+                            owner_st.log_path = st.log_path
+                        st.pid = None
+                        st.log_path = None
+                        st.userid = self.config.username_userids.get(username)
+                        disconnected = True
+                        reason = f"PID ซ้อนเป็นของไอดี {owner} — คืนให้เจ้าของจริงแล้วเตรียม Rejoin ใหม่"
+                    else:
+                        self._remember_userid(username, st.userid)
+                        self._deduplicate_same_userid(username, st, cfg)
                 self._update_account_badge(username, st.status, st.status_detail)
 
-                # If kicked with Error 273 / 276 (joined from another device), check if another live window
-                # on THIS PC is already online (with active UDP) for the exact same UserID -> keep it & close kicked one!
-                if disconnected and st.userid and (
-                    "another device" in reason.lower() or "273" in reason or "276" in reason
-                ):
-                    others = [
-                        p
-                        for p in self.monitor.find_pids_by_userid(st.userid)
-                        if p.pid != st.pid and self.monitor.has_active_game_udp(p.pid)
-                    ]
-                    if others:
-                        kicked_pid = st.pid
-                        keeper = others[-1]
-                        if kicked_pid and self.monitor.is_pid_alive(kicked_pid):
-                            self.monitor.close_pid(kicked_pid)
-                        st.pid = keeper.pid
-                        st.log_path = keeper.log_path
-                        st.log_offset = (
-                            keeper.log_path.stat().st_size
-                            if (keeper.log_path and keeper.log_path.is_file())
-                            else 0
-                        )
-                        st.status = "online"
-                        st.status_detail = f"ออนไลน์ (PID {keeper.pid})"
-                        self._update_account_badge(username, "online", st.status_detail)
-                        self.log(
-                            f"♻️ [{username}] พบ Error 273 แต่มีอีกจอของ UserID {st.userid} ออนไลน์อยู่แล้ว (PID {keeper.pid}) — ปิดจอที่โดนเตะ (PID {kicked_pid}) และไม่เปิดซ้ำ",
-                            "warn",
-                        )
+                # If kicked with Error 276 / 273 (same account launched on another device):
+                # 1) Close that Error 276 PID immediately,
+                # 2) Recheck ALL accounts against all live PIDs so every ID <-> PID mapping is right,
+                # 3) Skip relaunch if already online on another PID; otherwise continue to Rejoin cleanly.
+                if disconnected and self._is_error_276_or_273(reason, st.log_path):
+                    if self._handle_error_276_recovery(username, st, reason):
                         online_count += 1
                         continue
+                    reason = "ติด Error 276/273 — ปิด PID เก่าและ Recheck ทุกไอดีแล้ว เตรียม Rejoin ใหม่"
 
                 if st.awaiting_verification and not disconnected and st.pid and self.monitor.is_pid_alive(st.pid):
                     verify_count += 1
                     if not st.verification_notified:
                         st.verification_notified = True
-                        if not self._wait_for_human_verification(username, st, max_wait_seconds=60.0):
+                        if not self._wait_for_human_verification(username, st, max_wait_seconds=cfg.pid_wait_timeout):
                             break
                         if st.needs_security_rejoin:
                             disconnected = True
@@ -4842,56 +4995,83 @@ class RobloxRejoinerApp:
                     if not self._wait_for_any_active_security():
                         break
                     self._close_old_for_account(username, cfg, force_pid=cfg.close_old_before_rejoin)
+                    before_rj_pids = self.monitor.get_all_roblox_pids()
                     self._launch_and_track_account(
                         username=username,
                         cfg=cfg,
                         capture_timeout=14.0,
                         close_own_old=False,
                     )
-                    # Wait up to 60s until the rejoined account enters the game, completes Security, or closes if stuck
-                    before_rj_pids = self.monitor.get_all_roblox_pids()
-                    rj_deadline = time.monotonic() + 60.0
+                    # Wait up to pid_wait_timeout until the rejoined account enters the game, completes Security, or closes if stuck
+                    rj_wait = max(10.0, float(cfg.pid_wait_timeout))
+                    rj_deadline = time.monotonic() + rj_wait
+                    rejoin_succeeded = False
                     while not self.stop_event.is_set() and time.monotonic() < rj_deadline:
                         if st.pid is None:
-                            late_p = self.monitor.try_capture_new_game_pid(before_rj_pids)
-                            if late_p:
-                                st.pid = late_p.pid
-                                st.log_path = late_p.log_path
-                                if late_p.userid:
-                                    self._remember_userid(username, late_p.userid)
-                                    self.monitor.cache_pid_userid(late_p.pid, late_p.userid)
+                            self._try_bind_late_pid(username, st, before_rj_pids, cfg)
                         if st.pid:
+                            if not st.userid and st.log_path:
+                                uid = self.monitor.extract_userid_from_log(st.log_path)
+                                if uid:
+                                    owner = self._find_owner_username_for_userid(uid)
+                                    if owner and owner != username:
+                                        owner_st = self.tracked_states.setdefault(
+                                            owner, AccountMonitorState(username=owner, userid=uid)
+                                        )
+                                        if not owner_st.pid or not self.monitor.is_pid_alive(owner_st.pid):
+                                            owner_st.pid = st.pid
+                                            owner_st.log_path = st.log_path
+                                        st.pid = None
+                                        st.log_path = None
+                                        self.log(f"⚠ [{username}] คืน PID ที่เปิดช้าให้ '{owner}' (UserID {uid}) — ไม่แย่ง/ไม่ปิดจออื่น", "warn")
+                                        continue
+                                    self._remember_userid(username, uid)
+                                    self.monitor.cache_pid_userid(st.pid, uid)
                             poll = self.monitor.poll_verification_state(st)
                             if poll == "verify":
-                                if not self._wait_for_human_verification(username, st, max_wait_seconds=60.0):
+                                if not self._wait_for_human_verification(username, st, max_wait_seconds=rj_wait):
                                     break
                                 if st.needs_security_rejoin:
                                     self._close_old_for_account(username, cfg, force_pid=True)
+                                    before_rj_pids = self.monitor.get_all_roblox_pids()
                                     self._launch_and_track_account(username, cfg, capture_timeout=14.0, close_own_old=False)
                                 rj_deadline = time.monotonic() + 25.0
                                 continue
                             if poll == "online":
                                 self._update_account_badge(username, "online", f"ออนไลน์ (PID {st.pid})")
+                                rejoin_succeeded = True
                                 break
                             if poll in ("failed", "dead"):
-                                if st.pid and self.monitor.is_pid_alive(st.pid):
-                                    self.monitor.close_pid(st.pid)
-                                st.pid = None
+                                if self._is_error_276_or_273(st.status_detail, st.log_path):
+                                    if self._handle_error_276_recovery(username, st, st.status_detail):
+                                        rejoin_succeeded = True
+                                        break
+                                else:
+                                    if st.pid and self.monitor.is_pid_alive(st.pid):
+                                        self.monitor.close_pid(st.pid)
+                                        self._sleep_interruptible(2.0)
+                                    st.pid = None
                                 break
                         self.stop_event.wait(0.4)
                     else:
                         if st.status != "online":
                             if st.pid and self.monitor.is_pid_alive(st.pid):
                                 self.monitor.close_pid(st.pid)
+                            else:
+                                self._cleanup_unowned_stray_pids(before_rj_pids, username)
                             st.pid = None
                             st.log_path = None
                             st.status = "disconnected"
-                            st.status_detail = "ค้างเกิน 1 นาที — เปิดใหม่รอบถัดไป"
+                            st.status_detail = f"ค้างเกิน {int(rj_wait)} วิ — เปิดใหม่รอบถัดไป"
                             self._update_account_badge(username, "disconnected", st.status_detail)
-                            self.log(f"⏰ [{username}] Auto-Rejoin ค้าง/รอดึง PID เกิน 1 นาที — ปิดตัวค้างให้แล้ว", "warn")
+                            self.log(f"⏰ [{username}] Auto-Rejoin ค้าง/รอดึง PID เกิน {int(rj_wait)} วินาที — ปิดตัวค้างให้แล้ว (รอเปิดใหม่รอบถัดไป)", "warn")
+                            self._sleep_interruptible(2.0)
 
                     if self.stop_event.is_set():
                         break
+                    if not rejoin_succeeded:
+                        st.last_rejoin_at = time.monotonic()
+                        continue
                     st.rejoin_count += 1
                     total_rejoins += 1
                     self.log(
