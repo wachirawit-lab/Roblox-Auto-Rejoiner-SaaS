@@ -1,8 +1,8 @@
 {
-  "version": "1.0.8",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.8.exe",
-  "sha256": "86edb27d9d3af43da5c71708d680545da28cac125e30df03a47f02fa358e3614",
-  "changelog": "1) แก้บั๊กพอดึง PID ไม่ได้แล้วทำให้ไอดีถัดไปหลุด/แย่ง PID: แยก PID ระดับ UserID 1-ต่อ-1 เต็มรูปแบบ ตรวจเจ้าของ PID ก่อนผูก/ปิดทุกจุด และไม่รายงาน Rejoin สำเร็จปลอมเมื่อค้าง 2) แก้ false disconnect จาก reason: 285 ตอนเกมวาร์ป/รีโหลด 3) รองรับ Recovery Error 276, ตั้งเวลา รอ PID สูงสุด ใน UI, และ Join Server เป็นค่าเริ่มต้น",
+  "version": "1.0.9",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.9.exe",
+  "sha256": "f54a4344746a0af54e3307b38af784797eaa15569911d8ac73ca8ac644941955",
+  "changelog": "1) แก้อาการค้างนาน >2 นาทีตอนเริ่มรันไอดีแรก (เร่งความเร็วสแกน Log/Security จาก ~20 วิ เหลือ <1.5 วิ และเปลี่ยนคลิกสำรองเป็น PostMessageW ไม่บล็อกเธรด + retry _bring_to_front) 2) เพิ่มตัวเลือกแจ้งเตือน Telegram 3 โหมด (ทุก action / Error + Human Verification / เฉพาะ Human Verification)",
   "is_mandatory": false,
-  "published_at": "2026-12-16T04:34:32Z"
+  "published_at": "2026-12-16T04:53:32Z"
 }

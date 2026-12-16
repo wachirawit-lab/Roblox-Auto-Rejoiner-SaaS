@@ -594,7 +594,7 @@ class RAMController:
         has_prev = bool(user32.GetCursorPos(ctypes.byref(prev))) if restore_cursor else False
 
         user32.SetCursorPos(int(screen_x), int(screen_y))
-        time.sleep(0.03)
+        time.sleep(0.045)
 
         down = INPUT()
         down.type = INPUT_MOUSE
@@ -605,7 +605,7 @@ class RAMController:
         up.union.mi = MOUSEINPUT(0, 0, 0, MOUSEEVENTF_LEFTUP, 0, 0)
 
         user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT))
-        time.sleep(0.03)
+        time.sleep(0.045)
         user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
         time.sleep(0.03)
 
@@ -973,14 +973,16 @@ class RAMController:
         return self._get_window_text(edit_hwnd).strip().lower() == target.lower()
 
     def _click_button_msg(self, btn_hwnd: int) -> None:
+        # Use non-blocking PostMessageW so clicking Join/Follow never stalls our worker
+        # thread even if RAM's WinForms UI thread starts synchronous work immediately.
         b_rc = wintypes.RECT()
         if user32.GetClientRect(btn_hwnd, ctypes.byref(b_rc)):
             lp = self._make_lparam((b_rc.left + b_rc.right) // 2, (b_rc.top + b_rc.bottom) // 2)
-            user32.SendMessageW(btn_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
-            time.sleep(0.025)
-            user32.SendMessageW(btn_hwnd, WM_LBUTTONUP, 0, lp)
+            user32.PostMessageW(btn_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
+            time.sleep(0.035)
+            user32.PostMessageW(btn_hwnd, WM_LBUTTONUP, 0, lp)
         else:
-            user32.SendMessageW(btn_hwnd, BM_CLICK, 0, 0)
+            user32.PostMessageW(btn_hwnd, BM_CLICK, 0, 0)
 
     def click_action_button(
         self,
@@ -998,21 +1000,21 @@ class RAMController:
             raise RAMError(f"ไม่พบปุ่ม '{action}' ใน Roblox Account Manager")
 
         if click_mode == "real_click":
-            self._bring_to_front(main_hwnd)
-            rc = wintypes.RECT()
-            if not user32.GetWindowRect(btn_hwnd, ctypes.byref(rc)):
-                raise RAMError(f"อ่านตำแหน่งปุ่ม '{action}' ไม่สำเร็จ")
-            cx = (rc.left + rc.right) // 2
-            cy = (rc.top + rc.bottom) // 2
-            # Verify RAM is actually foreground AND unobstructed at (cx, cy); otherwise click via window messages
-            # (prevents inactive WinForms window from eating the first real click as focus-only).
-            fg = user32.GetForegroundWindow()
-            hit = user32.WindowFromPoint(wintypes.POINT(cx, cy))
-            hit_root = user32.GetAncestor(hit, GA_ROOT) if hit else 0
-            if fg == main_hwnd and (hit == btn_hwnd or hit_root == main_hwnd):
-                self._send_real_click(cx, cy, restore_cursor=restore_cursor)
-            else:
-                self._click_button_msg(btn_hwnd)
+            for _fg_try in range(2):
+                self._bring_to_front(main_hwnd)
+                rc = wintypes.RECT()
+                if not user32.GetWindowRect(btn_hwnd, ctypes.byref(rc)):
+                    raise RAMError(f"อ่านตำแหน่งปุ่ม '{action}' ไม่สำเร็จ")
+                cx = (rc.left + rc.right) // 2
+                cy = (rc.top + rc.bottom) // 2
+                fg = user32.GetForegroundWindow()
+                hit = user32.WindowFromPoint(wintypes.POINT(cx, cy))
+                hit_root = user32.GetAncestor(hit, GA_ROOT) if hit else 0
+                if fg == main_hwnd and (hit == btn_hwnd or hit_root == main_hwnd):
+                    self._send_real_click(cx, cy, restore_cursor=restore_cursor)
+                    return
+                time.sleep(0.1)
+            self._click_button_msg(btn_hwnd)
         else:
             self._click_button_msg(btn_hwnd)
 

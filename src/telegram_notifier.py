@@ -16,26 +16,28 @@ from typing import Optional, Tuple
 class TelegramNotifier:
     """Sends Telegram messages on a dedicated background worker thread so GUI never blocks."""
 
-    def __init__(self, enabled: bool = False, bot_token: str = "", chat_id: str = "") -> None:
+    def __init__(self, enabled: bool = False, bot_token: str = "", chat_id: str = "", mode: str = "all") -> None:
         self._lock = threading.Lock()
         self.enabled = enabled
         self.bot_token = bot_token.strip()
         self.chat_id = chat_id.strip()
+        self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
 
         self._queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=200)
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run_loop, daemon=True)
         self._worker.start()
 
-    def configure(self, enabled: bool, bot_token: str, chat_id: str) -> None:
+    def configure(self, enabled: bool, bot_token: str, chat_id: str, mode: str = "all") -> None:
         with self._lock:
             self.enabled = bool(enabled)
             self.bot_token = bot_token.strip()
             self.chat_id = chat_id.strip()
+            self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
 
-    def _get_creds(self) -> Tuple[bool, str, str]:
+    def _get_creds(self) -> Tuple[bool, str, str, str]:
         with self._lock:
-            return self.enabled, self.bot_token, self.chat_id
+            return self.enabled, self.bot_token, self.chat_id, self.mode
 
     @staticmethod
     def _post_message(bot_token: str, chat_id: str, html_text: str, timeout: float = 10.0) -> Tuple[bool, str]:
@@ -75,17 +77,24 @@ class TelegramNotifier:
 
     def send_sync(self, text: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None) -> Tuple[bool, str]:
         """Synchronously send a test message and return (ok, detail)."""
-        _en, cur_tok, cur_cid = self._get_creds()
+        _en, cur_tok, cur_cid, _mode = self._get_creds()
         tok = (bot_token if bot_token is not None else cur_tok).strip()
         cid = (chat_id if chat_id is not None else cur_cid).strip()
         ts = datetime.now().strftime("%H:%M:%S")
         msg = f"<b>[{ts}]</b> {html.escape(text)}"
         return self._post_message(tok, cid, msg)
 
-    def notify(self, icon: str, title: str, detail: str = "", username: str = "") -> None:
-        """Queue a formatted per-account or system notification asynchronously."""
-        enabled, tok, cid = self._get_creds()
+    def notify(self, icon: str, title: str, detail: str = "", username: str = "", category: str = "action") -> None:
+        """
+        Queue a formatted per-account or system notification asynchronously.
+        `category`: 'action' | 'error' | 'verify'
+        """
+        enabled, tok, cid, mode = self._get_creds()
         if not enabled or not tok or not cid:
+            return
+        if mode == "verify_only" and category != "verify":
+            return
+        if mode == "error_and_verify" and category not in ("verify", "error"):
             return
 
         ts = datetime.now().strftime("%H:%M:%S")

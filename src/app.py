@@ -975,10 +975,17 @@ class RobloxRejoinerApp:
 
         # 6. Telegram Notifications (Per-Account Actions)
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="6. แจ้งเตือน Telegram (ทุก Action ราย ID)", font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="6. แจ้งเตือน Telegram", font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(anchor="w")
 
         self.var_tg_enabled = tk.BooleanVar(value=True)
-        self._make_check(inner, "เปิดส่งแจ้งเตือน Telegram ทุก Action รายไอดี", self.var_tg_enabled).pack(anchor="w", pady=(3, 3))
+        self._make_check(inner, "เปิดส่งแจ้งเตือน Telegram", self.var_tg_enabled).pack(anchor="w", pady=(3, 1))
+
+        self.var_tg_mode = tk.StringVar(value="all")
+        tg_mode_box = tk.Frame(inner, bg=BG_CARD)
+        tg_mode_box.pack(fill="x", padx=(14, 0), pady=(0, 4))
+        self._make_radio(tg_mode_box, "1. แจ้งเตือนทุก action", self.var_tg_mode, "all").pack(anchor="w", pady=1)
+        self._make_radio(tg_mode_box, "2. แจ้งเตือน Error และ Human Verification", self.var_tg_mode, "error_and_verify").pack(anchor="w", pady=1)
+        self._make_radio(tg_mode_box, "3. แจ้งเตือนเฉพาะ Human Verification", self.var_tg_mode, "verify_only").pack(anchor="w", pady=1)
 
         tg_grid = tk.Frame(inner, bg=BG_CARD)
         tg_grid.pack(fill="x", pady=(0, 4))
@@ -1287,12 +1294,14 @@ class RobloxRejoinerApp:
         self.var_res_preset.set(preset)
         self.var_per_row.set(str(self.config.windows_per_row))
         self.var_tg_enabled.set(self.config.telegram_enabled)
+        self.var_tg_mode.set(self.config.telegram_notify_mode)
         self.var_tg_token.set(self.config.telegram_bot_token)
         self.var_tg_chat_id.set(self.config.telegram_chat_id)
         self.telegram.configure(
             self.config.telegram_enabled,
             self.config.telegram_bot_token,
             self.config.telegram_chat_id,
+            self.config.telegram_notify_mode,
         )
 
     def _read_settings_from_ui(self) -> AppConfig:
@@ -1367,6 +1376,7 @@ class RobloxRejoinerApp:
             auto_trim_ram=self.var_auto_trim_ram.get(),
             auto_minimize_windows=self.var_auto_minimize.get(),
             telegram_enabled=self.var_tg_enabled.get(),
+            telegram_notify_mode=self.var_tg_mode.get(),
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
@@ -1381,6 +1391,7 @@ class RobloxRejoinerApp:
                 self.config.telegram_enabled,
                 self.config.telegram_bot_token,
                 self.config.telegram_chat_id,
+                self.config.telegram_notify_mode,
             )
             save_config(self.config)
         except ValueError:
@@ -1559,13 +1570,14 @@ class RobloxRejoinerApp:
         ).pack(anchor="w", pady=(0, 8))
 
         v_enabled = tk.BooleanVar(value=self.var_tg_enabled.get())
+        v_mode = tk.StringVar(value=self.var_tg_mode.get())
         v_token = tk.StringVar(value=self.var_tg_token.get())
         v_chat = tk.StringVar(value=self.var_tg_chat_id.get())
         show_state = {"visible": False}
 
         tk.Checkbutton(
             body,
-            text="เปิดใช้งานส่งแจ้งเตือน Telegram ทุก Action รายไอดี",
+            text="เปิดใช้งานส่งแจ้งเตือน Telegram",
             variable=v_enabled,
             bg=BG_CARD,
             fg=FG_TEXT,
@@ -1575,7 +1587,29 @@ class RobloxRejoinerApp:
             font=("Segoe UI", 9),
             highlightthickness=0,
             cursor="hand2",
-        ).pack(anchor="w", pady=(0, 10))
+        ).pack(anchor="w", pady=(0, 4))
+
+        mode_frame = tk.Frame(body, bg=BG_CARD)
+        mode_frame.pack(fill="x", padx=(14, 0), pady=(0, 8))
+        for m_label, m_val in (
+            ("1. แจ้งเตือนทุก action", "all"),
+            ("2. แจ้งเตือน error และ human verification", "error_and_verify"),
+            ("3. แจ้งเตือนเฉพาะ human verification", "verify_only"),
+        ):
+            tk.Radiobutton(
+                mode_frame,
+                text=m_label,
+                variable=v_mode,
+                value=m_val,
+                bg=BG_CARD,
+                fg=FG_TEXT,
+                activebackground=BG_CARD,
+                activeforeground=FG_TEXT,
+                selectcolor=BG_MAIN,
+                font=("Segoe UI", 9),
+                highlightthickness=0,
+                cursor="hand2",
+            ).pack(anchor="w", pady=1)
 
         grid = tk.Frame(body, bg=BG_CARD)
         grid.pack(fill="x")
@@ -1652,11 +1686,12 @@ class RobloxRejoinerApp:
 
         def _do_save() -> None:
             self.var_tg_enabled.set(v_enabled.get())
+            self.var_tg_mode.set(v_mode.get())
             self.var_tg_token.set(v_token.get().strip())
             self.var_tg_chat_id.set(v_chat.get().strip())
             self._save_current_config()
             self.log(
-                f"📨 บันทึกการตั้งค่า Telegram เรียบร้อย (เปิดใช้งาน: {'ใช่' if v_enabled.get() else 'ไม่'} | Chat ID: {v_chat.get().strip()})",
+                f"📨 บันทึกการตั้งค่า Telegram เรียบร้อย (เปิดใช้งาน: {'ใช่' if v_enabled.get() else 'ไม่'} | โหมด: {v_mode.get()} | Chat ID: {v_chat.get().strip()})",
                 "success",
             )
             dlg.destroy()
@@ -2536,6 +2571,7 @@ class RobloxRejoinerApp:
             "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
             f"PID {pid} — กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
             username=label,
+            category="verify",
         )
 
         popup = tk.Toplevel(self.root)
@@ -3828,7 +3864,12 @@ class RobloxRejoinerApp:
         state.log_offset = 0
 
         if capture_timeout > 0:
-            first_wait = min(capture_timeout, 12.0)
+            self._set_run_banner(
+                f"กำลังเปิด: {username}",
+                f"กด '{action_label}' แล้ว — กำลังรอหน้าต่าง Roblox เปิดขึ้น...",
+                ACCENT_BLUE_HOVER,
+            )
+            first_wait = min(capture_timeout, 10.0)
             search_before = before_pids | self._other_tracked_pids(username)
             proc = self.monitor.wait_for_new_game_pid(
                 before_pids=search_before,
@@ -3966,7 +4007,9 @@ class RobloxRejoinerApp:
             return
 
         save_config(cfg)
-        self.telegram.configure(cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id)
+        self.telegram.configure(
+            cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id, cfg.telegram_notify_mode
+        )
         self.stop_event.clear()
         self._set_controls_running(True)
 
@@ -4017,7 +4060,7 @@ class RobloxRejoinerApp:
                 self._set_run_banner("สถานะ: เสร็จสิ้น", f"Rejoin {username} เรียบร้อยแล้ว", ACCENT_GREEN_HOVER)
             except RAMError as exc:
                 self.log(f"ผิดพลาด ({username}): {exc}", "error")
-                self.telegram.notify("❌", f"กด {cfg.action} ไม่สำเร็จ", str(exc).splitlines()[0], username=username)
+                self.telegram.notify("❌", f"กด {cfg.action} ไม่สำเร็จ", str(exc).splitlines()[0], username=username, category="error")
                 self._set_run_banner("สถานะ: เกิดข้อผิดพลาด", str(exc).splitlines()[0], ACCENT_RED_HOVER)
             finally:
                 self._set_controls_running(False)
@@ -4052,7 +4095,9 @@ class RobloxRejoinerApp:
             return
 
         save_config(cfg)
-        self.telegram.configure(cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id)
+        self.telegram.configure(
+            cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id, cfg.telegram_notify_mode
+        )
         self.stop_event.clear()
         self.round_count = 0
         self._set_controls_running(True)
@@ -4162,7 +4207,7 @@ class RobloxRejoinerApp:
                         f"❌ [{username}] กด Security ช้าหรือเข้าเกมไม่ได้ (เช่น Error 529) — ปิดหน้าต่างแล้วเปิดใหม่ให้อัตโนมัติ",
                         "error",
                     )
-                    self.telegram.notify("❌", "เข้าเกมไม่ได้หลัง Security (Error 529) — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username)
+                    self.telegram.notify("❌", "เข้าเกมไม่ได้หลัง Security (Error 529) — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
                     return True
 
                 elapsed = time.monotonic() - wait_start
@@ -4186,7 +4231,7 @@ class RobloxRejoinerApp:
                         f"⏰ [{username}] รอยืนยัน Security / เข้าเกมเกิน {int(max_wait_seconds)} วินาที — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ (ป้องกัน Error 529)",
                         "warn",
                     )
-                    self.telegram.notify("⏰", f"รอ Security เกิน {int(max_wait_seconds)} วิ — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username)
+                    self.telegram.notify("⏰", f"รอ Security เกิน {int(max_wait_seconds)} วิ — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
                     return True
 
                 rem = max(0, int(max_wait_seconds - elapsed)) if max_wait_seconds > 0 else 0
@@ -4353,7 +4398,7 @@ class RobloxRejoinerApp:
         self._last_auto_multi_reset = now
 
         self.log(f"🔧 Multi-Roblox ไม่ทำงาน ({reason}) — กำลังรีเซ็ตให้อัตโนมัติ: ปิด RAM + Roblox ทั้งหมด แล้วเปิด RAM ใหม่ก่อน", "warn")
-        self.telegram.notify("🔧", "Multi-Roblox ชนกัน — กำลังรีเซ็ตอัตโนมัติ", reason)
+        self.telegram.notify("🔧", "Multi-Roblox ชนกัน — กำลังรีเซ็ตอัตโนมัติ", reason, category="error")
         self._set_run_banner(
             "🔧 กำลังรีเซ็ต Multi-Roblox อัตโนมัติ...",
             "ปิด RAM + Roblox ทั้งหมด (รวม Tray) → เปิด RAM ใหม่ก่อน → เปิดไอดีต่อ",
@@ -4516,7 +4561,7 @@ class RobloxRejoinerApp:
                     )
                 except RAMError as exc:
                     self.log(f"[{idx}/{total}] '{username}' ผิดพลาด: {exc}", "error")
-                    self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username)
+                    self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username, category="error")
                     self._update_account_badge(username, "disconnected", "ผิดพลาด")
 
                 # Immediately catch singleton kick before waiting on Security or game load
@@ -4965,7 +5010,7 @@ class RobloxRejoinerApp:
                         just_reset_multi = True
                         break
                     singleton_conflict_detected = True
-                    self.telegram.notify("⛔", "หยุดชั่วคราว: Multi-Roblox ชนกัน", reason, username=username)
+                    self.telegram.notify("⛔", "หยุดชั่วคราว: Multi-Roblox ชนกัน", reason, username=username, category="error")
                     self._set_run_banner(
                         "⛔ หยุดชั่วคราว: Multi-Roblox ชนกัน",
                         "ปิด 'Auto Close Last Process' ใน RAM -> กด 'ปิด Roblox ทั้งหมด' -> รีสตาร์ท RAM แล้วลองใหม่",
@@ -4984,6 +5029,7 @@ class RobloxRejoinerApp:
                     "ตรวจพบอาการหลุด — กำลังปิดจอเก่าและ Rejoin อัตโนมัติ",
                     reason,
                     username=username,
+                    category="error",
                 )
                 self._set_run_banner(
                     f"⚠ ตรวจพบ {username} หลุด!",
@@ -5087,7 +5133,7 @@ class RobloxRejoinerApp:
                 except RAMError as exc:
                     st.last_rejoin_at = time.monotonic()
                     self.log(f"[{username}] Auto-Rejoin ไม่สำเร็จ: {exc}", "error")
-                    self.telegram.notify("❌", "Auto-Rejoin ไม่สำเร็จ", str(exc).splitlines()[0], username=username)
+                    self.telegram.notify("❌", "Auto-Rejoin ไม่สำเร็จ", str(exc).splitlines()[0], username=username, category="error")
 
             if self.stop_event.is_set():
                 break
