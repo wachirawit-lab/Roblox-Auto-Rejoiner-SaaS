@@ -1,0 +1,8 @@
+{
+  "version": "1.0.3",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.3.exe",
+  "sha256": "7ecf0d67f41ba2ba59dd49116794d424d84f52b8132e179396a306f098dedf4b",
+  "changelog": "ตรวจสอบล็อก Multi-Roblox จริงก่อนเริ่มทำงาน และรีเซ็ต RAM/Roblox อัตโนมัติทันทีหากเปิดจอใหม่แล้วจอเก่าโดนเตะ",
+  "is_mandatory": false,
+  "published_at": "2026-12-16T02:36:52Z"
+}

@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 
 
 def get_resource_path(relative_path: str) -> Path:

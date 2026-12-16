@@ -26,6 +26,7 @@ export interface Env {
 
   HWID_DAYS?: string;
   HWID_RESET_COOLDOWN_DAYS?: string;
+  ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
 }
 
 export function getCfg(env: Env) {
@@ -50,7 +51,7 @@ export interface AuthUser {
   is_banned: boolean;
 }
 
-export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.0.2.exe";
+export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.0.3.exe";
 
 export function normalizeRelease<T extends { version?: string; download_url?: string }>(
   rel: T | null | undefined,
@@ -70,7 +71,7 @@ export function normalizeRelease<T extends { version?: string; download_url?: st
     }
     return rel;
   }
-  const ver = (rel.version || "1.0.2").trim().replace(/^v/i, "");
+  const ver = (rel.version || "1.0.3").trim().replace(/^v/i, "");
   return {
     ...rel,
     download_url: `${cleanOrigin}/downloads/RobloxAutoRejoiner_Setup_v${ver}.exe`,

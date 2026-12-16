@@ -54,6 +54,10 @@ STATUS_COLORS = {
 }
 
 
+class _SingletonConflict(Exception):
+    """Raised when a newly launched Roblox window caused Roblox to close an older window."""
+
+
 class RobloxRejoinerApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -3832,12 +3836,33 @@ class RobloxRejoinerApp:
                 else:
                     close_own = True
 
+                if self.monitor.count_game_clients() == 0:
+                    self._preflight_multi_roblox()
+                before_live = {
+                    s.pid: s.log_path
+                    for u, s in self.tracked_states.items()
+                    if u != username and s.pid and s.log_path and self.monitor.is_pid_alive(s.pid)
+                }
                 self._launch_and_track_account(
                     username=username,
                     cfg=cfg,
                     capture_timeout=12.0,
                     close_own_old=close_own,
                 )
+                if before_live:
+                    kicked = self.monitor.detect_singleton_kicks(before_live)
+                    if kicked:
+                        victims = [self._find_username_for_pid(p) for p in kicked]
+                        self.log(
+                            f"⛔ เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน แนะนำกด 'รีเซ็ต Multi-Roblox'",
+                            "error",
+                        )
+                        self._set_run_banner(
+                            "⛔ Multi-Roblox ชนกัน",
+                            "จอเก่าเด้งออก: กด 'รีเซ็ต Multi-Roblox' ด้านบนก่อนเปิดหลายจอ",
+                            ACCENT_RED_HOVER,
+                        )
+                        return
                 self.log(f"เลือก '{username}' -> กด '{cfg.action}' สำเร็จ", "success")
                 self._set_run_banner("สถานะ: เสร็จสิ้น", f"Rejoin {username} เรียบร้อยแล้ว", ACCENT_GREEN_HOVER)
             except RAMError as exc:
@@ -4013,7 +4038,101 @@ class RobloxRejoinerApp:
             # Loop again in case another window is also waiting on Security
         return False
 
+    def _auto_reset_multi_roblox_blocking(self, reason: str) -> bool:
+        """
+        Worker-thread helper: close RAM + ALL Roblox (incl. tray), fix RAMSettings.ini,
+        relaunch RAM FIRST so it owns the Multi-Roblox lock, then wait until RAM is ready.
+        """
+        now = time.monotonic()
+        last = getattr(self, "_last_auto_multi_reset", 0.0)
+        if last and now - last < 120.0:
+            self.log("⛔ เพิ่งรีเซ็ต Multi-Roblox ไปแล้วไม่ถึง 2 นาที — ไม่รีเซ็ตซ้ำเพื่อกันวนลูป", "error")
+            return False
+        self._last_auto_multi_reset = now
+
+        self.log(f"🔧 Multi-Roblox ไม่ทำงาน ({reason}) — กำลังรีเซ็ตให้อัตโนมัติ: ปิด RAM + Roblox ทั้งหมด แล้วเปิด RAM ใหม่ก่อน", "warn")
+        self.telegram.notify("🔧", "Multi-Roblox ชนกัน — กำลังรีเซ็ตอัตโนมัติ", reason)
+        self._set_run_banner(
+            "🔧 กำลังรีเซ็ต Multi-Roblox อัตโนมัติ...",
+            "ปิด RAM + Roblox ทั้งหมด (รวม Tray) → เปิด RAM ใหม่ก่อน → เปิดไอดีต่อ",
+            ACCENT_AMBER,
+        )
+        closed_ram, closed_rbx, _changes, exe = self.monitor.reset_multi_roblox(self.config.ram_folder)
+        for st in self.tracked_states.values():
+            st.pid = None
+            st.log_path = None
+            st.awaiting_verification = False
+            st.verification_notified = False
+            st.closed_by_singleton_conflict = False
+            st.status = "idle"
+            st.status_detail = "พร้อม"
+            self._update_account_badge(st.username, "idle", "พร้อม")
+        if not exe:
+            self.log("❌ ไม่พบ Roblox Account Manager.exe สำหรับเปิดใหม่", "error")
+            return False
+
+        deadline = time.monotonic() + 45.0
+        while not self.stop_event.is_set():
+            status = self.controller.get_status()
+            if status.connected and status.account_count > 0:
+                break
+            if time.monotonic() > deadline:
+                self.log("❌ เปิด RAM ใหม่แล้วแต่รอโหลดรายชื่อเกิน 45 วินาที", "error")
+                return False
+            self.stop_event.wait(1.0)
+        if self.stop_event.is_set():
+            return False
+        self.stop_event.wait(2.0)
+
+        if self.monitor.multi_roblox_lock_ok() is False:
+            self.log(
+                "❌ RAM เปิดใหม่แล้วแต่ยังไม่ถือล็อก Multi-Roblox — กรุณาเปิดตั้งค่า RAM (รูปฟันเฟือง) แล้วติ๊ก 'Multi Roblox' ให้เปิดอยู่",
+                "error",
+            )
+            return False
+
+        try:
+            self.controller.set_place_and_job_id(place_id=self.config.ram_place_id, job_id=self.config.ram_job_id)
+            if self.config.main_account_username:
+                self.controller.set_follow_username(self.config.main_account_username)
+        except Exception:
+            pass
+        self.root.after(0, self.refresh_accounts)
+        self.log(f"✅ รีเซ็ต Multi-Roblox สำเร็จ (ปิด RAM {closed_ram}, ปิด Roblox {closed_rbx}) — RAM ถือล็อกแล้ว เปิดหลายจอได้ปกติ", "success")
+        return True
+
+    def _preflight_multi_roblox(self) -> bool:
+        """Before running: make sure RAM truly owns the Multi-Roblox lock (else new windows kick old ones)."""
+        if self.monitor.count_game_clients() == 0:
+            # Clear hidden tray zombies that could be holding Roblox's singleton lock
+            if self.monitor.close_all_games(include_tray=True):
+                time.sleep(0.5)
+            if self.monitor.multi_roblox_lock_ok() is False:
+                self.log("⚠ ตรวจพบ RAM ไม่ได้ถือล็อก Multi-Roblox (เปิดจอใหม่จะเตะจอเก่าหลุด)", "warn")
+                self._last_auto_multi_reset = 0.0
+                self._auto_reset_multi_roblox_blocking("ตรวจก่อนเริ่มทำงาน")
+        return not self.stop_event.is_set()
+
     def _execute_one_round(self, cfg: AppConfig) -> bool:
+        for attempt in range(2):
+            try:
+                return self._execute_one_round_inner(cfg)
+            except _SingletonConflict as exc:
+                self.log(f"⛔ {exc}", "error")
+                if attempt == 0 and self._auto_reset_multi_roblox_blocking(str(exc)):
+                    self.round_count = max(0, self.round_count - 1)
+                    self.log("🔁 เริ่มรอบใหม่หลังรีเซ็ต Multi-Roblox", "info")
+                    continue
+                self._set_run_banner(
+                    "⛔ หยุด: Multi-Roblox ไม่ทำงาน",
+                    "เปิดตั้งค่า RAM ติ๊ก Multi Roblox → กด 'รีเซ็ต Multi-Roblox' แล้วลองใหม่",
+                    ACCENT_RED_HOVER,
+                )
+                self.stop_event.set()
+                return False
+        return False
+
+    def _execute_one_round_inner(self, cfg: AppConfig) -> bool:
         usernames = self._order_usernames_main_first(cfg.selected_usernames, cfg)
         total = len(usernames)
         self.round_count += 1
@@ -4069,6 +4188,12 @@ class RobloxRejoinerApp:
             )
             t_start = time.monotonic()
             state: Optional[AccountMonitorState] = None
+            # Remember other accounts' live windows so we can detect if this launch kicks them
+            before_live = {
+                s.pid: s.log_path
+                for u, s in self.tracked_states.items()
+                if u != username and s.pid and s.log_path and self.monitor.is_pid_alive(s.pid)
+            }
             try:
                 capture_wait = min(max(cfg.delay_between_accounts, 12.0), 25.0)
                 state = self._launch_and_track_account(
@@ -4082,12 +4207,28 @@ class RobloxRejoinerApp:
                 self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username)
                 self._update_account_badge(username, "disconnected", "ผิดพลาด")
 
+            # Immediately catch singleton kick before waiting on Security or game load
+            if before_live:
+                kicked_now = self.monitor.detect_singleton_kicks(before_live)
+                if kicked_now:
+                    victims = [self._find_username_for_pid(p) for p in kicked_now]
+                    raise _SingletonConflict(
+                        f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
+                    )
+
             # Phase A: Wait until this account ACTUALLY enters the game ('online') OR triggers Security!
             # Guarantees we never rush to the next account before Security has time to appear (~5-10s).
             load_deadline = time.monotonic() + max(25.0, cfg.delay_between_accounts)
             last_global_sec_scan = 0.0
             while not self.stop_event.is_set():
                 now_m = time.monotonic()
+                if before_live:
+                    kicked_mid = self.monitor.detect_singleton_kicks(before_live)
+                    if kicked_mid:
+                        victims = [self._find_username_for_pid(p) for p in kicked_mid]
+                        raise _SingletonConflict(
+                            f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
+                        )
                 if state and state.pid:
                     if not state.userid and state.log_path:
                         uid = self.monitor.extract_userid_from_log(state.log_path)
@@ -4151,6 +4292,14 @@ class RobloxRejoinerApp:
 
             if self.stop_event.is_set():
                 return False
+
+            if before_live:
+                kicked = self.monitor.detect_singleton_kicks(before_live)
+                if kicked:
+                    victims = [self._find_username_for_pid(p) for p in kicked]
+                    raise _SingletonConflict(
+                        f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
+                    )
 
             # If this was the Main account in MainJoinOthersFollow mode and alts will Follow next,
             # give Roblox Presence ~3.5s after entering game so Follow finds the server immediately!
@@ -4369,6 +4518,7 @@ class RobloxRejoinerApp:
             self._sync_all_states_by_userid()
             online_count = 0
             verify_count = 0
+            just_reset_multi = False
             for username in usernames:
                 if self.stop_event.is_set():
                     break
@@ -4445,8 +4595,11 @@ class RobloxRejoinerApp:
 
                 # Stop auto-rejoining in a loop if Roblox closed due to Multi-Roblox singleton conflict!
                 if st.closed_by_singleton_conflict:
-                    singleton_conflict_detected = True
                     self.log(f"⛔ [{username}] {reason}", "error")
+                    if self._auto_reset_multi_roblox_blocking(reason):
+                        just_reset_multi = True
+                        break
+                    singleton_conflict_detected = True
                     self.telegram.notify("⛔", "หยุดชั่วคราว: Multi-Roblox ชนกัน", reason, username=username)
                     self._set_run_banner(
                         "⛔ หยุดชั่วคราว: Multi-Roblox ชนกัน",
@@ -4522,6 +4675,9 @@ class RobloxRejoinerApp:
             if self.stop_event.is_set():
                 break
 
+            if just_reset_multi:
+                continue
+
             verify_note = f" | รอยืนยัน Security: {verify_count}" if verify_count else ""
             self._set_run_banner(
                 f"🛡 กำลังเฝ้าระวัง: ออนไลน์ {online_count}/{len(usernames)} ไอดี{verify_note}",
@@ -4541,6 +4697,8 @@ class RobloxRejoinerApp:
 
     def _run_worker(self, cfg: AppConfig, mode: str, interval_sec: int) -> None:
         try:
+            if not self._preflight_multi_roblox():
+                return
             if mode == "once":
                 completed = self._execute_one_round(cfg)
                 if completed:

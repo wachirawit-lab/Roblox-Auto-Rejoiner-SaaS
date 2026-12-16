@@ -664,6 +664,75 @@ class RobloxMonitor:
                 user32.AttachThreadInput(cur_tid, fg_tid, False)
         return True
 
+    @staticmethod
+    def is_singleton_mutex_present() -> bool:
+        """
+        True ONLY if the global ROBLOX_singletonMutex exists AND is genuinely locked
+        (WaitForSingleObject == WAIT_TIMEOUT 0x102), rather than unowned or abandoned.
+        """
+        try:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+            k32.OpenMutexW.restype = wintypes.HANDLE
+            k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k32.WaitForSingleObject.restype = wintypes.DWORD
+            k32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+            k32.ReleaseMutex.restype = wintypes.BOOL
+            # SYNCHRONIZE (0x00100000) | MUTEX_MODIFY_STATE (0x00000001)
+            h = k32.OpenMutexW(0x00100001, False, "ROBLOX_singletonMutex")
+            if h:
+                try:
+                    wait_res = k32.WaitForSingleObject(h, 0)
+                    if wait_res == 0x102:  # WAIT_TIMEOUT -> held by another process (RAM)
+                        return True
+                    if wait_res in (0x0, 0x80):  # Acquired unowned/abandoned -> release immediately
+                        k32.ReleaseMutex(h)
+                finally:
+                    kernel32.CloseHandle(h)
+        except Exception:
+            pass
+        return False
+
+    def is_ram_running(self) -> bool:
+        return bool(self._snapshot_pids_by_names({RAM_EXE_NAME}))
+
+    def multi_roblox_lock_ok(self) -> Optional[bool]:
+        """
+        Check whether RAM really owns the Multi-Roblox lock.
+        Only decidable when NO Roblox process is running (returns None otherwise):
+        RAM running + mutex exists  -> True (RAM holds it)
+        RAM running + mutex missing -> False (RAM failed to grab it -> new windows will kick old ones)
+        """
+        if self._snapshot_roblox_pids():
+            return None
+        if not self.is_ram_running():
+            return False
+        return self.is_singleton_mutex_present()
+
+    def detect_singleton_kicks(self, before: Dict[int, Optional[Path]]) -> List[int]:
+        """
+        Given {pid: log_path} of windows alive BEFORE a launch, return PIDs that have since
+        been closed by Roblox's own singleton check (new window kicked the old one).
+        """
+        kicked: List[int] = []
+        for pid, log_path in before.items():
+            if self._log_tail_has_singleton_kick(log_path):
+                kicked.append(pid)
+        return kicked
+
+    @staticmethod
+    def _log_tail_has_singleton_kick(log_path: Optional[Path]) -> bool:
+        if not log_path or not log_path.is_file():
+            return False
+        try:
+            size = log_path.stat().st_size
+            with open(log_path, "rb") as fh:
+                fh.seek(max(0, size - 16384))
+                text = fh.read().decode("utf-8", errors="ignore")
+            return bool(SINGLETON_KICK_PATTERN.search(text))
+        except Exception:
+            return False
+
     def reset_multi_roblox(self, ram_folder: str) -> Tuple[int, int, List[str], Optional[Path]]:
         """
         Cleanly reset Multi-Roblox in the exact required order:
@@ -679,6 +748,14 @@ class RobloxMonitor:
                 closed_ram += 1
 
         closed_rbx = self.close_all_games(include_tray=True)
+        # Make sure EVERY Roblox process (incl. hidden tray zombies) is gone so RAM can own the lock
+        for _ in range(10):
+            leftovers = self._snapshot_roblox_pids()
+            if not leftovers:
+                break
+            for lpid, _n in leftovers:
+                self.close_pid(lpid, graceful_timeout=0.5)
+            time.sleep(0.3)
         time.sleep(0.6)
 
         _changed, changes = self.fix_ram_multi_settings(ram_folder)
