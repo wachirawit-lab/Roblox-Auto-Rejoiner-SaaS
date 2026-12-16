@@ -11,7 +11,17 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
+
+
+def sanitize_place_id(raw: str) -> str:
+    """Keep digits only and collapse accidental double-paste (e.g. '1278...1278...')."""
+    s = "".join(ch for ch in (raw or "").strip() if ch.isdigit())
+    if len(s) >= 12 and len(s) % 2 == 0:
+        half = len(s) // 2
+        if s[:half] == s[half:]:
+            s = s[:half]
+    return s
 
 
 def get_resource_path(relative_path: str) -> Path:
@@ -124,7 +134,7 @@ def load_config() -> AppConfig:
         if isinstance(raw.get("main_account_username"), str):
             cfg.main_account_username = raw["main_account_username"].strip()
         if isinstance(raw.get("ram_place_id"), str):
-            cfg.ram_place_id = raw["ram_place_id"].strip()
+            cfg.ram_place_id = sanitize_place_id(raw["ram_place_id"])
         if isinstance(raw.get("ram_job_id"), str):
             cfg.ram_job_id = raw["ram_job_id"].strip()
         if raw.get("click_mode") in ("real_click", "background"):

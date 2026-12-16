@@ -1,8 +1,8 @@
 {
-  "version": "1.0.4",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.4.exe",
-  "sha256": "63fef0c6156351e7a5fb2421a9cf4c9f8ea180f6f42c1d3404da9f4f6cb74717",
-  "changelog": "แก้ปัญหากด Security ช้าแล้วติด Error 529 ค้าง, รอดึง PID หรือโหลดเข้าเกมเกิน 1 นาทีปิดเปิดใหม่อัตโนมัติ, ตรวจล็อก Multi-Roblox จริงและ Auto-Sync เข้า Supabase",
+  "version": "1.0.5",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.5.exe",
+  "sha256": "67cddca7d695ce9b545192d8d79e1bdace8ffbd93c36052c5dc79bd8fa8d0b4e",
+  "changelog": "แก้ปัญหา Place ID เบิ้ลซ้ำที่ทำให้ RAM ไม่เปิด Roblox, เพิ่มความเสถียรการดึงหน้าต่างและคลิกปุ่ม Join Server/Follow บน RAM, และแก้ระบบรอ PID/Security ค้างเกิน 1 นาที",
   "is_mandatory": false,
-  "published_at": "2026-12-16T03:37:36Z"
+  "published_at": "2026-12-16T04:11:26Z"
 }

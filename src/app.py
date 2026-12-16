@@ -19,6 +19,7 @@ from config import (
     get_resource_path,
     load_config,
     save_config,
+    sanitize_place_id,
 )
 from license_client import LicenseClient, LicenseVerifyResult, ReleaseInfo, is_newer_version
 from ram_controller import AccountItem, RAMController, RAMError, enable_dpi_awareness, resolve_ram_exe
@@ -1332,7 +1333,7 @@ class RobloxRejoinerApp:
             selected_usernames=selected,
             action=self.var_action.get(),
             main_account_username=self.var_main_account.get().strip(),
-            ram_place_id=self.var_ram_place_id.get().strip(),
+            ram_place_id=sanitize_place_id(self.var_ram_place_id.get()),
             ram_job_id=self.var_ram_job_id.get().strip(),
             click_mode=self.var_click_mode.get(),
             delay_between_accounts=delay_acc,
@@ -1375,13 +1376,7 @@ class RobloxRejoinerApp:
 
     @staticmethod
     def _sanitize_place_id(raw: str) -> str:
-        s = "".join(ch for ch in (raw or "").strip() if ch.isdigit())
-        # Guard against accidental double-paste (e.g. "127888232241302127888232241302")
-        if len(s) >= 12 and len(s) % 2 == 0:
-            half = len(s) // 2
-            if s[:half] == s[half:]:
-                s = s[:half]
-        return s
+        return sanitize_place_id(raw)
 
     def _on_place_job_changed(self) -> None:
         raw_p = self.var_ram_place_id.get().strip()

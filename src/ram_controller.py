@@ -45,6 +45,11 @@ LVIR_LABEL = 2
 # Window & Button Messages
 SW_RESTORE = 9
 SW_SHOW = 5
+HWND_TOPMOST = ctypes.c_void_p(-1)
+HWND_NOTOPMOST = ctypes.c_void_p(-2)
+SWP_NOMOVE = 0x0002
+SWP_NOSIZE = 0x0001
+SWP_SHOWWINDOW = 0x0040
 WM_SETTEXT = 0x000C
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
@@ -211,6 +216,17 @@ user32.SendMessageW.restype = ctypes.c_ssize_t
 
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.PostMessageW.restype = wintypes.BOOL
+
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    ctypes.c_void_p,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+]
+user32.SetWindowPos.restype = wintypes.BOOL
 
 GA_ROOT = 2
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
@@ -559,6 +575,9 @@ class RAMController:
                 attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
             if target_tid and target_tid != cur_tid:
                 attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+            flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            user32.SetWindowPos(main_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+            user32.SetWindowPos(main_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
             user32.BringWindowToTop(main_hwnd)
             user32.SetForegroundWindow(main_hwnd)
         finally:
@@ -834,9 +853,18 @@ class RAMController:
                     best_hwnd = ch_hwnd
         return best_hwnd
 
+    @staticmethod
+    def _clean_place_id(raw: str) -> str:
+        s = "".join(ch for ch in (raw or "").strip() if ch.isdigit())
+        if len(s) >= 12 and len(s) % 2 == 0:
+            half = len(s) // 2
+            if s[:half] == s[half:]:
+                s = s[:half]
+        return s
+
     def set_place_and_job_id(self, place_id: str = "", job_id: str = "") -> Tuple[bool, bool]:
         """Auto-fill RAM's Place ID and/or Job ID (Private Server Link) textboxes."""
-        p_val = (place_id or "").strip()
+        p_val = self._clean_place_id(place_id)
         j_val = (job_id or "").strip()
         if not p_val and not j_val:
             return False, False
@@ -881,8 +909,9 @@ class RAMController:
             return False
 
         updates: dict[str, str] = {}
-        if place_id.strip():
-            updates["SavedPlaceId"] = place_id.strip()
+        clean_pid = RAMController._clean_place_id(place_id)
+        if clean_pid:
+            updates["SavedPlaceId"] = clean_pid
         if follow_user.strip():
             updates["SavedFollowUser"] = follow_user.strip()
         if disable_shuffle:
@@ -943,6 +972,16 @@ class RAMController:
         time.sleep(0.05)
         return self._get_window_text(edit_hwnd).strip().lower() == target.lower()
 
+    def _click_button_msg(self, btn_hwnd: int) -> None:
+        b_rc = wintypes.RECT()
+        if user32.GetClientRect(btn_hwnd, ctypes.byref(b_rc)):
+            lp = self._make_lparam((b_rc.left + b_rc.right) // 2, (b_rc.top + b_rc.bottom) // 2)
+            user32.SendMessageW(btn_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
+            time.sleep(0.025)
+            user32.SendMessageW(btn_hwnd, WM_LBUTTONUP, 0, lp)
+        else:
+            user32.SendMessageW(btn_hwnd, BM_CLICK, 0, 0)
+
     def click_action_button(
         self,
         action: str = "Join Server",
@@ -965,15 +1004,15 @@ class RAMController:
                 raise RAMError(f"อ่านตำแหน่งปุ่ม '{action}' ไม่สำเร็จ")
             cx = (rc.left + rc.right) // 2
             cy = (rc.top + rc.bottom) // 2
-            # Verify RAM's button is actually unobstructed at (cx, cy); otherwise use BM_CLICK
+            # Verify RAM's button is actually unobstructed at (cx, cy); otherwise click via window messages
             hit = user32.WindowFromPoint(wintypes.POINT(cx, cy))
             hit_root = user32.GetAncestor(hit, GA_ROOT) if hit else 0
             if hit == btn_hwnd or hit_root == main_hwnd:
                 self._send_real_click(cx, cy, restore_cursor=restore_cursor)
             else:
-                user32.SendMessageW(btn_hwnd, BM_CLICK, 0, 0)
+                self._click_button_msg(btn_hwnd)
         else:
-            user32.SendMessageW(btn_hwnd, BM_CLICK, 0, 0)
+            self._click_button_msg(btn_hwnd)
 
     def rejoin_account(
         self,
