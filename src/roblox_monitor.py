@@ -2033,6 +2033,37 @@ class RobloxMonitor:
         return drives
 
     @staticmethod
+    def get_configured_pagefile_summary() -> str:
+        """Read configured Windows PagingFiles from Registry (shows pending size even before reboot)."""
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
+            ) as k:
+                val, _ = winreg.QueryValueEx(k, "PagingFiles")
+            if isinstance(val, (list, tuple)):
+                entries = [str(x).strip() for x in val if str(x).strip()]
+            else:
+                entries = [str(val).strip()] if val else []
+            parts = []
+            for ent in entries:
+                toks = ent.split()
+                if len(toks) >= 3 and toks[1].isdigit() and toks[2].isdigit():
+                    init_gb = round(int(toks[1]) / 1024.0, 1)
+                    max_gb = round(int(toks[2]) / 1024.0, 1)
+                    if init_gb == 0 and max_gb == 0:
+                        parts.append(f"{toks[0]} (อัตโนมัติ)")
+                    elif init_gb == max_gb:
+                        parts.append(f"{toks[0]} ({int(init_gb) if init_gb.is_integer() else init_gb} GB)")
+                    else:
+                        parts.append(f"{toks[0]} ({init_gb}–{max_gb} GB)")
+                elif len(toks) >= 1:
+                    parts.append(f"{toks[0]} (อัตโนมัติ)")
+            return ", ".join(parts) if parts else "อัตโนมัติ (System Managed)"
+        except Exception:
+            return ""
+
+    @staticmethod
     def apply_pagefile_setting(
         work_dir: Path,
         size_gb: int,
@@ -2134,7 +2165,8 @@ class RobloxMonitor:
         deadline = time.monotonic() + 45.0
         while time.monotonic() < deadline:
             if result_path.is_file():
-                text = result_path.read_text(encoding="utf-8", errors="ignore").strip()
+                # Strip UTF-8 BOM written by Windows PowerShell 5.1 (`-Encoding UTF8`)
+                text = result_path.read_text(encoding="utf-8-sig", errors="ignore").lstrip("\ufeff").strip()
                 if text.startswith("OK|"):
                     if size_gb <= 0:
                         return True, "คืนค่า Pagefile เป็นแบบอัตโนมัติ (Windows Managed) เรียบร้อยแล้ว"

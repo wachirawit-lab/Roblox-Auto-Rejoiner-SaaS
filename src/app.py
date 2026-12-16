@@ -2880,18 +2880,21 @@ class RobloxRejoinerApp:
 
         info_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
         info_box.pack(fill="x", pady=(0, 10))
-        tk.Label(
+        cfg_pf = self.monitor.get_configured_pagefile_summary()
+        lbl_pf_info = tk.Label(
             info_box,
             text=(
                 f"RAM จริง (Physical) : {rep['total_ram_gb']} GB\n"
-                f"Pagefile ปัจจุบัน    : ~{rep['pagefile_gb']} GB (Commit รวม {rep['total_commit_gb']} GB)"
+                f"Pagefile ใช้งานจริง  : ~{rep['pagefile_gb']} GB (Commit รวม {rep['total_commit_gb']} GB)\n"
+                f"ค่าที่ตั้งไว้ในระบบ   : {cfg_pf or 'อัตโนมัติ'} (มีผลหลัง Restart)"
             ),
             font=("Consolas", 9),
             fg=FG_TEXT,
             bg=BG_MAIN,
             justify="left",
             anchor="w",
-        ).pack(fill="x", padx=12, pady=8)
+        )
+        lbl_pf_info.pack(fill="x", padx=12, pady=8)
 
         # Drive selection row
         drv_row = tk.Frame(body, bg=BG_CARD)
@@ -2957,6 +2960,15 @@ class RobloxRejoinerApp:
                             text=("✅ " + msg + " — แนะนำให้ Restart เครื่อง 1 ครั้ง") if ok else ("❌ " + msg),
                             fg=ACCENT_GREEN_HOVER if ok else ACCENT_RED_HOVER,
                         )
+                        if ok:
+                            new_cfg_pf = self.monitor.get_configured_pagefile_summary()
+                            lbl_pf_info.configure(
+                                text=(
+                                    f"RAM จริง (Physical) : {rep['total_ram_gb']} GB\n"
+                                    f"Pagefile ใช้งานจริง  : ~{rep['pagefile_gb']} GB (Commit รวม {rep['total_commit_gb']} GB)\n"
+                                    f"ค่าที่ตั้งไว้ในระบบ   : {new_cfg_pf or 'อัตโนมัติ'} (รอ Restart)"
+                                )
+                            )
                     if ok:
                         restart_now = messagebox.askyesno(
                             "ตั้งค่า Pagefile สำเร็จ — แนะนำให้ Restart เครื่อง",
