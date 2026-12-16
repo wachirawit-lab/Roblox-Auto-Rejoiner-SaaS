@@ -1,8 +1,8 @@
 {
-  "version": "1.0.5",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.5.exe",
-  "sha256": "67cddca7d695ce9b545192d8d79e1bdace8ffbd93c36052c5dc79bd8fa8d0b4e",
-  "changelog": "แก้ปัญหา Place ID เบิ้ลซ้ำที่ทำให้ RAM ไม่เปิด Roblox, เพิ่มความเสถียรการดึงหน้าต่างและคลิกปุ่ม Join Server/Follow บน RAM, และแก้ระบบรอ PID/Security ค้างเกิน 1 นาที",
+  "version": "1.0.6",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.6.exe",
+  "sha256": "bfe9e61f98407ccedfcde33e4868d6c6b4c9b76c851b4f15b718df975b29c91e",
+  "changelog": "แก้ปัญหากด Join Server/Follow แล้วหน้าต่าง RAM ไม่โฟกัสหรือคลิกไม่ติด, กดซ้ำอัตโนมัติในโหมดเบื้องหลังหากยังไม่เริ่มโปรเซสใน 12 วิ, ล้าง Place ID เบิ้ลซ้ำ, และแก้ค้างรอ PID/Security เกิน 1 นาที",
   "is_mandatory": false,
-  "published_at": "2026-12-16T04:11:26Z"
+  "published_at": "2026-12-16T04:14:51Z"
 }

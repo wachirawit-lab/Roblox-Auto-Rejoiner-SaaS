@@ -3733,11 +3733,40 @@ class RobloxRejoinerApp:
         state.log_offset = 0
 
         if capture_timeout > 0:
+            first_wait = min(capture_timeout, 12.0)
             proc = self.monitor.wait_for_new_game_pid(
                 before_pids=before_pids,
-                timeout=capture_timeout,
+                timeout=first_wait,
                 stop_event=self.stop_event,
             )
+            rem_wait = max(0.0, capture_timeout - first_wait)
+            if proc is None and not self.stop_event.is_set():
+                new_pids_started = self.monitor.get_all_roblox_pids() - before_pids
+                if not new_pids_started:
+                    self.log(
+                        f"🔁 [{username}] ยังไม่พบโปรเซส Roblox เริ่มทำงานภายใน {int(first_wait)} วิ — ส่งคำสั่งกด {action_label} ซ้ำให้อัตโนมัติ",
+                        "warn",
+                    )
+                    try:
+                        self.controller.rejoin_account(
+                            username=username,
+                            action=effective_action,
+                            click_mode="background",
+                            select_to_click_delay=0.25,
+                            restore_cursor=cfg.restore_cursor,
+                            follow_target=follow_target,
+                            place_id=cfg.ram_place_id,
+                            job_id=cfg.ram_job_id,
+                        )
+                    except RAMError as retry_exc:
+                        self.log(f"[{username}] กด {action_label} ซ้ำไม่สำเร็จ: {retry_exc}", "warn")
+                    rem_wait = max(rem_wait, 14.0)
+                if rem_wait > 0 and not self.stop_event.is_set():
+                    proc = self.monitor.wait_for_new_game_pid(
+                        before_pids=before_pids,
+                        timeout=rem_wait,
+                        stop_event=self.stop_event,
+                    )
             if proc:
                 true_owner = self._find_owner_username_for_userid(proc.userid)
                 if true_owner and true_owner != username:

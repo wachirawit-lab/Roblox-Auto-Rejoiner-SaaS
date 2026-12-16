@@ -1004,10 +1004,12 @@ class RAMController:
                 raise RAMError(f"อ่านตำแหน่งปุ่ม '{action}' ไม่สำเร็จ")
             cx = (rc.left + rc.right) // 2
             cy = (rc.top + rc.bottom) // 2
-            # Verify RAM's button is actually unobstructed at (cx, cy); otherwise click via window messages
+            # Verify RAM is actually foreground AND unobstructed at (cx, cy); otherwise click via window messages
+            # (prevents inactive WinForms window from eating the first real click as focus-only).
+            fg = user32.GetForegroundWindow()
             hit = user32.WindowFromPoint(wintypes.POINT(cx, cy))
             hit_root = user32.GetAncestor(hit, GA_ROOT) if hit else 0
-            if hit == btn_hwnd or hit_root == main_hwnd:
+            if fg == main_hwnd and (hit == btn_hwnd or hit_root == main_hwnd):
                 self._send_real_click(cx, cy, restore_cursor=restore_cursor)
             else:
                 self._click_button_msg(btn_hwnd)
