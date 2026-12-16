@@ -248,6 +248,15 @@ SECURITY_CHALLENGE_PATTERNS = [
     re.compile(r'"feature"\s*:\s*"challengeParsed"', re.IGNORECASE),
 ]
 
+CHALLENGE_COMPLETED_PATTERNS = [
+    re.compile(r'"feature"\s*:\s*"challengeCompleted"', re.IGNORECASE),
+]
+
+CHALLENGE_FAILED_PATTERNS = [
+    re.compile(r'"feature"\s*:\s*"(?:challengeInvalidated|challengeFailed)"', re.IGNORECASE),
+    re.compile(r"CaptchaV2\s+verification\s+failed", re.IGNORECASE),
+]
+
 # Pattern proving Roblox closed itself because another Roblox instance launched without Multi-Roblox mutex
 SINGLETON_KICK_PATTERN = re.compile(
     r"\[FLog::WndProcessCheck\]\s*WindowsAppReloadTelemetry\s+EventWaitResultUpdate",
@@ -319,6 +328,9 @@ class AccountMonitorState:
     hung_since: Optional[float] = None
     awaiting_verification: bool = False
     verification_notified: bool = False
+    verify_started_at: Optional[float] = None
+    challenge_completed_at: Optional[float] = None
+    needs_security_rejoin: bool = False
     closed_by_singleton_conflict: bool = False
     status: str = "idle"           # idle, joining, online, checking, verify, disconnected
     status_detail: str = "พร้อม"
@@ -1126,6 +1138,38 @@ class RobloxMonitor:
             userid=uid,
         )
 
+    def try_capture_new_game_pid(self, before_pids: Set[int]) -> Optional[RobloxProcessInfo]:
+        """Non-blocking single-tick check for a newly spawned Roblox game window."""
+        raw = self._snapshot_roblox_pids()
+        new_raw = [(pid, name) for pid, name in raw if pid not in before_pids]
+        if not new_raw:
+            return None
+        self._refresh_process_metadata(force=True)
+        candidates = []
+        for pid, name in new_raw:
+            if not self.is_pid_alive(pid):
+                continue
+            hwnds = self.find_windows_for_pid(pid, visible_only=True)
+            log_p = self._log_cache.get(pid)
+            is_tray = self._tray_cache.get(pid, False)
+            if hwnds or (log_p is not None and not is_tray):
+                candidates.append((pid, name, log_p, hwnds))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (bool(item[3]), item[2] is not None))
+        pid, name, log_p, hwnds = candidates[-1]
+        log_path = log_p or self.resolve_log_for_pid(pid)
+        uid = self.extract_userid_from_log(log_path)
+        return RobloxProcessInfo(
+            pid=pid,
+            name=name,
+            hwnd=hwnds[0] if hwnds else None,
+            is_tray=self._tray_cache.get(pid, False),
+            log_path=log_path,
+            crash_handler_pid=self._crash_handler_cache.get(pid),
+            userid=uid,
+        )
+
     def _read_new_log_lines(self, state: AccountMonitorState) -> List[str]:
         if state.log_path is None and state.pid:
             state.log_path = self.resolve_log_for_pid(state.pid)
@@ -1152,7 +1196,7 @@ class RobloxMonitor:
             return False
         try:
             size = log_path.stat().st_size
-            read_bytes = min(size, 512 * 1024)
+            read_bytes = min(size, 4_194_304)
             with log_path.open("rb") as fh:
                 if size > read_bytes:
                     fh.seek(size - read_bytes)
@@ -1166,11 +1210,51 @@ class RobloxMonitor:
         )
         if last_challenge < 0:
             return False
+        done_patterns = (
+            CONNECTED_PATTERNS
+            + CHALLENGE_COMPLETED_PATTERNS
+            + CHALLENGE_FAILED_PATTERNS
+            + FATAL_DISCONNECT_PATTERNS
+        )
+        last_done = max(
+            (m.start() for pat in done_patterns for m in pat.finditer(text)),
+            default=-1,
+        )
+        return last_challenge > last_done
+
+    @staticmethod
+    def is_log_challenge_failed(log_path: Optional[Path]) -> Tuple[bool, str]:
+        """Detect challenge invalidation/expiration or Error 529/fatal error after a challenge."""
+        if not log_path or not log_path.is_file():
+            return False, ""
+        try:
+            size = log_path.stat().st_size
+            read_bytes = min(size, 4_194_304)
+            with log_path.open("rb") as fh:
+                if size > read_bytes:
+                    fh.seek(size - read_bytes)
+                text = fh.read(read_bytes).decode("utf-8", errors="ignore")
+        except Exception:
+            return False, ""
+
         last_connected = max(
             (m.start() for pat in CONNECTED_PATTERNS for m in pat.finditer(text)),
             default=-1,
         )
-        return last_challenge > last_connected
+        last_challenge = max(
+            (m.start() for pat in SECURITY_CHALLENGE_PATTERNS for m in pat.finditer(text)),
+            default=-1,
+        )
+        last_fail = -1
+        fail_msg = ""
+        for pat in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS:
+            for m in pat.finditer(text):
+                if m.start() > last_fail:
+                    last_fail = m.start()
+                    fail_msg = m.group(0)
+        if last_fail > max(last_connected, last_challenge):
+            return True, fail_msg
+        return False, ""
 
     def scan_active_security_prompts(self) -> List[Tuple[int, Path]]:
         """
@@ -1193,7 +1277,7 @@ class RobloxMonitor:
             return False
         try:
             size = log_path.stat().st_size
-            read_bytes = min(size, 512 * 1024)
+            read_bytes = min(size, 4_194_304)
             with log_path.open("rb") as fh:
                 if size > read_bytes:
                     fh.seek(size - read_bytes)
@@ -1217,9 +1301,13 @@ class RobloxMonitor:
         """
         Check a running account's log during launch/pause:
         returns 'verify' if Security prompt is active, 'online' ONLY when actually
-        connected to a game server, 'dead' if process exited, or 'joining' while still loading.
+        connected to a game server, 'failed' if challenge expired / Error 529 / stuck
+        post-challenge without connecting, 'dead' if process exited, or 'joining' while still loading.
         """
         if not state.pid or not self.is_pid_alive(state.pid):
+            state.awaiting_verification = False
+            state.verify_started_at = None
+            state.challenge_completed_at = None
             return "dead"
 
         if state.log_path is None:
@@ -1227,45 +1315,96 @@ class RobloxMonitor:
 
         lines = self._read_new_log_lines(state)
         saw_connected = False
+        saw_failed = False
         for line in lines:
             if any(p.search(line) for p in CONNECTED_PATTERNS):
                 state.awaiting_verification = False
                 state.verification_notified = False
+                state.verify_started_at = None
+                state.challenge_completed_at = None
                 state.pending_disconnect_at = None
                 state.status = "online"
                 state.status_detail = f"ออนไลน์ (PID {state.pid})"
                 saw_connected = True
+                saw_failed = False
             elif any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
                 state.awaiting_verification = True
+                if state.verify_started_at is None:
+                    state.verify_started_at = time.monotonic()
+                state.challenge_completed_at = None
                 state.pending_disconnect_at = None
                 state.status = "verify"
                 state.status_detail = "รอกดยืนยัน Security"
                 saw_connected = False
+                saw_failed = False
+            elif any(p.search(line) for p in CHALLENGE_COMPLETED_PATTERNS):
+                state.awaiting_verification = False
+                if state.challenge_completed_at is None:
+                    state.challenge_completed_at = time.monotonic()
+                state.status = "joining"
+                state.status_detail = "กำลังเข้าเกมหลังยืนยัน..."
+            elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
+                saw_failed = True
 
         if saw_connected:
             return "online"
 
+        if saw_failed:
+            state.awaiting_verification = False
+            state.verification_notified = False
+            state.status = "disconnected"
+            state.status_detail = "Security หมดเวลา/ติด Error 529"
+            return "failed"
+
         # Cross-check against full log tail so nothing is ever missed even if log_offset moved
         if state.log_path:
-            if self.is_log_awaiting_security(state.log_path):
-                state.awaiting_verification = True
-                state.status = "verify"
-                state.status_detail = "รอกดยืนยัน Security"
-                return "verify"
             if self.is_log_connected(state.log_path):
                 state.awaiting_verification = False
                 state.verification_notified = False
+                state.verify_started_at = None
+                state.challenge_completed_at = None
                 state.status = "online"
                 state.status_detail = f"ออนไลน์ (PID {state.pid})"
                 return "online"
+            failed, _why = self.is_log_challenge_failed(state.log_path)
+            if failed:
+                state.awaiting_verification = False
+                state.verification_notified = False
+                state.status = "disconnected"
+                state.status_detail = "Security หมดเวลา/ติด Error 529"
+                return "failed"
+            if self.is_log_awaiting_security(state.log_path):
+                state.awaiting_verification = True
+                if state.verify_started_at is None:
+                    state.verify_started_at = time.monotonic()
+                state.status = "verify"
+                state.status_detail = "รอกดยืนยัน Security"
+                return "verify"
+            elif state.awaiting_verification:
+                # Security challenge is no longer active (e.g. challengeCompleted) -> wait briefly for game connect
+                state.awaiting_verification = False
+                if state.challenge_completed_at is None:
+                    state.challenge_completed_at = time.monotonic()
 
-        if state.awaiting_verification:
-            return "verify"
-        # Fallback when Roblox pruned/omitted the log file on disk: check active game UDP socket
-        if (not state.log_path or not state.log_path.is_file()) and self.has_active_game_udp(state.pid):
+        # Fallback when Roblox pruned/omitted the log file on disk or already opened UDP
+        if self.has_active_game_udp(state.pid) and (
+            not state.log_path or not state.log_path.is_file() or state.challenge_completed_at is not None
+        ):
+            state.awaiting_verification = False
+            state.verify_started_at = None
+            state.challenge_completed_at = None
             state.status = "online"
             state.status_detail = f"ออนไลน์ (PID {state.pid})"
             return "online"
+
+        # If challenge completed/cleared, but still no game connection after 18s -> Error 529 dialog is likely stuck on screen!
+        if state.challenge_completed_at is not None and (time.monotonic() - state.challenge_completed_at) >= 18.0:
+            state.status = "disconnected"
+            state.status_detail = "เข้าเกมไม่สำเร็จหลัง Security (Error 529)"
+            return "failed"
+
+        if state.awaiting_verification:
+            return "verify"
         return "joining"
 
     @staticmethod
@@ -1408,12 +1547,14 @@ class RobloxMonitor:
         if state.pid is None:
             state.awaiting_verification = False
             state.verification_notified = False
-            if now - state.launched_at >= startup_grace:
+            state.verify_started_at = None
+            state.challenge_completed_at = None
+            if now - state.launched_at >= max(startup_grace, 60.0):
                 state.status = "disconnected"
-                state.status_detail = "ไม่พบหน้าต่างเกม"
-                return True, "ไม่พบหน้าต่าง Roblox เปิดขึ้นหลังกดเข้าเกม"
+                state.status_detail = "รอดึง PID เกิน 1 นาที"
+                return True, "รอดึง PID / ไม่พบหน้าต่างเกมเกิน 60 วินาที — จะปิดและเปิดใหม่"
             state.status = "joining"
-            state.status_detail = "กำลังเปิดเกม..."
+            state.status_detail = "รอดึง PID..."
             return False, ""
 
         # 2. Process exited / crashed (read final log lines first to check for Multi-Roblox conflict!)
@@ -1457,8 +1598,18 @@ class RobloxMonitor:
                 state.hung_since = None
                 continue
 
-            # While waiting for human to complete Security verification, do not trigger disconnect
+            # While waiting for human to complete Security verification, check for Error 529 / challengeInvalidated
             if state.awaiting_verification:
+                if any(p.search(line) for p in CHALLENGE_COMPLETED_PATTERNS):
+                    state.awaiting_verification = False
+                    if state.challenge_completed_at is None:
+                        state.challenge_completed_at = now
+                elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.status = "disconnected"
+                    state.status_detail = "ติด Error 529 / Security หมดเวลา"
+                    return True, "กด Security ช้าหรือติด Error (เช่น 529) — จะปิดและเปิดใหม่"
                 continue
 
             # Immediate fatal disconnect / kick / error prompt
@@ -1477,15 +1628,54 @@ class RobloxMonitor:
                     state.pending_disconnect_at = now
                     state.pending_reason = "Client:Disconnect / NetworkClient:Remove"
 
-        # If Roblox is showing Security / human verification, double-check against log so it never gets stuck
+        # If Roblox is showing Security / human verification, check failed/timeout (>60s) so it never gets stuck
         if state.awaiting_verification:
-            if state.log_path and not self.is_log_awaiting_security(state.log_path):
-                state.awaiting_verification = False
-                state.verification_notified = False
-            else:
+            if state.log_path:
+                failed, _why = self.is_log_challenge_failed(state.log_path)
+                if failed:
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.status = "disconnected"
+                    state.status_detail = "ติด Error 529 / Security หมดเวลา"
+                    return True, "กด Security ช้าหรือติด Error (เช่น 529) — จะปิดและเปิดใหม่"
+                if not self.is_log_awaiting_security(state.log_path):
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    if state.challenge_completed_at is None:
+                        state.challenge_completed_at = now
+            if state.awaiting_verification:
+                if state.verify_started_at is not None and (now - state.verify_started_at) >= 60.0:
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.verify_started_at = None
+                    state.status = "disconnected"
+                    state.status_detail = "รอ Security เกิน 1 นาที"
+                    return True, "รอยืนยัน Security เกิน 60 วินาที — ปิดและเปิดใหม่เพื่อกัน Error 529"
                 state.status = "verify"
                 state.status_detail = "รอกดยืนยัน Security"
                 return False, ""
+
+        # Post-Security connect failure (silent Error 529 after challengeCompleted)
+        if state.challenge_completed_at is not None:
+            if self.is_log_connected(state.log_path) or self.has_active_game_udp(state.pid):
+                state.challenge_completed_at = None
+                state.verify_started_at = None
+            elif (now - state.challenge_completed_at) >= 18.0:
+                state.challenge_completed_at = None
+                state.status = "disconnected"
+                state.status_detail = "ติด Error 529 หลัง Security"
+                return True, "ยืนยัน Security แล้วแต่เข้าเกมไม่ได้ (Error 529) — จะปิดและเปิดใหม่"
+
+        # Stuck loading > 60s without Connection accepted and without UDP (never got into game)
+        if (
+            now - state.launched_at >= 60.0
+            and state.status == "joining"
+            and not self.is_log_connected(state.log_path)
+            and not self.has_active_game_udp(state.pid)
+        ):
+            state.status = "disconnected"
+            state.status_detail = "โหลดเข้าเกมค้างเกิน 1 นาที"
+            return True, f"รอเข้าเกมค้างเกิน 60 วินาที (PID {state.pid}) — จะปิดและเปิดใหม่"
 
         # 3.5. Live RakNet Game UDP socket check (catches Error 267/273/277/278/279 even if log file was pruned!)
         if now - state.launched_at >= startup_grace:
@@ -1581,9 +1771,9 @@ class RobloxMonitor:
             return False, ""
         try:
             size = log_path.stat().st_size
-            # Read up to 1 MB from the tail so waitForNewPlayerProcess spam never pushes
-            # Error 276 / disconnect lines out of the detection buffer.
-            read_from = max(0, size - 1_048_576)
+            # Read up to 4 MB from the tail so waitForNewPlayerProcess/memory spam never pushes
+            # Error 276 / 529 / disconnect lines out of the detection buffer.
+            read_from = max(0, size - 4_194_304)
             with open(log_path, "rb") as fh:
                 fh.seek(read_from)
                 text = fh.read().decode("utf-8", errors="ignore")

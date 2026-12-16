@@ -2453,15 +2453,37 @@ class RobloxRejoinerApp:
                 self._dismissed_security_pids.discard(pid)
                 uname = self._find_username_for_pid(pid)
                 if self.monitor.is_pid_alive(pid):
-                    self.log(f"✅ [{uname}] ผ่านหน้ายืนยัน Security แล้ว!", "success")
-                    self.telegram.notify("🟢", "ยืนยัน Security ผ่านและเข้าเกมแล้ว", f"PID {pid}", username=uname)
-                    if uname in self.tracked_states:
-                        st = self.tracked_states[uname]
+                    st = self.tracked_states.get(uname)
+                    log_p = st.log_path if st else self.monitor.resolve_log_for_pid(pid)
+                    is_conn = self.monitor.is_log_connected(log_p) or self.monitor.has_active_game_udp(pid)
+                    is_fail, _why = self.monitor.is_log_challenge_failed(log_p)
+                    if is_conn:
+                        self.log(f"✅ [{uname}] ผ่านหน้ายืนยัน Security และเข้าเกมแล้ว!", "success")
+                        self.telegram.notify("🟢", "ยืนยัน Security ผ่านและเข้าเกมแล้ว", f"PID {pid}", username=uname)
+                        if st:
+                            st.awaiting_verification = False
+                            st.verification_notified = False
+                            st.verify_started_at = None
+                            st.challenge_completed_at = None
+                            st.status = "online"
+                            st.status_detail = f"ออนไลน์ (PID {pid})"
+                            self._update_account_badge(uname, "online", st.status_detail)
+                    elif is_fail:
+                        self.log(f"❌ [{uname}] ยืนยัน Security ไม่ผ่าน / ติด Error (PID {pid}) — รอปิดและเปิดใหม่", "warn")
+                        if st:
+                            st.awaiting_verification = False
+                            st.verification_notified = False
+                            st.status = "disconnected"
+                            st.status_detail = "ติด Error 529 / Security หมดเวลา"
+                            self._update_account_badge(uname, "disconnected", st.status_detail)
+                    elif st:
                         st.awaiting_verification = False
                         st.verification_notified = False
-                        st.status = "online"
-                        st.status_detail = f"ออนไลน์ (PID {pid})"
-                        self._update_account_badge(uname, "online", st.status_detail)
+                        if st.challenge_completed_at is None:
+                            st.challenge_completed_at = time.monotonic()
+                        st.status = "joining"
+                        st.status_detail = f"กำลังเข้าเกม... (PID {pid})"
+                        self._update_account_badge(uname, "joining", st.status_detail)
                 elif uname in self.tracked_states:
                     st = self.tracked_states[uname]
                     st.awaiting_verification = False
@@ -3707,6 +3729,9 @@ class RobloxRejoinerApp:
         state.hung_since = None
         state.awaiting_verification = False
         state.verification_notified = False
+        state.verify_started_at = None
+        state.challenge_completed_at = None
+        state.needs_security_rejoin = False
         state.closed_by_singleton_conflict = False
         state.pid = None
         state.log_path = None
@@ -3927,12 +3952,31 @@ class RobloxRejoinerApp:
         self.skip_verify_event.set()
         self.log("ผู้ใช้กด 'ทำต่อเลย' — ดำเนินการต่อ...", "info")
 
-    def _wait_for_human_verification(self, username: str, state: AccountMonitorState) -> bool:
+    def _close_security_popup_for_pid(self, pid: Optional[int]) -> None:
+        if not pid:
+            return
+        def _do() -> None:
+            popup = self._security_popups.pop(pid, None)
+            if popup and popup.winfo_exists():
+                popup.destroy()
+            self._dismissed_security_pids.discard(pid)
+        self.root.after(0, _do)
+
+    def _wait_for_human_verification(
+        self, username: str, state: AccountMonitorState, max_wait_seconds: float = 60.0
+    ) -> bool:
         """
         Pause automation and bring the Roblox Security window to the front so the user
-        can complete human verification manually. Returns False if user stopped the app.
+        can complete human verification manually. Automatically closes and flags for
+        rejoin (`state.needs_security_rejoin = True`) if Roblox hits Error 529 /
+        challenge failure OR stays stuck past `max_wait_seconds` (default 60s).
+        Returns False ONLY if the user stopped the app.
         """
         self.skip_verify_event.clear()
+        state.needs_security_rejoin = False
+        if state.verify_started_at is None:
+            state.verify_started_at = time.monotonic()
+        wait_start = state.verify_started_at
         state.status = "verify"
         state.status_detail = "รอกดยืนยัน Security"
         self._update_account_badge(username, "verify", "รอกดยืนยัน Security")
@@ -3949,13 +3993,8 @@ class RobloxRejoinerApp:
 
         focus_note = " (ดึงหน้าต่างขึ้นมาด้านหน้าแล้ว)" if brought else ""
         self.log(
-            f"🔔 [{username}] พบหน้าต่างยืนยัน Security{focus_note} — หยุดรอให้คุณกดยืนยันด้วยตัวเอง โปรแกรมจะทำงานต่ออัตโนมัติเมื่อเข้าเกมได้",
+            f"🔔 [{username}] พบหน้าต่างยืนยัน Security{focus_note} — หยุดรอให้กดยืนยัน (หากค้าง/ติด Error 529 เกิน {int(max_wait_seconds)} วิ จะปิดและเปิดใหม่ให้อัตโนมัติ)",
             "warn",
-        )
-        self._set_run_banner(
-            f"🔔 หยุดรอ: {username} ขึ้นหน้ายืนยัน Security",
-            "กรุณากดยืนยันด้วยตัวเองที่หน้าต่าง Roblox — จะทำงานต่ออัตโนมัติเมื่อผ่าน (หรือกด 'ทำต่อเลย')",
-            "#FF9F43",
         )
         self._set_verify_resume_enabled(True)
 
@@ -3963,22 +4002,85 @@ class RobloxRejoinerApp:
             while not self.stop_event.is_set() and not self.skip_verify_event.is_set():
                 res = self.monitor.poll_verification_state(state)
                 if res == "online":
+                    self._close_security_popup_for_pid(state.pid)
                     self._update_account_badge(username, "online", state.status_detail)
                     self.log(f"✅ [{username}] ยืนยัน Security ผ่านและเข้าเกมแล้ว! ทำงานต่ออัตโนมัติ", "success")
                     return True
                 if res == "dead":
+                    self._close_security_popup_for_pid(state.pid)
                     state.awaiting_verification = False
                     state.verification_notified = False
+                    state.verify_started_at = None
+                    state.challenge_completed_at = None
+                    state.needs_security_rejoin = True
                     state.status = "disconnected"
                     state.status_detail = "หน้าต่างถูกปิด"
                     self._update_account_badge(username, "disconnected", "หน้าต่างถูกปิด")
-                    self.log(f"[{username}] หน้าต่าง Roblox ถูกปิดระหว่างรอยืนยัน Security", "warn")
+                    self.log(f"[{username}] หน้าต่าง Roblox ถูกปิดระหว่างรอยืนยัน Security — จะเปิดใหม่", "warn")
                     return True
+                if res == "failed":
+                    bad_pid = state.pid
+                    self._close_security_popup_for_pid(bad_pid)
+                    if bad_pid and self.monitor.is_pid_alive(bad_pid):
+                        self.monitor.close_pid(bad_pid)
+                    state.pid = None
+                    state.log_path = None
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.verify_started_at = None
+                    state.challenge_completed_at = None
+                    state.needs_security_rejoin = True
+                    state.status = "disconnected"
+                    state.status_detail = "ติด Error 529/Security ช้า — เปิดใหม่"
+                    self._update_account_badge(username, "disconnected", state.status_detail)
+                    self.log(
+                        f"❌ [{username}] กด Security ช้าหรือเข้าเกมไม่ได้ (เช่น Error 529) — ปิดหน้าต่างแล้วเปิดใหม่ให้อัตโนมัติ",
+                        "error",
+                    )
+                    self.telegram.notify("❌", "เข้าเกมไม่ได้หลัง Security (Error 529) — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username)
+                    return True
+
+                elapsed = time.monotonic() - wait_start
+                just_completed = state.challenge_completed_at is not None and (time.monotonic() - state.challenge_completed_at) < 18.0
+                if max_wait_seconds > 0 and elapsed >= max_wait_seconds and not just_completed:
+                    bad_pid = state.pid
+                    self._close_security_popup_for_pid(bad_pid)
+                    if bad_pid and self.monitor.is_pid_alive(bad_pid):
+                        self.monitor.close_pid(bad_pid)
+                    state.pid = None
+                    state.log_path = None
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.verify_started_at = None
+                    state.challenge_completed_at = None
+                    state.needs_security_rejoin = True
+                    state.status = "disconnected"
+                    state.status_detail = "รอ Security เกิน 1 นาที — เปิดใหม่"
+                    self._update_account_badge(username, "disconnected", state.status_detail)
+                    self.log(
+                        f"⏰ [{username}] รอยืนยัน Security / เข้าเกมเกิน {int(max_wait_seconds)} วินาที — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ (ป้องกัน Error 529)",
+                        "warn",
+                    )
+                    self.telegram.notify("⏰", f"รอ Security เกิน {int(max_wait_seconds)} วิ — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username)
+                    return True
+
+                rem = max(0, int(max_wait_seconds - elapsed)) if max_wait_seconds > 0 else 0
+                banner_sub = (
+                    "กำลังโหลดเข้าเกมหลังยืนยัน... (รอเชื่อมเซิร์ฟเวอร์)"
+                    if state.challenge_completed_at is not None
+                    else f"กรุณากดยืนยันด้วยตัวเองที่หน้าต่าง Roblox — จะปิดเปิดใหม่อัตโนมัติในอีก {rem} วิหากค้าง (หรือกด 'ทำต่อเลย')"
+                )
+                self._set_run_banner(
+                    f"🔔 หยุดรอ: {username} ขึ้นหน้ายืนยัน Security",
+                    banner_sub,
+                    "#FF9F43",
+                )
                 self.stop_event.wait(0.5)
 
             if self.skip_verify_event.is_set():
                 state.awaiting_verification = False
                 state.verification_notified = False
+                state.verify_started_at = None
                 self.skip_verify_event.clear()
                 return True
             return False
@@ -4035,6 +4137,12 @@ class RobloxRejoinerApp:
                 st.log_path = log_path
             if not self._wait_for_human_verification(uname, st):
                 return False
+            if st.needs_security_rejoin and uname in self.tracked_states:
+                try:
+                    self._close_old_for_account(uname, self.config, force_pid=True)
+                    self._launch_and_track_account(uname, self.config, capture_timeout=18.0, close_own_old=False)
+                except RAMError as exc:
+                    self.log(f"[{uname}] เปิดใหม่หลัง Security ไม่สำเร็จ: {exc}", "error")
             # Loop again in case another window is also waiting on Security
         return False
 
@@ -4181,114 +4289,190 @@ class RobloxRejoinerApp:
 
             eff_act, fol_tgt = self._resolve_action_for_account(username, cfg)
             act_txt = f"Follow → {fol_tgt}" if (eff_act == "Follow" and fol_tgt) else eff_act
-            self._set_run_banner(
-                f"กำลังเปิด ({idx}/{total}): {username}",
-                f"เลือก '{username}' แล้วกด '{act_txt}'...",
-                ACCENT_BLUE_HOVER,
-            )
+
+            state: Optional[AccountMonitorState] = self.tracked_states.get(username)
             t_start = time.monotonic()
-            state: Optional[AccountMonitorState] = None
-            # Remember other accounts' live windows so we can detect if this launch kicks them
-            before_live = {
-                s.pid: s.log_path
-                for u, s in self.tracked_states.items()
-                if u != username and s.pid and s.log_path and self.monitor.is_pid_alive(s.pid)
-            }
-            try:
-                capture_wait = min(max(cfg.delay_between_accounts, 12.0), 25.0)
-                state = self._launch_and_track_account(
-                    username=username,
-                    cfg=cfg,
-                    capture_timeout=capture_wait,
-                    close_own_old=close_per_account,
+
+            # Up to 2 automatic retries (3 attempts total) if PID wait >60s, Error 529, or slow Security timeout
+            for retry_attempt in range(3):
+                if self.stop_event.is_set():
+                    return False
+
+                retry_note = f" (ลองใหม่ครั้งที่ {retry_attempt}/2)" if retry_attempt > 0 else ""
+                self._set_run_banner(
+                    f"กำลังเปิด ({idx}/{total}): {username}{retry_note}",
+                    f"เลือก '{username}' แล้วกด '{act_txt}'...",
+                    ACCENT_BLUE_HOVER,
                 )
-            except RAMError as exc:
-                self.log(f"[{idx}/{total}] '{username}' ผิดพลาด: {exc}", "error")
-                self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username)
-                self._update_account_badge(username, "disconnected", "ผิดพลาด")
-
-            # Immediately catch singleton kick before waiting on Security or game load
-            if before_live:
-                kicked_now = self.monitor.detect_singleton_kicks(before_live)
-                if kicked_now:
-                    victims = [self._find_username_for_pid(p) for p in kicked_now]
-                    raise _SingletonConflict(
-                        f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
+                t_start = time.monotonic()
+                before_all_pids = self.monitor.get_all_roblox_pids()
+                # Remember other accounts' live windows so we can detect if this launch kicks them
+                before_live = {
+                    s.pid: s.log_path
+                    for u, s in self.tracked_states.items()
+                    if u != username and s.pid and s.log_path and self.monitor.is_pid_alive(s.pid)
+                }
+                try:
+                    capture_wait = min(max(cfg.delay_between_accounts, 12.0), 25.0)
+                    state = self._launch_and_track_account(
+                        username=username,
+                        cfg=cfg,
+                        capture_timeout=capture_wait,
+                        close_own_old=close_per_account or (retry_attempt > 0),
                     )
+                except RAMError as exc:
+                    self.log(f"[{idx}/{total}] '{username}' ผิดพลาด: {exc}", "error")
+                    self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username)
+                    self._update_account_badge(username, "disconnected", "ผิดพลาด")
 
-            # Phase A: Wait until this account ACTUALLY enters the game ('online') OR triggers Security!
-            # Guarantees we never rush to the next account before Security has time to appear (~5-10s).
-            load_deadline = time.monotonic() + max(25.0, cfg.delay_between_accounts)
-            last_global_sec_scan = 0.0
-            while not self.stop_event.is_set():
-                now_m = time.monotonic()
+                # Immediately catch singleton kick before waiting on Security or game load
                 if before_live:
-                    kicked_mid = self.monitor.detect_singleton_kicks(before_live)
-                    if kicked_mid:
-                        victims = [self._find_username_for_pid(p) for p in kicked_mid]
+                    kicked_now = self.monitor.detect_singleton_kicks(before_live)
+                    if kicked_now:
+                        victims = [self._find_username_for_pid(p) for p in kicked_now]
                         raise _SingletonConflict(
                             f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
                         )
-                if state and state.pid:
-                    if not state.userid and state.log_path:
-                        uid = self.monitor.extract_userid_from_log(state.log_path)
-                        if uid:
-                            owner = self._find_owner_username_for_userid(uid)
-                            if owner and owner != username:
-                                owner_st = self.tracked_states.setdefault(
-                                    owner, AccountMonitorState(username=owner, userid=uid)
-                                )
-                                owner_st.pid = state.pid
-                                owner_st.log_path = state.log_path
-                                state.pid = None
-                                state.log_path = None
-                            elif self._remember_userid(username, uid):
-                                self._deduplicate_same_userid(username, state, cfg)
 
-                    poll = self.monitor.poll_verification_state(state)
-                    if poll == "verify":
-                        if not self._wait_for_human_verification(username, state):
-                            return False
-                        # After passing Security, check again if entered game or needs a moment
-                        if self.monitor.poll_verification_state(state) == "online":
+                # Phase A: Wait up to 60s total until account enters game ('online'), completes Security,
+                # OR times out / hits Error 529 -> close stuck window and retry automatically!
+                stuck_deadline = t_start + 60.0
+                last_global_sec_scan = 0.0
+                need_retry = False
+                while not self.stop_event.is_set():
+                    now_m = time.monotonic()
+                    if before_live:
+                        kicked_mid = self.monitor.detect_singleton_kicks(before_live)
+                        if kicked_mid:
+                            victims = [self._find_username_for_pid(p) for p in kicked_mid]
+                            raise _SingletonConflict(
+                                f"เปิด {username} แล้วจอเก่า ({', '.join(victims)}) ถูก Roblox ปิดเอง — Multi-Roblox ไม่ทำงาน"
+                            )
+
+                    # If still waiting for PID, keep checking newly spawned processes & existing UserID windows!
+                    if state and state.pid is None:
+                        if self._try_adopt_existing_pid(username, state):
+                            self._deduplicate_same_userid(username, state, cfg)
+                        else:
+                            late_proc = self.monitor.try_capture_new_game_pid(before_all_pids)
+                            if late_proc:
+                                true_owner = self._find_owner_username_for_userid(late_proc.userid)
+                                if not (true_owner and true_owner != username):
+                                    state.pid = late_proc.pid
+                                    state.log_path = late_proc.log_path
+                                    known_uid = late_proc.userid or state.userid or self.config.username_userids.get(username)
+                                    if known_uid:
+                                        self._remember_userid(username, known_uid)
+                                        self.monitor.cache_pid_userid(late_proc.pid, known_uid)
+                                    self._deduplicate_same_userid(username, state, cfg)
+                                    state.status = "joining"
+                                    state.status_detail = f"กำลังโหลดเข้าเกม (PID {late_proc.pid})"
+                                    self._update_account_badge(username, "joining", state.status_detail)
+                                    self.log(f"[{username}] จับ PID ที่เปิดช้าได้แล้ว (PID {late_proc.pid})", "info")
+
+                    if state and state.pid:
+                        if not state.userid and state.log_path:
+                            uid = self.monitor.extract_userid_from_log(state.log_path)
+                            if uid:
+                                owner = self._find_owner_username_for_userid(uid)
+                                if owner and owner != username:
+                                    owner_st = self.tracked_states.setdefault(
+                                        owner, AccountMonitorState(username=owner, userid=uid)
+                                    )
+                                    owner_st.pid = state.pid
+                                    owner_st.log_path = state.log_path
+                                    state.pid = None
+                                    state.log_path = None
+                                elif self._remember_userid(username, uid):
+                                    self._deduplicate_same_userid(username, state, cfg)
+
+                        poll = self.monitor.poll_verification_state(state)
+                        if poll == "verify":
+                            if not self._wait_for_human_verification(username, state, max_wait_seconds=60.0):
+                                return False
+                            if state.needs_security_rejoin:
+                                need_retry = True
+                                break
+                            # After passing Security, check again if entered game or needs a moment
+                            if self.monitor.poll_verification_state(state) == "online":
+                                self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
+                                self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
+                                break
+                            stuck_deadline = max(stuck_deadline, time.monotonic() + 25.0)
+                            continue
+                        if poll == "online":
                             self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
                             self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
                             break
-                        load_deadline = time.monotonic() + 15.0
-                        continue
-                    if poll == "online":
-                        self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
-                        self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
-                        break
-                    if poll == "dead":
-                        self._update_account_badge(username, "disconnected", "หน้าต่างถูกปิด")
+                        if poll in ("failed", "dead"):
+                            if state.pid and self.monitor.is_pid_alive(state.pid):
+                                self.monitor.close_pid(state.pid)
+                            state.pid = None
+                            state.log_path = None
+                            self._update_account_badge(username, "disconnected", "ติด Error/ปิด — เปิดใหม่")
+                            self.log(f"❌ [{username}] เข้าเกมไม่สำเร็จ (เช่น Error 529 / จอปิด) — จะปิดและเปิดใหม่", "warn")
+                            need_retry = True
+                            break
+
+                    # Periodically scan ALL live Roblox windows in case Security appeared on any window
+                    if now_m - last_global_sec_scan >= 1.2:
+                        last_global_sec_scan = now_m
+                        active_sec = [
+                            p for p in self.monitor.scan_active_security_prompts()
+                            if p[0] not in self._dismissed_security_pids
+                        ]
+                        if active_sec:
+                            if not self._wait_for_any_active_security():
+                                return False
+                            if state and state.needs_security_rejoin:
+                                need_retry = True
+                                break
+                            stuck_deadline = max(stuck_deadline, time.monotonic() + 25.0)
+                            continue
+
+                    rem_stuck = stuck_deadline - now_m
+                    if rem_stuck <= 0:
+                        if state and state.pid and self.monitor.is_pid_alive(state.pid):
+                            self.log(
+                                f"⏰ [{username}] รอเข้าเกมค้างเกิน 1 นาที (PID {state.pid}) — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ",
+                                "warn",
+                            )
+                            self.monitor.close_pid(state.pid)
+                        else:
+                            for stray_pid in self.monitor.get_all_roblox_pids() - before_all_pids:
+                                owner = self._find_username_for_pid(stray_pid)
+                                if owner.startswith("Roblox PID "):
+                                    self.monitor.close_pid(stray_pid)
+                            self.log(
+                                f"⏰ [{username}] รอดึง PID เกิน 1 นาที — ปิดตัวค้างและเปิดใหม่ให้อัตโนมัติ",
+                                "warn",
+                            )
+                        if state:
+                            state.pid = None
+                            state.log_path = None
+                            state.status = "disconnected"
+                            state.status_detail = "ค้างเกิน 1 นาที — เปิดใหม่"
+                            self._update_account_badge(username, "disconnected", state.status_detail)
+                        need_retry = True
                         break
 
-                # Periodically scan ALL live Roblox windows in case Security appeared on any window
-                if now_m - last_global_sec_scan >= 1.2:
-                    last_global_sec_scan = now_m
-                    active_sec = [
-                        p for p in self.monitor.scan_active_security_prompts()
-                        if p[0] not in self._dismissed_security_pids
-                    ]
-                    if active_sec:
-                        if not self._wait_for_any_active_security():
-                            return False
-                        load_deadline = time.monotonic() + 15.0
-                        continue
+                    wait_label = "รอดึง PID..." if (not state or state.pid is None) else "รอยืนยันเข้าเกม / ตรวจจับหน้า Security..."
+                    self._set_run_banner(
+                        f"กำลังรอเข้าเกม ({idx}/{total}): {username}{retry_note}",
+                        f"{wait_label} (ปิดเปิดใหม่ถ้าค้างใน {rem_stuck:.0f} วิ)",
+                        ACCENT_BLUE_HOVER,
+                    )
+                    self.stop_event.wait(0.4)
 
-                rem_load = load_deadline - now_m
-                if rem_load <= 0:
-                    if state and state.pid and self.monitor.is_pid_alive(state.pid):
-                        self.log(f"[{username}] รอเข้าเกมครบเวลาแล้ว (PID {state.pid}) — ดำเนินการไปไอดีถัดไป", "warn")
+                if self.stop_event.is_set():
+                    return False
+                if not need_retry:
                     break
-
-                self._set_run_banner(
-                    f"กำลังรอเข้าเกม ({idx}/{total}): {username}",
-                    f"รอยืนยันเข้าเกม / ตรวจจับหน้า Security... (เหลือเวลารอ {rem_load:.0f} วิ)",
-                    ACCENT_BLUE_HOVER,
-                )
-                self.stop_event.wait(0.4)
+                if retry_attempt >= 2:
+                    self.log(f"❌ [{username}] ลองปิดและเปิดใหม่ครบ 2 ครั้งแล้วยังค้าง — ข้ามไปไอดีถัดไป (Watchdog จะคอยเปิดซ้ำให้อีก)", "error")
+                    break
+                self.log(f"🔄 [{username}] ปิดตัวค้างแล้วกำลังเปิดใหม่อัตโนมัติ...", "info")
+                self._sleep_interruptible(1.5)
 
             if self.stop_event.is_set():
                 return False
@@ -4580,9 +4764,13 @@ class RobloxRejoinerApp:
                     verify_count += 1
                     if not st.verification_notified:
                         st.verification_notified = True
-                        if not self._wait_for_human_verification(username, st):
+                        if not self._wait_for_human_verification(username, st, max_wait_seconds=60.0):
                             break
-                    continue
+                        if st.needs_security_rejoin:
+                            disconnected = True
+                            reason = st.status_detail or "กด Security ช้า/ติด Error — ปิดเปิดใหม่"
+                    if not disconnected:
+                        continue
 
                 if disconnected:
                     st.awaiting_verification = False
@@ -4636,22 +4824,47 @@ class RobloxRejoinerApp:
                         capture_timeout=14.0,
                         close_own_old=False,
                     )
-                    # Wait until the rejoined account enters the game or completes Security before rejoining others
-                    rj_deadline = time.monotonic() + 25.0
+                    # Wait up to 60s until the rejoined account enters the game, completes Security, or closes if stuck
+                    before_rj_pids = self.monitor.get_all_roblox_pids()
+                    rj_deadline = time.monotonic() + 60.0
                     while not self.stop_event.is_set() and time.monotonic() < rj_deadline:
+                        if st.pid is None:
+                            late_p = self.monitor.try_capture_new_game_pid(before_rj_pids)
+                            if late_p:
+                                st.pid = late_p.pid
+                                st.log_path = late_p.log_path
+                                if late_p.userid:
+                                    self._remember_userid(username, late_p.userid)
+                                    self.monitor.cache_pid_userid(late_p.pid, late_p.userid)
                         if st.pid:
                             poll = self.monitor.poll_verification_state(st)
                             if poll == "verify":
-                                if not self._wait_for_human_verification(username, st):
+                                if not self._wait_for_human_verification(username, st, max_wait_seconds=60.0):
                                     break
-                                rj_deadline = time.monotonic() + 15.0
+                                if st.needs_security_rejoin:
+                                    self._close_old_for_account(username, cfg, force_pid=True)
+                                    self._launch_and_track_account(username, cfg, capture_timeout=14.0, close_own_old=False)
+                                rj_deadline = time.monotonic() + 25.0
                                 continue
                             if poll == "online":
                                 self._update_account_badge(username, "online", f"ออนไลน์ (PID {st.pid})")
                                 break
-                            if poll == "dead":
+                            if poll in ("failed", "dead"):
+                                if st.pid and self.monitor.is_pid_alive(st.pid):
+                                    self.monitor.close_pid(st.pid)
+                                st.pid = None
                                 break
                         self.stop_event.wait(0.4)
+                    else:
+                        if st.status != "online":
+                            if st.pid and self.monitor.is_pid_alive(st.pid):
+                                self.monitor.close_pid(st.pid)
+                            st.pid = None
+                            st.log_path = None
+                            st.status = "disconnected"
+                            st.status_detail = "ค้างเกิน 1 นาที — เปิดใหม่รอบถัดไป"
+                            self._update_account_badge(username, "disconnected", st.status_detail)
+                            self.log(f"⏰ [{username}] Auto-Rejoin ค้าง/รอดึง PID เกิน 1 นาที — ปิดตัวค้างให้แล้ว", "warn")
 
                     if self.stop_event.is_set():
                         break
