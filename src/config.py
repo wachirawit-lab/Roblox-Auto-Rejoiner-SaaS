@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.11"
+APP_VERSION = "1.0.12"
 
 
 def sanitize_place_id(raw: str) -> str:

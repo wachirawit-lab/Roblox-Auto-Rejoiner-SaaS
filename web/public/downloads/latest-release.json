@@ -1,8 +1,8 @@
 {
-  "version": "1.0.11",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.11.exe",
-  "sha256": "ef5dee8a4bc5189f7c264afff4eb5766600646133c1fb23b1e801047634f1367",
-  "changelog": "1) แก้ Watchdog ปิดหน้าต่างปกติผิดพลาดเมื่อตั้ง เช็คทุกๆ 60 วิ (รีเซ็ต timestamp เก่าที่ค้างข้ามรอบและเพิ่มระบบเช็คซ้ำยืนยัน UDP/Not Responding 1.5 วิ ก่อนปิดเปิดใหม่) 2) ปรับช่อง เช็คหลุด/ย้ายแมพ (วิ) ให้ตั้ง 0 ได้ (ใส่ 0 = ไม่รอ, เช็คแล้วเปิดใหม่ทันที) พร้อมเปลี่ยนข้อความสถานะเป็น เช็คการเชื่อมต่อ",
+  "version": "1.0.12",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.12.exe",
+  "sha256": "3c7f2b8f3a06f6c972d7a1dbdda917ce6b851b932a454c459aa916fa11803474",
+  "changelog": "ขยายเวลารอผล PowerShell ตั้งค่า Pagefile (Virtual RAM) จาก 15 วินาที เป็น 45 วินาที เพื่อไม่ให้แจ้งหมดเวลาทั้งที่ UAC/CIM กำลังทำงานสำเร็จอยู่ (รวมแก้ไข Watchdog 60 วิ และ 0 วิจาก v1.0.11)",
   "is_mandatory": false,
-  "published_at": "2026-12-16T07:22:14Z"
+  "published_at": "2026-12-16T14:13:53Z"
 }

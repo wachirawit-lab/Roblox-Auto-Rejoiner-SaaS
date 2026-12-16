@@ -2130,8 +2130,8 @@ class RobloxMonitor:
         if ret <= 32:
             return False, "ยกเลิกการขอสิทธิ์ผู้ดูแลระบบ (UAC) หรือไม่สามารถเปิด PowerShell แบบ Admin ได้"
 
-        # Wait up to 15 seconds for elevated script to write result_path
-        deadline = time.monotonic() + 15.0
+        # Wait up to 45 seconds for UAC confirmation + elevated PowerShell CIM execution
+        deadline = time.monotonic() + 45.0
         while time.monotonic() < deadline:
             if result_path.is_file():
                 text = result_path.read_text(encoding="utf-8", errors="ignore").strip()
