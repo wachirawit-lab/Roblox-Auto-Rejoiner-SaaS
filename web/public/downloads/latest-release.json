@@ -1,8 +1,8 @@
 {
-  "version": "1.0.10",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.10.exe",
-  "sha256": "6920cb9bdb955f8688d6a711649c7e66045aa30229e659e47779a321dfd8d2ea",
-  "changelog": "1) แก้อาการค้าง 2-3 นาทีหลังผ่าน Human Verification (เปลี่ยนคลิกสำรองเป็น PostMessageW(BM_CLICK) ที่ติด 100% บนปุ่ม WinForms Flat, ใช้ SendMessageTimeoutW ทุกจุด, และถอด AttachThreadInput ที่ติดค้างกับหน้าต่าง Roblox) 2) แก้บั๊ก Telegram ไม่แจ้งเตือน Human Verification (แก้ unpack 4-tuple ใน _run_loop)",
+  "version": "1.0.11",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.11.exe",
+  "sha256": "ef5dee8a4bc5189f7c264afff4eb5766600646133c1fb23b1e801047634f1367",
+  "changelog": "1) แก้ Watchdog ปิดหน้าต่างปกติผิดพลาดเมื่อตั้ง เช็คทุกๆ 60 วิ (รีเซ็ต timestamp เก่าที่ค้างข้ามรอบและเพิ่มระบบเช็คซ้ำยืนยัน UDP/Not Responding 1.5 วิ ก่อนปิดเปิดใหม่) 2) ปรับช่อง เช็คหลุด/ย้ายแมพ (วิ) ให้ตั้ง 0 ได้ (ใส่ 0 = ไม่รอ, เช็คแล้วเปิดใหม่ทันที) พร้อมเปลี่ยนข้อความสถานะเป็น เช็คการเชื่อมต่อ",
   "is_mandatory": false,
-  "published_at": "2026-12-16T05:15:14Z"
+  "published_at": "2026-12-16T07:22:14Z"
 }

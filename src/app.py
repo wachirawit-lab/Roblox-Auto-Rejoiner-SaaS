@@ -859,9 +859,10 @@ class RobloxRejoinerApp:
         self.var_wd_interval = tk.StringVar(value="5")
         self._make_entry(w_grid, self.var_wd_interval, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
 
-        tk.Label(w_grid, text="รอย้ายแมพ (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        tk.Label(w_grid, text="เช็คหลุด/ย้ายแมพ (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_wd_teleport = tk.StringVar(value="12")
         self._make_entry(w_grid, self.var_wd_teleport, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
+        tk.Label(w_grid, text="(ใส่ 0 = ไม่รอ, หลุดแล้วเปิดใหม่ทันที)", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 2))
 
         self.var_wd_hung = tk.BooleanVar(value=True)
         self._make_check(inner, "ตรวจจับเกมค้าง (Not Responding เกิน 20 วิ)", self.var_wd_hung).pack(anchor="w", pady=(2, 0))
@@ -1328,7 +1329,7 @@ class RobloxRejoinerApp:
 
         try:
             wd_interval = max(2.0, float(self.var_wd_interval.get().strip() or "5"))
-            wd_teleport = max(3.0, float(self.var_wd_teleport.get().strip() or "12"))
+            wd_teleport = max(0.0, float(self.var_wd_teleport.get().strip() or "0"))
         except ValueError:
             raise ValueError("กรุณากรอกค่าตั้งเวลาตรวจจับหลุด (วินาที) เป็นตัวเลข")
 
@@ -4799,7 +4800,7 @@ class RobloxRejoinerApp:
     def _run_watchdog(self, cfg: AppConfig) -> None:
         usernames = self._order_usernames_main_first(cfg.selected_usernames, cfg)
         self.log(
-            f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | รอย้ายแมพ {int(cfg.watchdog_teleport_grace)} วิ)",
+            f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | เช็คหลุด {int(cfg.watchdog_teleport_grace)} วิ)",
             "info",
         )
         self.telegram.notify(
@@ -4958,6 +4959,7 @@ class RobloxRejoinerApp:
                     detect_hung=cfg.watchdog_detect_hung,
                     hung_grace=20.0,
                     pid_wait_timeout=cfg.pid_wait_timeout,
+                    check_interval=cfg.watchdog_check_interval,
                 )
                 if st.userid:
                     owner = self._find_owner_username_for_userid(st.userid)

@@ -1558,6 +1558,7 @@ class RobloxMonitor:
         detect_hung: bool = True,
         hung_grace: float = 20.0,
         pid_wait_timeout: float = 60.0,
+        check_interval: float = 5.0,
     ) -> Tuple[bool, str]:
         """
         Inspect a tracked account's live status.
@@ -1727,27 +1728,52 @@ class RobloxMonitor:
 
         if state.pending_disconnect_at is not None:
             elapsed = now - state.pending_disconnect_at
+            # Guard against long Watchdog check_interval (e.g. 60s) making a brief blip look continuous
+            if elapsed > max(teleport_grace + 20.0, 35.0):
+                state.pending_disconnect_at = now
+                elapsed = 0.0
             if elapsed >= teleport_grace:
-                state.status = "disconnected"
-                state.status_detail = "หลุดจากเซิร์ฟ"
-                return (
-                    True,
-                    f"หลุดจากเซิร์ฟเวอร์ ({state.pending_reason} และไม่เชื่อมต่อใหม่ใน {int(teleport_grace)}s)",
-                )
-            state.status = "checking"
-            state.status_detail = f"รอย้ายแมพ ({int(teleport_grace - elapsed)}s)"
-            return False, ""
+                # Re-verify briefly before killing so an in-game 1-2s teleport isn't misread as disconnect
+                recovered = False
+                if teleport_grace <= 2.0 or check_interval >= 15.0:
+                    for _ in range(3):
+                        time.sleep(0.5)
+                        if self.has_active_game_udp(state.pid):
+                            recovered = True
+                            break
+                if recovered:
+                    state.pending_disconnect_at = None
+                    state.pending_reason = ""
+                else:
+                    state.status = "disconnected"
+                    state.status_detail = "หลุดจากเซิร์ฟ"
+                    return (
+                        True,
+                        f"หลุดจากเซิร์ฟเวอร์ ({state.pending_reason} และไม่เชื่อมต่อใหม่ใน {int(teleport_grace)}s)",
+                    )
+            else:
+                state.status = "checking"
+                state.status_detail = f"เช็คการเชื่อมต่อ ({int(max(0.0, teleport_grace - elapsed))}s)"
+                return False, ""
 
         # 4. Check for frozen / Not Responding Roblox window (skip minimized AFK windows)
         if detect_hung and (now - state.launched_at >= startup_grace):
             hwnds = self.find_windows_for_pid(state.pid, visible_only=True)
             if hwnds and not user32.IsIconic(hwnds[0]) and self.is_window_hung(hwnds[0]):
-                if state.hung_since is None:
+                if state.hung_since is None or (now - state.hung_since) > max(hung_grace + 20.0, 40.0):
                     state.hung_since = now
                 elif now - state.hung_since >= hung_grace:
-                    state.status = "disconnected"
-                    state.status_detail = "เกมค้าง"
-                    return True, f"หน้าต่าง Roblox ค้าง (Not Responding เกิน {int(hung_grace)}s)"
+                    still_hung = True
+                    for _ in range(3):
+                        time.sleep(0.5)
+                        if not self.is_window_hung(hwnds[0]):
+                            still_hung = False
+                            break
+                    if still_hung:
+                        state.status = "disconnected"
+                        state.status_detail = "เกมค้าง"
+                        return True, f"หน้าต่าง Roblox ค้าง (Not Responding เกิน {int(hung_grace)}s)"
+                    state.hung_since = None
                 state.status = "checking"
                 state.status_detail = "กำลังเช็คอาการค้าง..."
                 return False, ""

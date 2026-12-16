@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.10"
+APP_VERSION = "1.0.11"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -162,7 +162,7 @@ def load_config() -> AppConfig:
         if isinstance(raw.get("watchdog_check_interval"), (int, float)):
             cfg.watchdog_check_interval = max(2.0, float(raw["watchdog_check_interval"]))
         if isinstance(raw.get("watchdog_teleport_grace"), (int, float)):
-            cfg.watchdog_teleport_grace = max(3.0, float(raw["watchdog_teleport_grace"]))
+            cfg.watchdog_teleport_grace = max(0.0, float(raw["watchdog_teleport_grace"]))
         if isinstance(raw.get("watchdog_detect_hung"), bool):
             cfg.watchdog_detect_hung = raw["watchdog_detect_hung"]
         if isinstance(raw.get("watchdog_launch_initial"), bool):
