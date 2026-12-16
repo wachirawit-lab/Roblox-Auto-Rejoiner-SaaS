@@ -214,6 +214,18 @@ user32.SendInput.restype = wintypes.UINT
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SendMessageW.restype = ctypes.c_ssize_t
 
+SMTO_ABORTIFHUNG = 0x0002
+user32.SendMessageTimeoutW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+    wintypes.UINT,
+    wintypes.UINT,
+    ctypes.POINTER(ctypes.c_size_t),
+]
+user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.PostMessageW.restype = wintypes.BOOL
 
@@ -450,6 +462,21 @@ class RAMController:
         is_32bit = bool(is_wow64.value) or (ctypes.sizeof(ctypes.c_void_p) == 4)
         return int(hproc), int(pid.value), is_32bit
 
+    @staticmethod
+    def _send_msg(
+        hwnd: int,
+        msg: int,
+        wparam: int = 0,
+        lparam: int = 0,
+        timeout_ms: int = 1500,
+    ) -> int:
+        """Non-hanging SendMessageTimeoutW helper (never stalls if target window UI is busy)."""
+        res = ctypes.c_size_t(0)
+        ok = user32.SendMessageTimeoutW(
+            hwnd, msg, wparam, lparam, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(res)
+        )
+        return int(res.value) if ok else 0
+
     def get_status(self) -> RAMStatus:
         main_hwnd = self.find_main_window()
         if not main_hwnd:
@@ -468,7 +495,7 @@ class RAMController:
 
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(main_hwnd, ctypes.byref(pid))
-        count = int(user32.SendMessageW(lv_hwnd, LVM_GETITEMCOUNT, 0, 0))
+        count = int(self._send_msg(lv_hwnd, LVM_GETITEMCOUNT, 0, 0))
         join_btn = self._find_button(main_hwnd, "Join Server")
         follow_btn = self._find_button(main_hwnd, "Follow")
 
@@ -493,7 +520,7 @@ class RAMController:
         if not lv_hwnd:
             raise RAMError("ไม่พบตารางรายชื่อบัญชีใน Roblox Account Manager")
 
-        count = int(user32.SendMessageW(lv_hwnd, LVM_GETITEMCOUNT, 0, 0))
+        count = int(self._send_msg(lv_hwnd, LVM_GETITEMCOUNT, 0, 0))
         if count <= 0:
             return []
 
@@ -528,7 +555,7 @@ class RAMController:
                         ctypes.sizeof(lvi),
                         ctypes.byref(written),
                     )
-                    user32.SendMessageW(lv_hwnd, LVM_GETITEMTEXTW, i, remote_mem)
+                    self._send_msg(lv_hwnd, LVM_GETITEMTEXTW, i, remote_mem)
 
                     buf = ctypes.create_unicode_buffer(256)
                     read = ctypes.c_size_t(0)
@@ -538,7 +565,7 @@ class RAMController:
                     cols.append(buf.value.strip())
 
                 selected = bool(
-                    user32.SendMessageW(lv_hwnd, LVM_GETITEMSTATE, i, LVIS_SELECTED)
+                    self._send_msg(lv_hwnd, LVM_GETITEMSTATE, i, LVIS_SELECTED)
                 )
                 accounts.append(
                     AccountItem(
@@ -559,34 +586,18 @@ class RAMController:
     def _bring_to_front(self, main_hwnd: int) -> None:
         if user32.IsIconic(main_hwnd):
             user32.ShowWindow(main_hwnd, SW_RESTORE)
-            time.sleep(0.22)
+            time.sleep(0.20)
         else:
             user32.ShowWindow(main_hwnd, SW_SHOW)
 
-        fg_hwnd = user32.GetForegroundWindow()
-        cur_tid = kernel32.GetCurrentThreadId()
-        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
-        target_tid = user32.GetWindowThreadProcessId(main_hwnd, None)
-
-        attached_fg = False
-        attached_target = False
-        try:
-            if fg_tid and fg_tid != cur_tid:
-                attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
-            if target_tid and target_tid != cur_tid:
-                attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
-            flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
-            user32.SetWindowPos(main_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
-            user32.SetWindowPos(main_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
-            user32.BringWindowToTop(main_hwnd)
-            user32.SetForegroundWindow(main_hwnd)
-        finally:
-            if attached_target:
-                user32.AttachThreadInput(cur_tid, target_tid, False)
-            if attached_fg:
-                user32.AttachThreadInput(cur_tid, fg_tid, False)
-
-        time.sleep(0.12)
+        # Avoid AttachThreadInput onto a busy foreground thread (e.g. a loading Roblox window),
+        # which can stall the worker thread. Toggle TOPMOST -> NOTOPMOST + SetForegroundWindow directly.
+        flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        user32.SetWindowPos(main_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        user32.SetWindowPos(main_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        user32.BringWindowToTop(main_hwnd)
+        user32.SetForegroundWindow(main_hwnd)
+        time.sleep(0.10)
 
     @staticmethod
     def _send_real_click(screen_x: int, screen_y: int, restore_cursor: bool = True) -> None:
@@ -640,10 +651,10 @@ class RAMController:
                 ctypes.sizeof(clear_lvi),
                 ctypes.byref(written),
             )
-            user32.SendMessageW(lv_hwnd, LVM_SETITEMSTATE, wintypes.WPARAM(-1), remote_mem)
+            self._send_msg(lv_hwnd, LVM_SETITEMSTATE, wintypes.WPARAM(-1), remote_mem)
 
             # 2. Ensure target row is scrolled into view
-            user32.SendMessageW(lv_hwnd, LVM_ENSUREVISIBLE, index, 0)
+            self._send_msg(lv_hwnd, LVM_ENSUREVISIBLE, index, 0)
 
             # 3. Select & focus target row
             sel_lvi = struct_cls()
@@ -657,7 +668,7 @@ class RAMController:
                 ctypes.sizeof(sel_lvi),
                 ctypes.byref(written),
             )
-            user32.SendMessageW(lv_hwnd, LVM_SETITEMSTATE, index, remote_mem)
+            self._send_msg(lv_hwnd, LVM_SETITEMSTATE, index, remote_mem)
 
             # 4. Query row bounding rect & scroll via LVM_SCROLL if row is outside visible client area
             rect_addr = remote_mem + 256
@@ -670,7 +681,7 @@ class RAMController:
                     kernel32.WriteProcessMemory(
                         hproc, rect_addr, ctypes.byref(rc), ctypes.sizeof(rc), ctypes.byref(written)
                     )
-                    if user32.SendMessageW(lv_hwnd, LVM_GETITEMRECT, index, rect_addr):
+                    if self._send_msg(lv_hwnd, LVM_GETITEMRECT, index, rect_addr):
                         out_rc = wintypes.RECT()
                         read = ctypes.c_size_t(0)
                         kernel32.ReadProcessMemory(
@@ -684,11 +695,11 @@ class RAMController:
             if out_rc is not None and lv_client.bottom > 40:
                 if out_rc.bottom > lv_client.bottom - 2:
                     dy = (out_rc.bottom - lv_client.bottom) + 28
-                    user32.SendMessageW(lv_hwnd, LVM_SCROLL, 0, dy)
+                    self._send_msg(lv_hwnd, LVM_SCROLL, 0, dy)
                     out_rc = _read_item_rect()
                 elif out_rc.top < 24:
                     dy = out_rc.top - 32
-                    user32.SendMessageW(lv_hwnd, LVM_SCROLL, 0, dy)
+                    self._send_msg(lv_hwnd, LVM_SCROLL, 0, dy)
                     out_rc = _read_item_rect()
 
             if out_rc is not None:
@@ -706,7 +717,7 @@ class RAMController:
     def _is_only_index_selected(self, lv_hwnd: int, target_index: int, total_count: int) -> bool:
         """Verify that ONLY target_index is selected in RAM's SysListView32."""
         for i in range(total_count):
-            sel = bool(user32.SendMessageW(lv_hwnd, LVM_GETITEMSTATE, i, LVIS_SELECTED))
+            sel = bool(self._send_msg(lv_hwnd, LVM_GETITEMSTATE, i, LVIS_SELECTED))
             if i == target_index and not sel:
                 return False
             if i != target_index and sel:
@@ -762,9 +773,9 @@ class RAMController:
             client_pt = self._set_listview_selection(lv_hwnd, target_index)
             if client_pt is not None:
                 lp = self._make_lparam(client_pt[0], client_pt[1])
-                user32.SendMessageW(lv_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
+                self._send_msg(lv_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp, timeout_ms=800)
                 time.sleep(0.025)
-                user32.SendMessageW(lv_hwnd, WM_LBUTTONUP, 0, lp)
+                self._send_msg(lv_hwnd, WM_LBUTTONUP, 0, lp, timeout_ms=800)
                 time.sleep(0.04)
 
             # Re-verify BOTH exact index state AND actual selected Username text
@@ -879,7 +890,7 @@ class RAMController:
             if ed_p:
                 if self._get_window_text(ed_p).strip() != p_val:
                     buf = ctypes.create_unicode_buffer(p_val)
-                    user32.SendMessageW(ed_p, WM_SETTEXT, 0, ctypes.addressof(buf))
+                    self._send_msg(ed_p, WM_SETTEXT, 0, ctypes.addressof(buf))
                     time.sleep(0.05)
                 p_ok = self._get_window_text(ed_p).strip() == p_val
         if j_val:
@@ -887,7 +898,7 @@ class RAMController:
             if ed_j:
                 if self._get_window_text(ed_j).strip() != j_val:
                     buf = ctypes.create_unicode_buffer(j_val)
-                    user32.SendMessageW(ed_j, WM_SETTEXT, 0, ctypes.addressof(buf))
+                    self._send_msg(ed_j, WM_SETTEXT, 0, ctypes.addressof(buf))
                     time.sleep(0.05)
                 j_ok = self._get_window_text(ed_j).strip() == j_val
         return p_ok, j_ok
@@ -968,21 +979,14 @@ class RAMController:
         if not edit_hwnd:
             return False
         buf = ctypes.create_unicode_buffer(target)
-        user32.SendMessageW(edit_hwnd, WM_SETTEXT, 0, ctypes.addressof(buf))
+        self._send_msg(edit_hwnd, WM_SETTEXT, 0, ctypes.addressof(buf))
         time.sleep(0.05)
         return self._get_window_text(edit_hwnd).strip().lower() == target.lower()
 
     def _click_button_msg(self, btn_hwnd: int) -> None:
-        # Use non-blocking PostMessageW so clicking Join/Follow never stalls our worker
-        # thread even if RAM's WinForms UI thread starts synchronous work immediately.
-        b_rc = wintypes.RECT()
-        if user32.GetClientRect(btn_hwnd, ctypes.byref(b_rc)):
-            lp = self._make_lparam((b_rc.left + b_rc.right) // 2, (b_rc.top + b_rc.bottom) // 2)
-            user32.PostMessageW(btn_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
-            time.sleep(0.035)
-            user32.PostMessageW(btn_hwnd, WM_LBUTTONUP, 0, lp)
-        else:
-            user32.PostMessageW(btn_hwnd, BM_CLICK, 0, 0)
+        # BM_CLICK via non-blocking PostMessageW reliably triggers .NET WinForms FlatStyle.Flat
+        # buttons even when RAM is unfocused/occluded (unlike raw WM_LBUTTONDOWN/UP via PostMessageW).
+        user32.PostMessageW(btn_hwnd, BM_CLICK, 0, 0)
 
     def click_action_button(
         self,

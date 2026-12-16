@@ -4155,6 +4155,13 @@ class RobloxRejoinerApp:
         if state.pid:
             self.root.after(0, lambda p=state.pid, u=username: self._show_security_popup(p, u))
         else:
+            self.telegram.notify(
+                "🔔",
+                "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
+                "กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
+                username=username,
+                category="verify",
+            )
             try:
                 import winsound
                 winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)

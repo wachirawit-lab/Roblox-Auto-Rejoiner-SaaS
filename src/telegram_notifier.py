@@ -129,9 +129,12 @@ class TelegramNotifier:
                 continue
             if msg is None:
                 break
-            enabled, tok, cid = self._get_creds()
-            if enabled and tok and cid:
-                self._post_message(tok, cid, msg, timeout=10.0)
+            try:
+                enabled, tok, cid, _mode = self._get_creds()
+                if enabled and tok and cid:
+                    self._post_message(tok, cid, msg, timeout=10.0)
+            except Exception:
+                pass
                 # Gentle pacing (~3 msg/sec max) to stay well within Telegram group rate limits
                 time.sleep(0.35)
 

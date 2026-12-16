@@ -98,7 +98,11 @@ def main() -> int:
         return 0
 
     subprocess.check_call([str(iscc), str(ISS_FILE)], cwd=str(ROOT))
-    installers = sorted(OUTPUT_DIR.glob("RobloxAutoRejoiner_Setup_*.exe"))
+    def _ver_key(p: Path) -> tuple[int, ...]:
+        m = re.search(r"([0-9]+(?:\.[0-9]+)*)", p.name)
+        return tuple(int(x) for x in m.group(1).split(".")) if m else (0,)
+
+    installers = sorted(OUTPUT_DIR.glob("RobloxAutoRejoiner_Setup_*.exe"), key=_ver_key)
     if installers:
         latest = installers[-1]
         print(f"[OK] Built Windows Installer: {latest} ({latest.stat().st_size / (1024*1024):.2f} MB)")

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.9",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.9.exe",
-  "sha256": "f54a4344746a0af54e3307b38af784797eaa15569911d8ac73ca8ac644941955",
-  "changelog": "1) แก้อาการค้างนาน >2 นาทีตอนเริ่มรันไอดีแรก (เร่งความเร็วสแกน Log/Security จาก ~20 วิ เหลือ <1.5 วิ และเปลี่ยนคลิกสำรองเป็น PostMessageW ไม่บล็อกเธรด + retry _bring_to_front) 2) เพิ่มตัวเลือกแจ้งเตือน Telegram 3 โหมด (ทุก action / Error + Human Verification / เฉพาะ Human Verification)",
+  "version": "1.0.10",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.10.exe",
+  "sha256": "6920cb9bdb955f8688d6a711649c7e66045aa30229e659e47779a321dfd8d2ea",
+  "changelog": "1) แก้อาการค้าง 2-3 นาทีหลังผ่าน Human Verification (เปลี่ยนคลิกสำรองเป็น PostMessageW(BM_CLICK) ที่ติด 100% บนปุ่ม WinForms Flat, ใช้ SendMessageTimeoutW ทุกจุด, และถอด AttachThreadInput ที่ติดค้างกับหน้าต่าง Roblox) 2) แก้บั๊ก Telegram ไม่แจ้งเตือน Human Verification (แก้ unpack 4-tuple ใน _run_loop)",
   "is_mandatory": false,
-  "published_at": "2026-12-16T04:53:32Z"
+  "published_at": "2026-12-16T05:15:14Z"
 }
