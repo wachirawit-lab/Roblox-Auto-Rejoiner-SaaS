@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.13"
+APP_VERSION = "1.0.14"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -100,6 +100,7 @@ class AppConfig:
     windows_per_row: int = 5
     auto_trim_ram: bool = True
     auto_minimize_windows: bool = False
+    auto_mute_audio: bool = False
 
     # Telegram notifications
     telegram_enabled: bool = False
@@ -179,6 +180,8 @@ def load_config() -> AppConfig:
             cfg.auto_trim_ram = raw["auto_trim_ram"]
         if isinstance(raw.get("auto_minimize_windows"), bool):
             cfg.auto_minimize_windows = raw["auto_minimize_windows"]
+        if isinstance(raw.get("auto_mute_audio"), bool):
+            cfg.auto_mute_audio = raw["auto_mute_audio"]
         if isinstance(raw.get("telegram_enabled"), bool):
             cfg.telegram_enabled = raw["telegram_enabled"]
         if raw.get("telegram_notify_mode") in ("all", "error_and_verify", "verify_only"):

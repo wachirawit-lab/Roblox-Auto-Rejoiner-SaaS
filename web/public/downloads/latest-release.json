@@ -1,8 +1,8 @@
 {
-  "version": "1.0.13",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.13.exe",
-  "sha256": "4f742791d901058b80e7518bd03689628fc6d84f2265eb6ff593c2190b615203",
-  "changelog": "แก้บั๊กอ่านผลลัพธ์ Pagefile ที่ติด UTF-8 BOM (EF BB BF) จาก Windows PowerShell 5.1 ทำให้แสดงว่าหมดเวลาทั้งที่ตั้งค่าสำเร็จใน 3 วิ และเพิ่มการแสดง 'ค่าที่ตั้งไว้ในระบบ' จาก Registry (รอ Restart)",
+  "version": "1.0.14",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.14.exe",
+  "sha256": "a4cf40583375327039fe7600133cd696af4b515d92441482d42ffa0a598babc5",
+  "changelog": "1) ปิดเสียง Roblox ทุกหน้าต่าง (ทั้งเสียงดนตรี + เสียงเอฟเฟกต์) ทันทีผ่าน Windows Volume Mixer (WASAPI) + ตั้งค่า XML ครบทุกช่องเสียง 2) เพิ่มปุ่ม '🔇 ปิดเสียงทุกจอ' / '🔊 เปิดเสียง' และติ๊ก 'ปิดเสียงทุกหน้าต่าง Roblox อัตโนมัติ' ในหัวข้อ 5 และปิดเสียงให้อัตโนมัติทุกครั้งที่จอใหม่เข้าเกม",
   "is_mandatory": false,
-  "published_at": "2026-12-16T14:20:24Z"
+  "published_at": "2026-12-16T14:26:18Z"
 }

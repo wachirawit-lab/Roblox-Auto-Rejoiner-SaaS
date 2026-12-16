@@ -881,7 +881,10 @@ class RobloxRejoinerApp:
         self._make_check(inner, "ย่อขนาดและจัดเรียงหน้าต่าง Roblox อัตโนมัติหลังเปิดเกม", self.var_auto_resize).pack(anchor="w", pady=(1, 1))
 
         self.var_auto_minimize = tk.BooleanVar(value=False)
-        self._make_check(inner, "พับจอ Roblox ลง Taskbar อัตโนมัติหลังเปิดเกม (ลดโหลดการ์ดจอสูงสุด)", self.var_auto_minimize).pack(anchor="w", pady=(1, 2))
+        self._make_check(inner, "พับจอ Roblox ลง Taskbar อัตโนมัติหลังเปิดเกม (ลดโหลดการ์ดจอสูงสุด)", self.var_auto_minimize).pack(anchor="w", pady=(1, 1))
+
+        self.var_auto_mute = tk.BooleanVar(value=False)
+        self._make_check(inner, "ปิดเสียงทุกหน้าต่าง Roblox อัตโนมัติ (ทั้งเพลง + เสียงเอฟเฟกต์)", self.var_auto_mute).pack(anchor="w", pady=(1, 2))
 
         res_row = tk.Frame(inner, bg=BG_CARD)
         res_row.pack(fill="x", pady=(2, 5))
@@ -965,12 +968,32 @@ class RobloxRejoinerApp:
         opt_btns3.pack(fill="x", pady=(0, 4))
         self._make_btn(
             opt_btns3,
-            "Setup Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)",
+            "🔇 ปิดเสียงทุกจอ",
+            self.mute_all_now,
+            bg="#3D1F28",
+            hover=ACCENT_RED_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns3,
+            "🔊 เปิดเสียง",
+            self.unmute_all_now,
+            bg=BG_INPUT,
+            hover=ACCENT_GREEN,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns3,
+            "Setup Pagefile (16/32/64 GB)",
             self.open_pagefile_dialog,
             bg="#4A3516",
             hover=ACCENT_AMBER,
             font=("Segoe UI", 8, "bold"),
-            padx=10,
+            padx=8,
             pady=4,
         ).pack(side="left")
 
@@ -1289,6 +1312,7 @@ class RobloxRejoinerApp:
         self.var_auto_trim_ram.set(self.config.auto_trim_ram)
         self.var_auto_resize.set(self.config.auto_resize_windows)
         self.var_auto_minimize.set(self.config.auto_minimize_windows)
+        self.var_auto_mute.set(self.config.auto_mute_audio)
         preset = f"{self.config.window_width}x{self.config.window_height}"
         if preset not in ("480x360", "640x480", "800x600"):
             preset = "480x360"
@@ -1376,6 +1400,7 @@ class RobloxRejoinerApp:
             windows_per_row=per_row,
             auto_trim_ram=self.var_auto_trim_ram.get(),
             auto_minimize_windows=self.var_auto_minimize.get(),
+            auto_mute_audio=self.var_auto_mute.get(),
             telegram_enabled=self.var_tg_enabled.get(),
             telegram_notify_mode=self.var_tg_mode.get(),
             telegram_bot_token=self.var_tg_token.get().strip(),
@@ -2673,9 +2698,38 @@ class RobloxRejoinerApp:
         self.log(f"🚀 [โหมด 100 จอ] {msg}", "success" if ok else "error")
         self.var_auto_trim_ram.set(True)
         self.var_auto_resize.set(True)
+        self.var_auto_mute.set(True)
         self.var_res_preset.set("480x360")
         self._save_current_config()
         self.trim_ram_now()
+
+    def mute_all_now(self) -> None:
+        self.var_auto_mute.set(True)
+        self._save_current_config()
+
+        def _worker() -> None:
+            cnt = self.monitor.set_all_roblox_mute(True)
+            self.log(
+                f"🔇 ปิดเสียงทุกหน้าต่าง Roblox (เพลง + เอฟเฟกต์) เรียบร้อยแล้ว ({cnt} ช่องเสียง)"
+                if cnt > 0
+                else "🔇 เปิดโหมดปิดเสียงอัตโนมัติแล้ว (ยังไม่พบหน้าต่าง Roblox ที่กำลังเล่นเสียง)",
+                "success" if cnt > 0 else "info",
+            )
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def unmute_all_now(self) -> None:
+        self.var_auto_mute.set(False)
+        self._save_current_config()
+
+        def _worker() -> None:
+            cnt = self.monitor.set_all_roblox_mute(False)
+            self.log(
+                f"🔊 เปิดเสียงหน้าต่าง Roblox กลับมาแล้ว ({cnt} ช่องเสียง)",
+                "info",
+            )
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def open_max_windows_calculator(self) -> None:
         """Analyze PC hardware (RAM, Pagefile, CPU, GPU VRAM) and estimate max Roblox windows."""
@@ -3223,6 +3277,8 @@ class RobloxRejoinerApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def restore_graphics_now(self) -> None:
+        self.var_auto_mute.set(False)
+        self._save_current_config()
         ok, msg = self.monitor.restore_graphics_settings()
         self.log(msg, "info" if ok else "warn")
 
@@ -4640,12 +4696,16 @@ class RobloxRejoinerApp:
                             if self.monitor.poll_verification_state(state) == "online":
                                 self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
                                 self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
+                                if cfg.auto_mute_audio and state.pid:
+                                    self.monitor.set_all_roblox_mute(True, {state.pid})
                                 break
                             stuck_deadline = max(stuck_deadline, time.monotonic() + 25.0)
                             continue
                         if poll == "online":
                             self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
                             self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
+                            if cfg.auto_mute_audio and state.pid:
+                                self.monitor.set_all_roblox_mute(True, {state.pid})
                             break
                         if poll in ("failed", "dead"):
                             if self._is_error_276_or_273(state.status_detail, state.log_path):
@@ -4799,6 +4859,11 @@ class RobloxRejoinerApp:
             trimmed = self.monitor.trim_roblox_memory(set_low_priority=True)
             if trimmed > 0:
                 self.log(f"🧹 ล้าง RAM ส่วนเกิน + ปรับ Priority Below Normal แล้ว {trimmed} โปรเซส", "info")
+
+        if cfg.auto_mute_audio and not self.stop_event.is_set():
+            muted = self.monitor.set_all_roblox_mute(True)
+            if muted > 0:
+                self.log(f"🔇 ปิดเสียงทุกหน้าต่าง Roblox (เพลง + เอฟเฟกต์) แล้ว {muted} ช่องเสียง", "info")
 
         used_gb, total_gb, pct = self.monitor.get_system_ram_gb()
         self.log(f"จบการทำงานรอบที่ {self.round_count} เรียบร้อยแล้ว", "success")
@@ -5145,6 +5210,8 @@ class RobloxRejoinerApp:
                         f"✅ [{username}] Auto-Rejoin สำเร็จ! (ไอดีนี้ Rejoin แล้ว {st.rejoin_count} ครั้ง)",
                         "success",
                     )
+                    if cfg.auto_mute_audio and st.pid:
+                        self.monitor.set_all_roblox_mute(True, {st.pid})
                     self.telegram.notify(
                         "🔄",
                         f"Auto-Rejoin สำเร็จ (สะสม {st.rejoin_count} ครั้ง)",
@@ -5163,6 +5230,8 @@ class RobloxRejoinerApp:
                 continue
 
             verify_note = f" | รอยืนยัน Security: {verify_count}" if verify_count else ""
+            if cfg.auto_mute_audio:
+                self.monitor.set_all_roblox_mute(True)
             self._set_run_banner(
                 f"🛡 กำลังเฝ้าระวัง: ออนไลน์ {online_count}/{len(usernames)} ไอดี{verify_note}",
                 f"เช็คทุก {int(cfg.watchdog_check_interval)} วิ | Auto-Rejoin ไปแล้ว {total_rejoins} ครั้ง (กด Esc เพื่อหยุด)",

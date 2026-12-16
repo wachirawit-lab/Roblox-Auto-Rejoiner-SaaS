@@ -389,8 +389,13 @@ class RobloxMonitor:
             (r'(<int\s+name="FramerateCap">)\s*-?\d+\s*(</int>)', rf"\g<1>{int(fps_cap)}\g<2>"),
         ]
         if mute_audio:
-            replacements.append(
-                (r'(<float\s+name="MasterVolume">)\s*[0-9.]+\s*(</float>)', r"\g<1>0\g<2>")
+            replacements.extend(
+                [
+                    (r'(<float\s+name="MasterVolume">)\s*[0-9.]+\s*(</float>)', r"\g<1>0\g<2>"),
+                    (r'(<float\s+name="MasterVolumeStudio">)\s*[0-9.]+\s*(</float>)', r"\g<1>0\g<2>"),
+                    (r'(<float\s+name="PartyVoiceVolume">)\s*[0-9.]+\s*(</float>)', r"\g<1>0\g<2>"),
+                    (r'(<float\s+name="VoiceChatVolume">)\s*[0-9.]+\s*(</float>)', r"\g<1>0\g<2>"),
+                ]
             )
 
         updated = content
@@ -398,21 +403,162 @@ class RobloxMonitor:
             updated = re.sub(pat, rep, updated, flags=re.IGNORECASE)
 
         xml_path.write_text(updated, encoding="utf-8")
+        muted_live = cls.set_all_roblox_mute(True) if mute_audio else 0
         fps_note = f"FPS Cap={fps_cap}" if fps_cap > 0 else "FPS=ปกติ"
-        mute_note = ", ปิดเสียง" if mute_audio else ""
+        mute_note = f", ปิดเสียง (XML + ปิดเสียงสด {muted_live} จอ)" if mute_audio else ""
         return (
             True,
-            f"ปรับกราฟิก Roblox เป็นระดับต่ำสุด (Level 1, Windowed, {fps_note}{mute_note}) เรียบร้อยแล้ว — มีผลกับจอที่เปิดใหม่ (หรือกด Rejoin)",
+            f"ปรับกราฟิก Roblox เป็นระดับต่ำสุด (Level 1, Windowed, {fps_note}{mute_note}) เรียบร้อยแล้ว",
         )
 
     @classmethod
+    def set_all_roblox_mute(cls, mute: bool = True, target_pids: Optional[Set[int]] = None) -> int:
+        """
+        Mute or unmute ALL running Roblox client windows (both game music and sound effects)
+        via Windows Core Audio WASAPI ISimpleAudioVolume across every active output device.
+        Returns the number of audio sessions updated.
+        """
+        pids = target_pids if target_pids is not None else {pid for pid, _ in cls._snapshot_roblox_pids()}
+        if not pids:
+            return 0
+
+        import uuid
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+            @classmethod
+            def from_str(cls_g, s: str) -> "_GUID":
+                u = uuid.UUID(s)
+                return cls_g(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+
+        def _com_call(obj_ptr: ctypes.c_void_p, idx: int, restype, *arg_pairs):
+            vtbl = ctypes.cast(obj_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            proto = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *[t for t, _ in arg_pairs])
+            return proto(vtbl[idx])(obj_ptr, *[v for _, v in arg_pairs])
+
+        clsid_enum = _GUID.from_str("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+        iid_enum = _GUID.from_str("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+        iid_mgr2 = _GUID.from_str("{77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F}")
+        iid_ctl2 = _GUID.from_str("{BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D}")
+        iid_vol = _GUID.from_str("{87CE5498-68D6-44E5-9215-6DA47EF883D8}")
+
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        hr_init = ole32.CoInitializeEx(None, 0x0)  # COINIT_MULTITHREADED
+        did_init = hr_init in (0, 1)  # S_OK or S_FALSE
+
+        updated_sessions = 0
+        enum_ptr = ctypes.c_void_p()
+        dev_coll = ctypes.c_void_p()
+        try:
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(clsid_enum),
+                None,
+                23,  # CLSCTX_ALL
+                ctypes.byref(iid_enum),
+                ctypes.byref(enum_ptr),
+            )
+            if hr != 0 or not enum_ptr.value:
+                return 0
+
+            # IMMDeviceEnumerator::EnumAudioEndpoints (vtbl[3]): eRender=0, DEVICE_STATE_ACTIVE=1
+            hr = _com_call(
+                enum_ptr,
+                3,
+                ctypes.c_long,
+                (ctypes.c_int, 0),
+                (wintypes.DWORD, 1),
+                (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev_coll)),
+            )
+            if hr != 0 or not dev_coll.value:
+                return 0
+
+            dev_count = wintypes.UINT(0)
+            _com_call(dev_coll, 3, ctypes.c_long, (ctypes.POINTER(wintypes.UINT), ctypes.byref(dev_count)))
+
+            mute_flag = 1 if mute else 0
+            vol_level = ctypes.c_float(0.0 if mute else 1.0)
+            for d_idx in range(dev_count.value):
+                dev_ptr = ctypes.c_void_p()
+                mgr_ptr = ctypes.c_void_p()
+                ses_enum = ctypes.c_void_p()
+                try:
+                    if _com_call(dev_coll, 4, ctypes.c_long, (wintypes.UINT, d_idx), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(dev_ptr))) != 0 or not dev_ptr.value:
+                        continue
+                    if _com_call(
+                        dev_ptr,
+                        3,
+                        ctypes.c_long,
+                        (ctypes.POINTER(_GUID), ctypes.byref(iid_mgr2)),
+                        (wintypes.DWORD, 23),
+                        (ctypes.c_void_p, None),
+                        (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(mgr_ptr)),
+                    ) != 0 or not mgr_ptr.value:
+                        continue
+                    if _com_call(mgr_ptr, 5, ctypes.c_long, (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(ses_enum))) != 0 or not ses_enum.value:
+                        continue
+                    s_count = ctypes.c_int(0)
+                    _com_call(ses_enum, 3, ctypes.c_long, (ctypes.POINTER(ctypes.c_int), ctypes.byref(s_count)))
+                    for s_idx in range(s_count.value):
+                        ctl = ctypes.c_void_p()
+                        ctl2 = ctypes.c_void_p()
+                        vol = ctypes.c_void_p()
+                        try:
+                            if _com_call(ses_enum, 4, ctypes.c_long, (ctypes.c_int, s_idx), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(ctl))) != 0 or not ctl.value:
+                                continue
+                            if _com_call(ctl, 0, ctypes.c_long, (ctypes.POINTER(_GUID), ctypes.byref(iid_ctl2)), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(ctl2))) != 0 or not ctl2.value:
+                                continue
+                            s_pid = wintypes.DWORD(0)
+                            if _com_call(ctl2, 14, ctypes.c_long, (ctypes.POINTER(wintypes.DWORD), ctypes.byref(s_pid))) != 0:
+                                continue
+                            if int(s_pid.value) not in pids:
+                                continue
+                            if _com_call(ctl, 0, ctypes.c_long, (ctypes.POINTER(_GUID), ctypes.byref(iid_vol)), (ctypes.POINTER(ctypes.c_void_p), ctypes.byref(vol))) != 0 or not vol.value:
+                                continue
+                            hr_m = _com_call(vol, 5, ctypes.c_long, (wintypes.BOOL, mute_flag), (ctypes.c_void_p, None))
+                            hr_v = _com_call(vol, 3, ctypes.c_long, (ctypes.c_float, vol_level), (ctypes.c_void_p, None))
+                            if hr_m == 0 or hr_v == 0:
+                                updated_sessions += 1
+                        finally:
+                            for p in (vol, ctl2, ctl):
+                                if p.value:
+                                    _com_call(p, 2, wintypes.ULONG)
+                finally:
+                    for p in (ses_enum, mgr_ptr, dev_ptr):
+                        if p.value:
+                            _com_call(p, 2, wintypes.ULONG)
+            return updated_sessions
+        except Exception:
+            return updated_sessions
+        finally:
+            for p in (dev_coll, enum_ptr):
+                if p.value:
+                    try:
+                        _com_call(p, 2, wintypes.ULONG)
+                    except Exception:
+                        pass
+            if did_init:
+                try:
+                    ole32.CoUninitialize()
+                except Exception:
+                    pass
+
+    @classmethod
     def restore_graphics_settings(cls) -> Tuple[bool, str]:
+        cls.set_all_roblox_mute(False)
         xml_path = cls.get_global_settings_path()
         backup_path = xml_path.with_suffix(".xml.backup")
         if not backup_path.is_file():
             return False, "ไม่พบไฟล์สำรอง GlobalBasicSettings_13.xml.backup"
         xml_path.write_text(backup_path.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
-        return True, "คืนค่าการตั้งค่ากราฟิก Roblox กลับเป็นค่าเดิมเรียบร้อยแล้ว"
+        return True, "คืนค่าการตั้งค่ากราฟิกและเสียง Roblox กลับเป็นค่าเดิมเรียบร้อยแล้ว"
 
     @staticmethod
     def get_system_ram_gb() -> Tuple[float, float, int]:
