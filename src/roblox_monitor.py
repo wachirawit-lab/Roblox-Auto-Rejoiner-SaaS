@@ -2152,6 +2152,25 @@ class RobloxMonitor:
         finally:
             kernel32.CloseHandle(hproc)
 
+    @staticmethod
+    def get_pid_memory_mb(pid: Optional[int]) -> float:
+        """Return working-set memory usage in MB for a live PID, or 0.0."""
+        if not pid:
+            return 0.0
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, int(pid))
+        if not hproc:
+            return 0.0
+        try:
+            pmc = PROCESS_MEMORY_COUNTERS()
+            pmc.cb = ctypes.sizeof(pmc)
+            if psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
+                return round(pmc.WorkingSetSize / (1024 * 1024), 1)
+            return 0.0
+        except Exception:
+            return 0.0
+        finally:
+            kernel32.CloseHandle(hproc)
+
     def inspect_account(
         self,
         state: AccountMonitorState,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Cloud, Copy, CreditCard, Download, Info, KeyRound, Laptop, PlusCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Activity, Check, Cloud, Copy, CreditCard, Download, Info, KeyRound, Laptop, PlusCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
@@ -144,12 +144,20 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
           <h1 className="text-2xl font-bold text-white">สวัสดี, {data?.profile.display_name || data?.profile.email}</h1>
           <p className="text-sm text-slate-400">จัดการ License Key, ดาวน์โหลดโปรแกรม และตรวจสอบวันใช้งาน</p>
         </div>
-        <button
-          onClick={() => navigate("topup")}
-          className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-500 cursor-pointer"
-        >
-          <CreditCard className="h-4 w-4" /> เติมวันใช้งาน (PromptPay)
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => navigate("monitor")}
+            className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600/20 px-4 py-2.5 text-sm font-bold text-emerald-300 transition hover:bg-emerald-600 hover:text-white cursor-pointer"
+          >
+            <Activity className="h-4 w-4" /> ดูสถานะฟาร์มสด
+          </button>
+          <button
+            onClick={() => navigate("topup")}
+            className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-500 cursor-pointer"
+          >
+            <CreditCard className="h-4 w-4" /> เติมวันใช้งาน (PromptPay)
+          </button>
+        </div>
       </div>
 
       {error && <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm text-red-300">{error}</div>}

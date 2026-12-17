@@ -1,8 +1,8 @@
 {
-  "version": "1.4.3",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.3.exe",
-  "sha256": "8ea93524793429a029b89f0b20daed18ce5b766119abf26d6b52bb295835931d",
-  "changelog": "แก้ไขหน้าเติมวัน/แนบสลิป: เมื่อส่งสลิปตรวจแล้วจะปิด QR ทิ้งทันทีและแสดงกล่องผลลัพธ์ + Popup แจ้งเตือนชัดเจนทั้งกรณี ✅ ตรวจสอบสลิปสำเร็จ (พร้อมดึงคีย์ใหม่อัตโนมัติ) และ ❌ ตรวจสอบสลิปไม่สำเร็จ/โดนปฏิเสธ (พร้อมเหตุผลชัดเจนไม่ถูกล้างข้อความหาย)",
+  "version": "1.4.4",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.4.exe",
+  "sha256": "b0ba5ea0c846a38ee4ccd99e37745445f1050be405e2ee8f21428ad820bf45cb",
+  "changelog": "เพิ่มระบบ Live Farm Monitor Dashboard (/monitor) ดูสถานะฟาร์มทุกเครื่องแบบเรียลไทม์บนหน้าเว็บ (ออนไลน์ / หลุด / ติด Verify / โดนแบน / สถิติ Uptime / Rejoin / RAM) โดยไม่ใช้ Executor ปลอดภัย 100% และเชื่อมต่อตรงผ่าน Supabase RLS + Realtime (ไม่กินโควตา Cloudflare 100k req/วัน)",
   "is_mandatory": false,
-  "published_at": "2026-12-17T18:59:11Z"
+  "published_at": "2026-12-17T19:23:55Z"
 }

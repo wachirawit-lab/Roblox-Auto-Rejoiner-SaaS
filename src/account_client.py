@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 import webbrowser
 from dataclasses import asdict
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -723,3 +724,52 @@ class AccountClient:
                 )
 
         return restored_cfg, notes
+
+    # ── Direct-to-Supabase Live Farm Monitor Telemetry (0 Cloudflare Worker Requests) ──
+
+    def push_farm_heartbeat(self, telemetry: Dict[str, Any]) -> Tuple[bool, str]:
+        """
+        Upsert per-PC farm status directly to Supabase PostgREST using the user's JWT + RLS.
+        Bypasses Cloudflare Workers completely (0 Worker requests/day consumed).
+        """
+        if not self.is_logged_in:
+            return False, "not_logged_in"
+
+        jwt = self.ensure_valid_jwt()
+        uid = self._user_id or str(self._decode_jwt_payload(jwt).get("sub") or "")
+        if not uid:
+            return False, "missing_user_id"
+
+        sb_url, sb_key, _ = self._ensure_public_config()
+        row = dict(telemetry)
+        row["user_id"] = uid
+        row["last_heartbeat_at"] = datetime.now(timezone.utc).isoformat()
+
+        url = f"{sb_url}/rest/v1/farm_nodes?on_conflict=user_id,device_id"
+        headers = {
+            "apikey": sb_key,
+            "Authorization": f"Bearer {jwt}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        }
+        try:
+            self._http_json(url, method="POST", body=row, headers=headers, timeout=8.0)
+            return True, "ok"
+        except _AccountHTTPStatusError as exc:
+            if exc.status_code == 401 and self._refresh_token:
+                jwt = self.ensure_valid_jwt(force_refresh=True)
+                headers["Authorization"] = f"Bearer {jwt}"
+                try:
+                    self._http_json(url, method="POST", body=row, headers=headers, timeout=8.0)
+                    return True, "ok"
+                except AccountAPIError as exc2:
+                    msg2 = str(exc2)
+                    if "PGRST205" in msg2 or "42P01" in msg2 or "farm_nodes" in msg2:
+                        return False, "migration_required"
+                    return False, msg2
+            msg = str(exc)
+            if "PGRST205" in msg or "42P01" in msg or "farm_nodes" in msg:
+                return False, "migration_required"
+            return False, msg
+        except Exception as exc:
+            return False, str(exc)

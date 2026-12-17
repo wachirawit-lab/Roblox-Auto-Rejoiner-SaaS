@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import platform
 import random
 import threading
 import time
 import tkinter as tk
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Dict, List, Optional, Set
@@ -171,6 +173,13 @@ class RobloxRejoinerApp:
         self._last_rand_click_pid: int = 0
         self._recent_ban_events: List[float] = []
         self._recent_529_events: List[float] = []
+        self._current_run_mode: str = "idle"
+        self._session_started_at_wall: float = time.time()
+        self._farm_push_busy: bool = False
+        self._last_farm_push_at: float = 0.0
+        self._last_farm_sig: str = ""
+        self._farm_table_missing: bool = False
+        self._pid_start_wall_cache: Dict[int, float] = {}
 
         self._setup_window()
         self._build_ui()
@@ -192,6 +201,7 @@ class RobloxRejoinerApp:
         self._schedule_ram_trim()
         self._schedule_license_heartbeat()
         self._schedule_anti_afk_and_macro()
+        self._schedule_live_telemetry()
         self.root.after(6000, self._stealth_sweep)
         import sys
         if "--check" not in sys.argv:
@@ -500,6 +510,18 @@ class RobloxRejoinerApp:
             pady=3,
         )
         self.btn_open_web.pack(side="left", padx=(0, 5))
+
+        self.btn_farm_monitor = self._make_btn(
+            btn_row1,
+            "📊 สถานะฟาร์ม",
+            lambda: self.license_client.open_portal("/monitor"),
+            bg="#14532D",
+            hover=ACCENT_GREEN_HOVER,
+            font=(UI_FONT, 8, "bold"),
+            padx=9,
+            pady=3,
+        )
+        self.btn_farm_monitor.pack(side="left", padx=(0, 5))
 
         self.btn_user_guide = self._make_btn(
             btn_row1,
@@ -1362,6 +1384,14 @@ class RobloxRejoinerApp:
             tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=(UI_FONT, 8, "bold"), padx=8, pady=2
         ).grid(row=1, column=2, pady=2)
 
+        self.var_live_monitor = tk.BooleanVar(value=True)
+        self._make_check(
+            inner,
+            "📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard อัตโนมัติ (ไม่ใช้ Executor — ปลอดภัย 100%)",
+            self.var_live_monitor,
+            command=self._on_live_monitor_toggle,
+        ).pack(anchor="w", pady=(3, 0))
+
         # 7. Anti-AFK & Macro / Auto-Click
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
         tk.Label(
@@ -1810,6 +1840,7 @@ class RobloxRejoinerApp:
         self.var_macro_sec.set(str(int(self.config.macro_interval_sec)))
         self.var_rand_click_enabled.set(self.config.random_screen_click_enabled)
         self.var_rand_click_sec.set(str(int(self.config.random_screen_click_interval_sec)))
+        self.var_live_monitor.set(self.config.live_monitor_enabled)
         self._refresh_macro_btn_label()
         self.telegram.configure(
             self.config.telegram_enabled,
@@ -1942,6 +1973,7 @@ class RobloxRejoinerApp:
             banned_usernames=dict(self.config.banned_usernames),
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
+            live_monitor_enabled=self.var_live_monitor.get(),
             username_userids=dict(self.config.username_userids),
             saved_games=list(self.config.saved_games),
             top_games_cache=list(self.config.top_games_cache),
@@ -7586,6 +7618,8 @@ class RobloxRejoinerApp:
         )
         self.stop_event.clear()
         self.round_count = 0
+        self._current_run_mode = mode
+        self._session_started_at_wall = time.time()
         for u in cfg.selected_usernames:
             if u in self.tracked_states:
                 self.tracked_states[u].auth_expired = False
@@ -9242,6 +9276,7 @@ class RobloxRejoinerApp:
             )
             self.log("หยุดโหมดวนลูปเรียบร้อยแล้ว", "warn")
         finally:
+            self._current_run_mode = "idle"
             self._set_controls_running(False)
 
     def _get_security_protected_pids(self) -> Set[int]:
@@ -9304,11 +9339,173 @@ class RobloxRejoinerApp:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _on_live_monitor_toggle(self) -> None:
+        self._save_current_config()
+        if self.var_live_monitor.get():
+            self._farm_table_missing = False
+            self._last_farm_push_at = 0.0
+            self.log("📡 เปิดส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard แบบเรียลไทม์แล้ว", "info")
+        else:
+            self.log("📡 ปิดการส่งสถานะฟาร์มขึ้นหน้าเว็บแล้ว", "info")
+
+    def _build_farm_telemetry_snapshot(
+        self,
+        accounts_snap: List[str],
+        game_name: str,
+        place_id: str,
+        run_mode_override: Optional[str] = None,
+    ) -> tuple[Dict[str, object], str]:
+        dev_raw = f"{self.license_client.hwid}|farm"
+        dev_id = hashlib.sha256(dev_raw.encode("utf-8")).hexdigest()[:24]
+        dev_label = (platform.node() or "Windows PC").strip()[:48]
+        used_gb, total_gb, _pct = self.monitor.get_system_ram_gb()
+
+        rows: List[Dict[str, object]] = []
+        sig_parts: List[str] = []
+        online_c = verify_c = disc_c = ban_c = total_rj = 0
+
+        usernames = accounts_snap or list(self.tracked_states.keys())
+        for u in usernames[:250]:
+            st = self.tracked_states.get(u)
+            if st is None:
+                status = "banned" if self._is_account_banned_for_session(u) else "idle"
+                detail = "โดนแบน" if status == "banned" else "พร้อม"
+                pid = None
+                rj = 0
+                uid = self.config.username_userids.get(u, "")
+            else:
+                status = "banned" if (st.banned_in_session or self._is_account_banned_for_session(u)) else (st.status or "idle")
+                detail = (st.status_detail or "")[:120]
+                pid = st.pid if (st.pid and self.monitor.is_pid_alive(st.pid)) else None
+                rj = int(st.rejoin_count or 0)
+                uid = str(st.userid or self.config.username_userids.get(u, "") or "")
+
+            total_rj += rj
+            if status == "online":
+                online_c += 1
+            elif status == "verify":
+                verify_c += 1
+            elif status == "banned":
+                ban_c += 1
+            elif status == "disconnected":
+                disc_c += 1
+
+            online_since_ts: Optional[int] = None
+            mem_mb = 0.0
+            if pid:
+                mem_mb = self.monitor.get_pid_memory_mb(pid)
+                if status == "online":
+                    if pid not in self._pid_start_wall_cache:
+                        st_ts = self.monitor._get_process_start_time(pid)
+                        self._pid_start_wall_cache[pid] = st_ts if st_ts else time.time()
+                    online_since_ts = int(self._pid_start_wall_cache[pid])
+
+            rows.append(
+                {
+                    "username": u[:64],
+                    "userid": uid[:32],
+                    "status": status,
+                    "detail": detail,
+                    "pid": pid,
+                    "rejoin_count": rj,
+                    "online_since_ts": online_since_ts,
+                    "mem_mb": mem_mb,
+                }
+            )
+            sig_parts.append(f"{u}:{status}:{pid or 0}:{rj}")
+
+        eff_mode = run_mode_override or self._current_run_mode or ("watchdog" if self.is_running else "idle")
+        started_iso = datetime.fromtimestamp(self._session_started_at_wall, tz=timezone.utc).isoformat()
+        payload: Dict[str, object] = {
+            "device_id": dev_id,
+            "device_label": dev_label,
+            "app_version": APP_VERSION,
+            "run_mode": eff_mode,
+            "game_name": (game_name or "")[:80],
+            "place_id": (place_id or "")[:32],
+            "ram_used_gb": round(float(used_gb), 2),
+            "ram_total_gb": round(float(total_gb), 2),
+            "total_accounts": len(rows),
+            "online_count": online_c,
+            "verify_count": verify_c,
+            "disconnected_count": disc_c,
+            "banned_count": ban_c,
+            "total_rejoins": total_rj,
+            "session_started_at": started_iso,
+            "accounts": rows,
+        }
+        sig = f"{eff_mode}|{place_id}|{game_name}|" + ";".join(sig_parts)
+        return payload, sig
+
+    def _schedule_live_telemetry(self) -> None:
+        """
+        Event-driven + 60s heartbeat directly to Supabase RLS (0 Cloudflare Worker requests).
+        Pushes within 6s on status transitions, or once every 60s while steady.
+        """
+        try:
+            if (
+                not self._farm_push_busy
+                and not self._farm_table_missing
+                and self.account_client.is_logged_in
+                and self.var_live_monitor.get()
+            ):
+                accounts_snap = [a.username for a in self.accounts]
+                game_name = self.config.selected_game_name or ""
+                place_id = self.var_ram_place_id.get().strip() or self.config.ram_place_id
+                now = time.monotonic()
+                if now - self._last_farm_push_at >= 6.0:
+                    self._farm_push_busy = True
+
+                    def _bg() -> None:
+                        try:
+                            payload, sig = self._build_farm_telemetry_snapshot(
+                                accounts_snap, game_name, place_id
+                            )
+                            now_bg = time.monotonic()
+                            changed = sig != self._last_farm_sig
+                            due_periodic = (now_bg - self._last_farm_push_at) >= 60.0
+                            if changed or due_periodic or self._last_farm_push_at == 0.0:
+                                ok, reason = self.account_client.push_farm_heartbeat(payload)
+                                if ok:
+                                    self._last_farm_push_at = time.monotonic()
+                                    self._last_farm_sig = sig
+                                elif reason == "migration_required":
+                                    self._farm_table_missing = True
+                        except Exception:
+                            pass
+                        finally:
+                            self._farm_push_busy = False
+
+                    threading.Thread(target=_bg, daemon=True).start()
+        except Exception:
+            pass
+        self.root.after(5000, self._schedule_live_telemetry)
+
     def _on_close(self) -> None:
         try:
             self.monitor.uncloak_all_roblox_windows()
         except Exception:
             pass
+        if (
+            self.account_client.is_logged_in
+            and self.var_live_monitor.get()
+            and not self._farm_table_missing
+        ):
+            try:
+                accounts_snap = [a.username for a in self.accounts]
+                payload, _ = self._build_farm_telemetry_snapshot(
+                    accounts_snap,
+                    self.config.selected_game_name or "",
+                    self.config.ram_place_id or "",
+                    run_mode_override="offline",
+                )
+                threading.Thread(
+                    target=lambda p=payload: self.account_client.push_farm_heartbeat(p),
+                    daemon=True,
+                ).start()
+                time.sleep(0.15)
+            except Exception:
+                pass
         self.stop_event.set()
         self._save_current_config()
         self.telegram.close()

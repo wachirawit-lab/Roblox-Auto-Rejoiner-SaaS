@@ -1,4 +1,4 @@
-import { BookOpen, CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
+import { Activity, BookOpen, CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
 
 export type RouteName =
   | "home"
@@ -8,6 +8,7 @@ export type RouteName =
   | "forgot-password"
   | "reset-password"
   | "dashboard"
+  | "monitor"
   | "topup"
   | "admin";
 
@@ -57,6 +58,7 @@ export function Navbar({ route, navigate, userEmail, isAdmin, onLogout }: Navbar
           {userEmail ? (
             <>
               {navBtn("dashboard", "แดชบอร์ด", <LayoutDashboard className="h-4 w-4" />)}
+              {navBtn("monitor", "สถานะฟาร์ม", <Activity className="h-4 w-4" />)}
               {navBtn("topup", "เติมวันใช้งาน", <CreditCard className="h-4 w-4" />)}
               {isAdmin && navBtn("admin", "หลังบ้าน Admin", <Shield className="h-4 w-4" />)}
               <div className="ml-2 hidden items-center gap-2 border-l border-slate-800 pl-3 sm:flex">

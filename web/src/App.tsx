@@ -6,6 +6,7 @@ import { ensureSupabaseReady, isSupabaseConfigured, supabase } from "./lib/supab
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { FarmMonitorPage } from "./pages/FarmMonitorPage";
 import { GuidePage } from "./pages/GuidePage";
 import { LandingPage } from "./pages/LandingPage";
 import { TopupPage } from "./pages/TopupPage";
@@ -18,6 +19,7 @@ function routeFromPath(): RouteName {
   if (p === "/forgot-password") return "forgot-password";
   if (p === "/reset-password") return "reset-password";
   if (p === "/dashboard") return "dashboard";
+  if (p === "/monitor") return "monitor";
   if (p === "/topup") return "topup";
   if (p === "/admin") return "admin";
   return "home";
@@ -150,6 +152,12 @@ export function App() {
           {route === "dashboard" &&
             (userEmail ? (
               <DashboardPage navigate={navigate} />
+            ) : (
+              <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
+            ))}
+          {route === "monitor" &&
+            (userEmail ? (
+              <FarmMonitorPage navigate={navigate} />
             ) : (
               <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
             ))}
