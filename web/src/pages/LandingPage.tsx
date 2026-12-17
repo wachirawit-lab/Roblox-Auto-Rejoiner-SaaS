@@ -196,6 +196,35 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
         </div>
       </section>
 
+      {/* Live Product Showcase / Advertisement */}
+      <section className="mt-10">
+        <div className="overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-b from-[#171d29] to-[#11151f] p-4 shadow-2xl shadow-blue-950/30 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/15 px-3 py-0.5 text-[11px] font-bold text-blue-300 ring-1 ring-blue-500/30">
+                📸 ภาพใช้งานจริง • ฟาร์มพร้อมกันได้จริง 15–100 จอ
+              </span>
+              <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
+                เปิดหลายจอ จัดเรียงอัตโนมัติ เฝ้าระวังหลุด &amp; เลือก Top 20 เกมฮิตในหน้าต่างเดียว
+              </h2>
+            </div>
+            <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+              <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-emerald-300">● ซ่อน RAM เบื้องหลังได้</span>
+              <span className="rounded-lg bg-cyan-500/15 px-2.5 py-1 text-cyan-300">☁️ Cloud Sync E2EE</span>
+              <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-amber-300">🛡 กันหลุด + Security</span>
+            </div>
+          </div>
+          <div className="overflow-hidden rounded-xl border border-slate-700/80 bg-[#0b0e14]">
+            <img
+              src="/images/showcase-multi.jpg"
+              alt="ตัวอย่างการใช้งานจริง Roblox Auto Rejoiner เปิดหลายจอ จัดเรียงหน้าต่างอัตโนมัติ และควบคุม RAM ในโปรแกรมเดียว"
+              className="w-full object-cover"
+              loading="eager"
+            />
+          </div>
+        </div>
+      </section>
+
       {/* Features */}
       <section className="mt-12 grid gap-5 sm:grid-cols-2">
         {features.map((f) => (
