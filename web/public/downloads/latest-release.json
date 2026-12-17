@@ -1,8 +1,8 @@
 {
-  "version": "1.3.8",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.8.exe",
-  "sha256": "3ebbf63230ebc51545909cd5cefceb372ad7a369a3ccfe47607227bb85612fc7",
-  "changelog": "1) แก้ปัญหา Error 276 เมื่อติด Human Verification แล้วกดช้าหรือหมดเวลา: ตรวจซ้ำก่อนปิดเผื่อผู้ใช้เพิ่งกดผ่าน, กวาดปิดทุก PID ของ UserID เดียวกัน และหน่วงรอ 6 วินาทีให้เซิร์ฟเวอร์ Roblox เคลียร์ Session เก่าก่อนเปิดใหม่ 2) เพิ่มการตรวจซ้ำก่อน Rejoin หลัง Security เพื่อไม่ให้เปิดจอซ้อนถ้าไอดีเข้าเกมได้แล้ว",
+  "version": "1.3.9",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.9.exe",
+  "sha256": "7966e423af16edfe1652be838d019a29bcffcd83ae59dcf4c10cffb71c7d860f",
+  "changelog": "1) ปรับ Anti-AFK เป็นแบบแยกรายจอ (Per-Window Staggered): แยก Timer สุุมเวลาเริ่มต้นและรอบถัดไปของแต่ละ PID และส่งทีละ 1 จอพร้อมเว้นช่วงห่าง ไม่ส่งพร้อมกันหลายจอในวินาทีเดียวอีกต่อไป",
   "is_mandatory": false,
-  "published_at": "2026-12-17T17:19:53Z"
+  "published_at": "2026-12-17T17:24:50Z"
 }

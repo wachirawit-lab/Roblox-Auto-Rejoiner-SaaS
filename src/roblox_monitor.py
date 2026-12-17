@@ -2996,6 +2996,24 @@ class RobloxMonitor:
         time.sleep(hold_sec)
         user32.PostMessageW(hwnd, WM_KEYUP, vk_code, lparam_up)
 
+    def send_anti_afk_to_pid(self, pid: int, human_jitter: bool = True) -> bool:
+        """Send a gentle human-like key tap to a single Roblox PID."""
+        hwnds = self.find_windows_for_pid(pid, visible_only=False)
+        if not hwnds:
+            return False
+        hwnd = hwnds[0]
+        afk_vks = (0x20, 0x20, 0x57, 0x41, 0x53, 0x44)
+        try:
+            vk = random.choice(afk_vks) if human_jitter else 0x20
+            hold = random.uniform(0.05, 0.13) if human_jitter else 0.07
+            self._post_key_tap(hwnd, vk, hold_sec=hold)
+            if human_jitter and random.random() < 0.30:
+                time.sleep(random.uniform(0.18, 0.50))
+                self._post_key_tap(hwnd, 0x20, hold_sec=random.uniform(0.05, 0.11))
+            return True
+        except Exception:
+            return False
+
     def send_anti_afk_to_windows(self, exclude_pids: Optional[Set[int]] = None, human_jitter: bool = True) -> int:
         """Send a gentle key tap via PostMessageW to every active Roblox window (with optional human-like jitter)."""
         exclude = exclude_pids or set()

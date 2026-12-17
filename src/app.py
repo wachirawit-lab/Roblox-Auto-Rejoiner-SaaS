@@ -159,6 +159,8 @@ class RobloxRejoinerApp:
         self._next_macro_delay = 30.0
         self._last_global_rejoin_at = 0.0
         self._anti_afk_macro_busy = False
+        self._per_pid_next_afk_at: Dict[int, float] = {}
+        self._last_any_afk_sent_at: float = 0.0
         self._recent_ban_events: List[float] = []
         self._recent_529_events: List[float] = []
 
@@ -2834,7 +2836,7 @@ class RobloxRejoinerApp:
         return random.uniform(low, high)
 
     def _schedule_anti_afk_and_macro(self) -> None:
-        """Background timer that runs Anti-AFK and Macro at each user-configured interval (with human jitter)."""
+        """Background timer: staggered per-PID Anti-AFK (1 window at a time) and jittered Macro."""
         try:
             afk_on = self.var_anti_afk_enabled.get()
             mac_on = self.var_macro_enabled.get() and bool(self.config.macro_points)
@@ -2852,16 +2854,16 @@ class RobloxRejoinerApp:
 
                 jitter_pct = max(0.05, min(0.40, float(self.config.anti_ban_jitter_pct) / 100.0))
                 if not safe_mode:
-                    self._next_anti_afk_delay = float(afk_iv)
                     self._next_macro_delay = float(mac_iv)
-                elif self._next_anti_afk_delay <= 0:
-                    self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), jitter_pct, True)
                 elif self._next_macro_delay <= 0:
                     self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), True)
 
-                do_afk = afk_on and (now - self._last_anti_afk_at >= self._next_anti_afk_delay)
                 do_mac = mac_on and (now - self._last_macro_at >= self._next_macro_delay)
-                if do_afk or do_mac:
+                # Minimum gap between ANY two windows doing Anti-AFK so multiple windows NEVER fire together
+                min_stagger_gap = min(20.0, max(5.0, afk_iv / 15.0)) if safe_mode else 2.0
+                can_check_afk = afk_on and (now - self._last_any_afk_sent_at >= min_stagger_gap)
+
+                if can_check_afk or do_mac:
                     self._anti_afk_macro_busy = True
                     pts_copy = list(self.config.macro_points)
                     cmode = self.config.macro_click_mode
@@ -2870,15 +2872,43 @@ class RobloxRejoinerApp:
                     def _bg() -> None:
                         try:
                             skip = self._get_security_protected_pids()
-                            if do_afk:
-                                self._last_anti_afk_at = time.monotonic()
-                                self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), jitter_pct, safe_mode)
-                                n_afk = self.monitor.send_anti_afk_to_windows(exclude_pids=skip, human_jitter=safe_mode)
-                                if n_afk > 0:
-                                    self.log(
-                                        f"🕹 Anti-AFK อัตโนมัติ (รอบถัดไป ~{int(self._next_anti_afk_delay)} วิ): ส่งเข้า {n_afk} จอ",
-                                        "info",
-                                    )
+                            if can_check_afk:
+                                procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
+                                live_pids = {p.pid for p in procs if p.hwnd}
+                                # Prune closed PIDs
+                                for old_pid in list(self._per_pid_next_afk_at.keys()):
+                                    if old_pid not in live_pids:
+                                        self._per_pid_next_afk_at.pop(old_pid, None)
+                                # Assign staggered random initial schedule for newly seen PIDs
+                                now_bg = time.monotonic()
+                                for pid in sorted(live_pids):
+                                    if pid not in self._per_pid_next_afk_at:
+                                        init_delay = random.uniform(max(10.0, afk_iv * 0.25), afk_iv * 1.15)
+                                        self._per_pid_next_afk_at[pid] = now_bg + init_delay
+                                # Pick AT MOST 1 due PID per tick so windows never move simultaneously
+                                due = [
+                                    (t_due, pid)
+                                    for pid, t_due in self._per_pid_next_afk_at.items()
+                                    if pid in live_pids and pid not in skip and now_bg >= t_due
+                                ]
+                                if due:
+                                    due.sort(key=lambda item: item[0])
+                                    _, target_pid = due[0]
+                                    if self.monitor.send_anti_afk_to_pid(target_pid, human_jitter=safe_mode):
+                                        self._last_any_afk_sent_at = time.monotonic()
+                                        next_gap = self._jittered_seconds(float(afk_iv), jitter_pct, safe_mode)
+                                        self._per_pid_next_afk_at[target_pid] = self._last_any_afk_sent_at + next_gap
+                                        uname_lbl = self._find_username_for_pid(target_pid)
+                                        self.log(
+                                            f"🕹 Anti-AFK [{uname_lbl}] (PID {target_pid}) — รอบถัดไปของจอนี้ ~{int(next_gap)} วิ",
+                                            "info",
+                                        )
+                                        # Push any other already-due PIDs slightly apart so they stagger naturally
+                                        for _, other_pid in due[1:]:
+                                            self._per_pid_next_afk_at[other_pid] = max(
+                                                self._per_pid_next_afk_at.get(other_pid, now_bg),
+                                                self._last_any_afk_sent_at + random.uniform(min_stagger_gap, min_stagger_gap * 2.5),
+                                            )
                             if do_mac:
                                 self._last_macro_at = time.monotonic()
                                 self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
