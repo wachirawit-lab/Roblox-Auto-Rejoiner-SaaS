@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -30,6 +30,18 @@ def get_resource_path(relative_path: str) -> Path:
     if base:
         return Path(base) / relative_path
     return Path(__file__).resolve().parent.parent / relative_path
+
+
+def get_app_install_dir() -> Path:
+    """Return the directory where the application executable (or repo) is installed."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def get_bundled_ram_dir() -> Path:
+    """Return the default RAM subfolder inside the application's installation directory."""
+    return get_app_install_dir() / "Roblox Account Manager"
 
 
 def get_config_dir() -> Path:
@@ -56,6 +68,7 @@ def auto_detect_ram_folder() -> str:
     )
     user_home = Path.home()
     candidates = [
+        get_bundled_ram_dir(),
         managed_dir,
         Path(r"D:\Roblox.Account.Manager"),
         Path(r"D:\Roblox Account Manager"),

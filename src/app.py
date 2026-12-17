@@ -17,6 +17,8 @@ from config import (
     APP_VERSION,
     CONFIG_PATH,
     AppConfig,
+    auto_detect_ram_folder,
+    get_bundled_ram_dir,
     get_config_dir,
     get_resource_path,
     load_config,
@@ -1825,6 +1827,54 @@ class RobloxRejoinerApp:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _create_scrollable_dialog_body(self, dlg: tk.Toplevel) -> tk.Frame:
+        """Create a Canvas + vertical Scrollbar + MouseWheel scrollable body frame for popups."""
+        outer_wrap = tk.Frame(dlg, bg=BG_CARD)
+        outer_wrap.pack(fill="both", expand=True)
+
+        cv = tk.Canvas(outer_wrap, bg=BG_CARD, highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(outer_wrap, orient="vertical", command=cv.yview)
+        body = tk.Frame(cv, bg=BG_CARD)
+        body.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        win_id = cv.create_window((0, 0), window=body, anchor="nw")
+        cv.bind("<Configure>", lambda e: cv.itemconfig(win_id, width=e.width))
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True, padx=(16, 4), pady=12)
+        sb.pack(side="right", fill="y", pady=12)
+
+        def _on_wheel(ev: tk.Event) -> None:
+            if cv.winfo_exists():
+                cv.yview_scroll(int(-1 * (ev.delta / 120)), "units")
+
+        dlg.bind("<MouseWheel>", _on_wheel)
+        return body
+
+    def _fit_popup_to_screen(
+        self,
+        dlg: tk.Toplevel,
+        content_widget: tk.Widget,
+        min_w: int = 440,
+        min_h: int = 260,
+        pref_w: int = 0,
+        pref_h: int = 0,
+        pad_w: int = 48,
+        pad_h: int = 36,
+    ) -> None:
+        """Auto-fit a popup to its rendered content, clamped to the current screen size & DPI."""
+        dlg.update_idletasks()
+        sw = max(640, dlg.winfo_screenwidth())
+        sh = max(480, dlg.winfo_screenheight())
+        req_w = max(min_w, pref_w, content_widget.winfo_reqwidth() + pad_w)
+        req_h = max(min_h, pref_h, content_widget.winfo_reqheight() + pad_h)
+        w = min(req_w, sw - 40)
+        h = min(req_h, sh - 70)
+        rx = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+        ry = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
+        x = max(16, min(rx, sw - w - 16))
+        y = max(16, min(ry, sh - h - 40))
+        dlg.geometry(f"{w}x{h}+{x}+{y}")
+        dlg.minsize(min(min_w, sw - 40), min(min_h, sh - 70))
+
     def open_manage_games_dialog(self) -> None:
         """Let user add custom Roblox games (Name + Place ID / URL) and manage their saved list."""
         dlg = tk.Toplevel(self.root)
@@ -1833,13 +1883,6 @@ class RobloxRejoinerApp:
         dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
-
-        w, h = 580, 500
-        sw, sh = max(640, dlg.winfo_screenwidth()), max(520, dlg.winfo_screenheight())
-        w, h = min(w, sw - 40), min(h, sh - 70)
-        rx = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
-        ry = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
-        dlg.geometry(f"{w}x{h}+{max(20, rx)}+{max(20, ry)}")
 
         body = tk.Frame(dlg, bg=BG_CARD)
         body.pack(fill="both", expand=True, padx=18, pady=14)
@@ -2025,6 +2068,7 @@ class RobloxRejoinerApp:
         self._make_btn(
             body, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=5
         ).pack(anchor="e")
+        self._fit_popup_to_screen(dlg, body, min_w=480, min_h=400, pref_w=580, pref_h=500)
 
     def _sync_game_display_from_place_id(self, place_id: str, resolve_remote: bool = False) -> None:
         clean_pid = self._sanitize_place_id(place_id)
@@ -2347,17 +2391,54 @@ class RobloxRejoinerApp:
             )
 
     def _auto_launch_ram_if_needed(self) -> None:
-        """Auto-launch Roblox Account Manager cleanly if enabled and not yet running."""
+        """Auto-detect/install RAM in the app folder if missing, then auto-launch RAM if enabled."""
+        if not resolve_ram_exe(self.config.ram_folder):
+            detected = auto_detect_ram_folder()
+            if detected:
+                self.config.ram_folder = detected
+                self.var_ram_folder.set(detected)
+                save_config(self.config)
+                self._update_ram_path_indicator()
+                self.log(f"📁 ตรวจพบ RAM อัตโนมัติที่: {detected}", "info")
+
+        exe = resolve_ram_exe(self.config.ram_folder)
+        if not exe:
+            self.log("⬇ ยังไม่พบ RAM — กำลังดาวน์โหลดและติดตั้งลงโฟลเดอร์โปรแกรมให้อัตโนมัติ...", "info")
+
+            def _install_and_launch() -> None:
+                try:
+                    repo = normalize_github_repo(self.config.ram_github_repo)
+                    rel = fetch_latest_ram_release(repo)
+                    target = str(get_default_managed_ram_dir())
+                    dest_dir = install_or_update_ram(target, rel)
+                    dest_str = str(dest_dir)
+
+                    def _apply() -> None:
+                        self.config.ram_folder = dest_str
+                        self.var_ram_folder.set(dest_str)
+                        save_config(self.config)
+                        self._update_ram_path_indicator()
+                        self.log(
+                            f"✅ ติดตั้ง RAM v{rel.version} อัตโนมัติเรียบร้อยที่: {dest_str}",
+                            "success",
+                        )
+                        if self.config.auto_launch_ram and not self.controller.get_status().connected:
+                            self._auto_launch_ram_if_needed()
+                        self.refresh_accounts(initial=False, retry_left=3)
+
+                    self.root.after(0, _apply)
+                except Exception as exc:
+                    self.log(
+                        f"⚠ ติดตั้ง RAM อัตโนมัติไม่สำเร็จ ({exc}) — สามารถกดปุ่ม 'โหลด/อัปเดต RAM' เพื่อลองใหม่ได้",
+                        "warn",
+                    )
+
+            threading.Thread(target=_install_and_launch, daemon=True).start()
+            return
+
         if not self.config.auto_launch_ram:
             return
         if self.controller.get_status().connected:
-            return
-        exe = resolve_ram_exe(self.config.ram_folder)
-        if not exe:
-            self.log(
-                "ยังไม่พบ Roblox Account Manager — กดปุ่ม 'โหลด/อัปเดต RAM' ด้านบนเพื่อติดตั้งอัตโนมัติจาก GitHub ได้ทันที",
-                "warn",
-            )
             return
 
         def _worker() -> None:
@@ -2391,17 +2472,11 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("ตั้งค่าการแจ้งเตือน Telegram")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 500, 260
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(40, rx)}+{max(40, ry)}")
-
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body = self._create_scrollable_dialog_body(dlg)
 
         tk.Label(
             body,
@@ -2541,6 +2616,7 @@ class RobloxRejoinerApp:
         self._make_btn(btn_row, "ทดสอบส่ง", _do_test, bg="#1D4E6B", hover=ACCENT_BLUE, padx=12, pady=6).pack(side="left")
         self._make_btn(btn_row, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
         self._make_btn(btn_row, "บันทึก", _do_save, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=16, pady=6).pack(side="right", padx=(0, 8))
+        self._fit_popup_to_screen(dlg, body, min_w=440, min_h=240, pref_w=510, pref_h=270)
 
     def test_telegram_now(self) -> None:
         self._save_current_config()
@@ -2882,17 +2958,11 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("จัดการ License Key & อัปเดตเวอร์ชัน")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 520, 300
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(40, rx)}+{max(40, ry)}")
-
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body = self._create_scrollable_dialog_body(dlg)
 
         tk.Label(
             body,
@@ -3025,6 +3095,7 @@ class RobloxRejoinerApp:
             self._make_btn(btn_row, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
         else:
             dlg.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._fit_popup_to_screen(dlg, body, min_w=460, min_h=280, pref_w=540, pref_h=320)
 
     def _highlight_update_button(self, new_version: str) -> None:
         if hasattr(self, "btn_check_update") and self.btn_check_update.winfo_exists():
@@ -3138,17 +3209,11 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("อัปเดตโปรแกรมอัตโนมัติ — Roblox Auto Rejoiner")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 540, 355
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
-
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body = self._create_scrollable_dialog_body(dlg)
 
         tk.Label(
             body,
@@ -3373,6 +3438,7 @@ class RobloxRejoinerApp:
             pady=6,
         ).pack(side="right")
 
+        self._fit_popup_to_screen(dlg, body, min_w=460, min_h=300, pref_w=560, pref_h=370)
         _check_latest()
 
     def _is_account_banned_for_session(self, username: str) -> bool:
@@ -4070,17 +4136,11 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("ติดตั้ง / อัปเดต Roblox Account Manager จาก GitHub")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 580, 430
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
-
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body = self._create_scrollable_dialog_body(dlg)
 
         tk.Label(
             body,
@@ -4359,6 +4419,7 @@ class RobloxRejoinerApp:
 
             threading.Thread(target=_worker, daemon=True).start()
 
+        self._fit_popup_to_screen(dlg, body, min_w=480, min_h=360, pref_w=600, pref_h=450)
         _check_now()
 
     def open_ram_settings_dialog(self) -> None:
@@ -4379,17 +4440,11 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("ตั้งค่า Roblox Account Manager (RAM Engine Settings)")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 610, 620
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(20, ry)}")
-
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body = self._create_scrollable_dialog_body(dlg)
 
         top_hdr = tk.Frame(body, bg=BG_CARD)
         top_hdr.pack(fill="x")
@@ -4633,6 +4688,7 @@ class RobloxRejoinerApp:
         self._make_btn(
             foot, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=6
         ).pack(side="right")
+        self._fit_popup_to_screen(dlg, body, min_w=500, min_h=400, pref_w=620, pref_h=620)
 
     # ── Header Actions ──────────────────────────────────────────────────────────
 
@@ -4679,17 +4735,11 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("คำนวณจำนวนหน้าจอ Roblox ที่เปิดได้สูงสุด")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 600, 515
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
-
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body = self._create_scrollable_dialog_body(dlg)
 
         tk.Label(
             body,
@@ -4838,6 +4888,7 @@ class RobloxRejoinerApp:
         ).pack(side="right")
 
         _populate()
+        self._fit_popup_to_screen(dlg, body, min_w=480, min_h=380, pref_w=610, pref_h=520)
 
     def open_pagefile_dialog(self) -> None:
         """Dialog to configure Windows Pagefile (Virtual RAM): 16 GB / 32 GB / 64 GB or Auto."""
@@ -5089,14 +5140,18 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("คู่มือการตั้งค่าและการใช้งาน — Roblox Auto Rejoiner")
         dlg.configure(bg=BG_CARD)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 680, 580
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
-        dlg.minsize(580, 440)
+        sw = max(640, dlg.winfo_screenwidth())
+        sh = max(480, dlg.winfo_screenheight())
+        w = min(680, sw - 40)
+        h = min(580, sh - 70)
+        rx = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+        ry = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
+        dlg.geometry(f"{w}x{h}+{max(16, min(rx, sw - w - 16))}+{max(16, min(ry, sh - h - 40))}")
+        dlg.minsize(min(500, sw - 40), min(380, sh - 70))
 
         head = tk.Frame(dlg, bg=BG_CARD)
         head.pack(fill="x", padx=18, pady=(14, 8))
@@ -7725,6 +7780,23 @@ def main() -> None:
     from pathlib import Path
 
     enable_dpi_awareness()
+    if "--install-ram" in sys.argv:
+        try:
+            idx = sys.argv.index("--install-ram")
+            target_dir = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else str(get_bundled_ram_dir())
+            cfg = load_config()
+            target_path = Path(target_dir)
+            if not (target_path / "Roblox Account Manager.exe").is_file():
+                repo = normalize_github_repo(cfg.ram_github_repo)
+                rel = fetch_latest_ram_release(repo)
+                target_path = install_or_update_ram(str(target_path), rel)
+            if (target_path / "Roblox Account Manager.exe").is_file():
+                cfg.ram_folder = str(target_path)
+                save_config(cfg)
+        except Exception:
+            pass
+        return
+
     if "--check" in sys.argv:
         root = tk.Tk()
         root.withdraw()

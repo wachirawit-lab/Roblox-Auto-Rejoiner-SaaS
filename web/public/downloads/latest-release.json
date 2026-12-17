@@ -1,8 +1,8 @@
 {
-  "version": "1.2.4",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.4.exe",
-  "sha256": "a8a8be1e96291859f24b801d6d01383cf0c974952c5ceabdfce2c00c02717eba",
-  "changelog": "1) ย้ายหน้าต่าง Human Verification มากลางจออัตโนมัติ (ขนาดไม่น้อยกว่า 800x600) และไม่ถูกซ่อนระหว่างกดยืนยัน 2) แก้ปัญหาหน้าต่างยืนยันเป็นสีดำ โดยเปลี่ยนวิธีซ่อนจอเป็น Off-screen + WS_EX_TOOLWINDOW และสั่ง RedrawWindow ทุกครั้ง 3) กด 👁 แสดงจอกลับ แล้วจะปลดโหมดซ่อนจออัตโนมัติไม่ให้ซ่อนกลับลงไปเองอีก",
+  "version": "1.2.5",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.5.exe",
+  "sha256": "35321873f42b167f04c9adad8ca56301a5b31e8c7d7c298e50968009b5821bc0",
+  "changelog": "1) ดาวน์โหลดและติดตั้ง Roblox Account Manager (RAM) ให้อัตโนมัติตอนติดตั้งโปรแกรมลงในโฟลเดอร์เดียวกับโปรแกรม และตั้งค่า Path ให้ Auto ทันที 2) ปรับแก้หน้าต่าง Popup ทุกหน้าให้รองรับ Scrollbar และ Auto-fit ตามขนาดหน้าจอ/DPI ของทุกเครื่อง ไม่โดนตัดหรือล้นขอบ",
   "is_mandatory": false,
-  "published_at": "2026-12-17T12:40:57Z"
+  "published_at": "2026-12-17T13:05:45Z"
 }

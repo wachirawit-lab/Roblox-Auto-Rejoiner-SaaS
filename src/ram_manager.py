@@ -70,7 +70,24 @@ AllowExternalConnections=false
 
 
 def get_default_managed_ram_dir() -> Path:
-    """Return default writable directory for Managed RAM (%LOCALAPPDATA%\\RobloxAutoRejoiner\\ram)."""
+    """Return default writable directory for Managed RAM (inside app install dir if writable, else %LOCALAPPDATA%)."""
+    import sys
+
+    app_dir = (
+        Path(sys.executable).resolve().parent
+        if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parent.parent
+    )
+    bundled = app_dir / "Roblox Account Manager"
+    try:
+        bundled.mkdir(parents=True, exist_ok=True)
+        probe = bundled / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return bundled
+    except Exception:
+        pass
+
     local = os.environ.get("LOCALAPPDATA", "")
     base = Path(local) if local else (Path.home() / "AppData" / "Local")
     return base / "RobloxAutoRejoiner" / "ram"

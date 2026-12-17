@@ -115,14 +115,14 @@ class AccountHubDialog:
         self.dlg.grab_set()
         self.dlg.protocol("WM_DELETE_WINDOW", self._close)
 
-        sw = max(860, self.dlg.winfo_screenwidth())
-        sh = max(620, self.dlg.winfo_screenheight())
-        w = min(920, sw - 60)
+        sw = max(640, self.dlg.winfo_screenwidth())
+        sh = max(480, self.dlg.winfo_screenheight())
+        w = min(920, sw - 40)
         h = min(700, sh - 70)
         rx = root.winfo_rootx() + max(0, (root.winfo_width() - w) // 2)
         ry = root.winfo_rooty() + max(0, (root.winfo_height() - h) // 2)
         self.dlg.geometry(f"{w}x{h}+{max(16, min(rx, sw - w - 16))}+{max(16, min(ry, sh - h - 40))}")
-        self.dlg.minsize(760, 560)
+        self.dlg.minsize(min(720, sw - 40), min(500, sh - 70))
 
         self._build_shell()
         self._render_view()
