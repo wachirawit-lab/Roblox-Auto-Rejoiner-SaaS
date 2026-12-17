@@ -109,6 +109,7 @@ class AccountHubDialog:
         self._google_cancel_evt: Optional[threading.Event] = None
         self._qr_photo = None
         self._current_order: Optional[Dict[str, Any]] = None
+        self._slip_result: Optional[Dict[str, Any]] = None
         self._busy = False
 
         self.dlg = tk.Toplevel(root)
@@ -516,13 +517,14 @@ class AccountHubDialog:
 
     # ── Data Fetching ─────────────────────────────────────────────────────────
 
-    def _load_me_async(self, auto_apply_first_key: bool = False) -> None:
+    def _load_me_async(self, auto_apply_first_key: bool = False, preserve_banner: bool = False) -> None:
         if not self.client.is_logged_in:
             self._load_error = ""
             self._render_view()
             return
         self._load_error = ""
-        self._set_banner("⏳ กำลังซิงค์ข้อมูลบัญชีและ Cloud Backup...", ACCENT_BLUE_HOVER)
+        if not preserve_banner:
+            self._set_banner("⏳ กำลังซิงค์ข้อมูลบัญชีและ Cloud Backup...", ACCENT_BLUE_HOVER)
 
         def _w() -> None:
             try:
@@ -540,7 +542,8 @@ class AccountHubDialog:
                     self._load_error = ""
                     self._cloud_backups = backups
                     self._cloud_migration_needed = migration_needed
-                    self._set_banner("", FG_MUTED)
+                    if not preserve_banner:
+                        self._set_banner("", FG_MUTED)
                     if auto_apply_first_key:
                         lics = me.get("licenses") or ([] if not me.get("license") else [me["license"]])
                         cur_key = (self.get_config().license_key or "").strip()
@@ -557,7 +560,8 @@ class AccountHubDialog:
 
                 def _err(e: str = err_msg) -> None:
                     self._load_error = e
-                    self._set_banner(f"❌ {e}", ACCENT_RED_HOVER)
+                    if not preserve_banner:
+                        self._set_banner(f"❌ {e}", ACCENT_RED_HOVER)
                     self.on_auth_changed()
                     self._render_view()
 
@@ -570,6 +574,7 @@ class AccountHubDialog:
         self._me_data = None
         self._cloud_backups = []
         self._current_order = None
+        self._slip_result = None
         self._passphrase_cache[0] = ""
         self.on_auth_changed()
         self._set_banner("ออกจากระบบและล้าง Token ใน Windows DPAPI Vault เรียบร้อยแล้ว", ACCENT_AMBER)
@@ -926,6 +931,7 @@ class AccountHubDialog:
         def _create_order(plan: Dict[str, Any]) -> None:
             m = var_mode.get()
             target_lid = lic_id_by_label.get(var_lic_label.get(), "") if m == "renew" else None
+            self._slip_result = None
             self._set_banner(f"⏳ กำลังสร้างคำสั่งซื้อ {plan.get('name')} ({plan.get('price_thb')} บาท)...", ACCENT_BLUE_HOVER)
 
             def _w() -> None:
@@ -933,8 +939,9 @@ class AccountHubDialog:
                     order = self.client.create_payment(str(plan.get("id")), mode=m, license_id=target_lid)
                     self._current_order = order
                     self.root.after(0, lambda: (self._set_banner("✅ สร้าง QR PromptPay แล้ว — สแกนจ่ายแล้วแนบสลิปด้านล่าง", ACCENT_GREEN_HOVER), self._render_view()))
-                except AccountAPIError as exc:
-                    self.root.after(0, lambda e=str(exc): self._set_banner(f"❌ {e}", ACCENT_RED_HOVER))
+                except Exception as exc:
+                    err_txt = str(exc) or exc.__class__.__name__
+                    self.root.after(0, lambda e=err_txt: self._set_banner(f"❌ {e}", ACCENT_RED_HOVER))
 
             threading.Thread(target=_w, daemon=True).start()
 
@@ -959,7 +966,63 @@ class AccountHubDialog:
                     pady=5,
                 ).pack(fill="x", padx=10, pady=(0, 10))
 
-        # Active PromptPay QR & Slip Upload section
+        # Active PromptPay QR & Slip Upload section (or latest verification result card)
+        if self._slip_result and not self._current_order:
+            sr = self._slip_result
+            is_ok = bool(sr.get("ok"))
+            border_c = ACCENT_GREEN if is_ok else ACCENT_RED
+            bg_c = "#12261D" if is_ok else "#2B1517"
+            title_c = ACCENT_GREEN_HOVER if is_ok else "#FCA5A5"
+            res_card = tk.Frame(self.body, bg=bg_c, highlightbackground=border_c, highlightthickness=2)
+            res_card.pack(fill="x", padx=6, pady=(0, 10))
+            tk.Label(
+                res_card,
+                text="✅ ตรวจสอบสลิปสำเร็จ!" if is_ok else "❌ ตรวจสอบสลิปไม่สำเร็จ (สลิปถูกปฏิเสธ / ไม่ถูกต้อง)",
+                font=(UI_FONT, 11, "bold"),
+                fg=title_c,
+                bg=bg_c,
+            ).pack(anchor="w", padx=14, pady=(12, 4))
+            tk.Label(
+                res_card,
+                text=str(sr.get("detail") or ""),
+                font=(UI_FONT, 9, "bold" if is_ok else "normal"),
+                fg=FG_TEXT,
+                bg=bg_c,
+                wraplength=820,
+                justify="left",
+            ).pack(anchor="w", padx=14, pady=(0, 6))
+            if sr.get("license_key"):
+                tk.Label(
+                    res_card,
+                    text=f"License Key: {sr.get('license_key')}  |  ยอดโอน: {sr.get('amount_thb', '-')} บาท",
+                    font=(MONO_FONT, 9, "bold"),
+                    fg="#7DD3FC",
+                    bg=bg_c,
+                ).pack(anchor="w", padx=14, pady=(0, 8))
+            btn_row_sr = tk.Frame(res_card, bg=bg_c)
+            btn_row_sr.pack(fill="x", padx=14, pady=(0, 12))
+            if is_ok:
+                _make_btn(
+                    btn_row_sr,
+                    "👤 ไปที่หน้าบัญชี & License",
+                    lambda: self._switch_tab("account"),
+                    bg=ACCENT_GREEN,
+                    hover=ACCENT_GREEN_HOVER,
+                    font=(UI_FONT, 9, "bold"),
+                    padx=12,
+                    pady=5,
+                ).pack(side="left", padx=(0, 8))
+            _make_btn(
+                btn_row_sr,
+                "ปิดข้อความนี้",
+                lambda: (setattr(self, "_slip_result", None), self._render_view()),
+                bg=BG_INPUT,
+                hover=BG_HOVER,
+                font=(UI_FONT, 8, "bold"),
+                padx=10,
+                pady=5,
+            ).pack(side="left")
+
         if self._current_order:
             ord_d = self._current_order
             qr_card = tk.Frame(self.body, bg=BG_CARD, highlightbackground=ACCENT_BLUE, highlightthickness=1)
@@ -995,6 +1058,17 @@ class AccountHubDialog:
             tk.Label(info_col, text=f"ยอดโอนตรงเป๊ะ: {amt:.2f} บาท", font=(UI_FONT, 11, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w", pady=2)
             tk.Label(info_col, text=f"ผู้รับ: {ord_d.get('receiver_name') or '-'} ({pp_id})", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=2)
 
+            lbl_slip_busy = tk.Label(
+                info_col,
+                text="",
+                font=(UI_FONT, 8, "bold"),
+                fg=ACCENT_AMBER,
+                bg=BG_CARD,
+            )
+            lbl_slip_busy.pack(anchor="w", pady=(4, 0))
+
+            upload_btn_holder: List[tk.Button] = []
+
             def _upload_slip() -> None:
                 path = filedialog.askopenfilename(
                     parent=self.dlg,
@@ -1003,31 +1077,70 @@ class AccountHubDialog:
                 )
                 if not path:
                     return
+                if upload_btn_holder and upload_btn_holder[0].winfo_exists():
+                    upload_btn_holder[0].configure(state="disabled", text="⏳ กำลังตรวจสอบสลิป...")
+                if lbl_slip_busy.winfo_exists():
+                    lbl_slip_busy.configure(text="⏳ กำลังส่งสลิปตรวจสอบ กรุณารอสักครู่...")
                 self._set_banner("⏳ กำลังส่งสลิปให้ SlipOK ตรวจสอบและเติมวันใช้งาน...", ACCENT_BLUE_HOVER)
+                payment_id = str(ord_d.get("payment_id") or "")
+                plan_name = str(ord_d.get("plan_name") or "")
 
                 def _w() -> None:
                     try:
-                        res = self.client.verify_slip(str(ord_d.get("payment_id")), path)
-                        new_key = str((res.get("license") or {}).get("license_key") or "")
+                        res = self.client.verify_slip(payment_id, path)
+                        new_key = str(
+                            res.get("license_key") or (res.get("license") or {}).get("license_key") or ""
+                        ).strip()
 
                         def _done() -> None:
                             self._current_order = None
                             msg = str(res.get("message") or "ตรวจสอบสลิปสำเร็จและเติมวันใช้งานเรียบร้อยแล้ว!")
-                            self._set_banner(f"🎉 {msg}", ACCENT_GREEN_HOVER)
-                            self.log(f"💳 {msg}", "success")
+                            self._slip_result = {
+                                "ok": True,
+                                "detail": msg,
+                                "plan_name": plan_name,
+                                "amount_thb": res.get("amount_thb", f"{amt:.2f}"),
+                                "license_key": new_key,
+                                "trans_ref": str(res.get("trans_ref") or ""),
+                            }
+                            self._set_banner(f"✅ ตรวจสอบสลิปสำเร็จ: {msg}", ACCENT_GREEN_HOVER)
+                            self.log(f"💳 ตรวจสอบสลิปสำเร็จ ({plan_name}): {msg}", "success")
                             if new_key:
                                 self.apply_license_key(new_key)
-                            messagebox.showinfo("ชำระเงินสำเร็จ", msg, parent=self.dlg)
-                            self._load_me_async()
-                            self._switch_tab("account")
+                            self._render_view()
+                            messagebox.showinfo(
+                                "ตรวจสอบสลิปสำเร็จ",
+                                f"✅ {msg}" + (f"\nLicense Key: {new_key}" if new_key else ""),
+                                parent=self.dlg,
+                            )
+                            self._load_me_async(preserve_banner=True)
 
                         self.root.after(0, _done)
-                    except AccountAPIError as exc:
-                        self.root.after(0, lambda e=str(exc): (self._set_banner(f"❌ {e}", ACCENT_RED_HOVER), self._load_me_async()))
+                    except Exception as exc:
+                        err_txt = str(exc) or "ตรวจสอบสลิปไม่สำเร็จ"
+
+                        def _fail(e: str = err_txt) -> None:
+                            # Clear QR code so user immediately sees rejection status instead of stale QR
+                            self._current_order = None
+                            self._slip_result = {
+                                "ok": False,
+                                "detail": f"รายการ: {plan_name} ({amt:.2f} บาท)\nเหตุผล: {e}",
+                            }
+                            self._set_banner(f"❌ ตรวจสอบสลิปไม่สำเร็จ: {e}", ACCENT_RED_HOVER)
+                            self.log(f"❌ ตรวจสอบสลิปไม่สำเร็จ ({plan_name}): {e}", "error")
+                            self._render_view()
+                            messagebox.showerror(
+                                "ตรวจสอบสลิปไม่สำเร็จ",
+                                f"❌ สลิปไม่ผ่านการตรวจสอบ\n\n{e}\n\n(กรุณาเลือกแพ็กเกจเพื่อสร้าง QR และแนบสลิปใหม่อีกครั้ง)",
+                                parent=self.dlg,
+                            )
+                            self._load_me_async(preserve_banner=True)
+
+                        self.root.after(0, _fail)
 
                 threading.Thread(target=_w, daemon=True).start()
 
-            _make_btn(
+            btn_up = _make_btn(
                 info_col,
                 "📎 แนบรูปสลิปโอนเงิน & ตรวจสอบอัตโนมัติ",
                 _upload_slip,
@@ -1036,7 +1149,9 @@ class AccountHubDialog:
                 font=(UI_FONT, 10, "bold"),
                 padx=14,
                 pady=8,
-            ).pack(anchor="w", pady=(10, 4))
+            )
+            btn_up.pack(anchor="w", pady=(10, 4))
+            upload_btn_holder.append(btn_up)
 
     # ── Tab 3: Zero-Knowledge E2EE Cloud Sync ─────────────────────────────────
 
