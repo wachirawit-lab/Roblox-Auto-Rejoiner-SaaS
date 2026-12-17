@@ -239,8 +239,8 @@ create policy "cloud_backups_select_own"
 -- ============================================================================
 insert into public.plans (name, description, duration_days, price_thb, max_devices, sort_order, is_active)
 select * from (values
-    ('แพ็กเกจ 30 วัน', '1 คีย์ ใช้ได้ 1 เครื่อง • ครบทุกฟีเจอร์ + อัปเดตฟรี', 30, 49, 1, 1, true),
-    ('แพ็กเกจ 90 วัน', '1 คีย์ ใช้ได้ 1 เครื่อง • สุดคุ้ม ประหยัดกว่าเดิม', 90, 99, 1, 2, true),
+    ('แพ็กเกจ 30 วัน', '1 คีย์ ใช้ได้ 1 เครื่อง • ครบทุกฟีเจอร์ + อัปเดตฟรี', 30, 29, 1, 1, true),
+    ('แพ็กเกจ 90 วัน', '1 คีย์ ใช้ได้ 1 เครื่อง • สุดคุ้ม ประหยัดกว่าเดิม', 90, 60, 1, 2, true),
     ('แพ็กเกจ 365 วัน (รายปี)', '1 คีย์ ใช้ได้ 1 เครื่อง • สายฟาร์มยาว 1 ปีเต็ม คุ้มที่สุด', 365, 149, 1, 3, true)
 ) as v(name, description, duration_days, price_thb, max_devices, sort_order, is_active)
 where not exists (select 1 from public.plans);

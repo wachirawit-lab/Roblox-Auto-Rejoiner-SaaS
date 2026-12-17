@@ -522,8 +522,8 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           {(plans.length
             ? plans
             : [
-                { id: "1", name: "แพ็กเกจ 30 วัน", description: "1 คีย์ ใช้ได้ 1 เครื่อง • ครบทุกฟีเจอร์ + อัปเดตฟรี", duration_days: 30, price_thb: 49 },
-                { id: "2", name: "แพ็กเกจ 90 วัน", description: "1 คีย์ ใช้ได้ 1 เครื่อง • สุดคุ้ม ประหยัดกว่าเดิม", duration_days: 90, price_thb: 99 },
+                { id: "1", name: "แพ็กเกจ 30 วัน", description: "1 คีย์ ใช้ได้ 1 เครื่อง • ครบทุกฟีเจอร์ + อัปเดตฟรี", duration_days: 30, price_thb: 29 },
+                { id: "2", name: "แพ็กเกจ 90 วัน", description: "1 คีย์ ใช้ได้ 1 เครื่อง • สุดคุ้ม ประหยัดกว่าเดิม", duration_days: 90, price_thb: 60 },
                 { id: "3", name: "แพ็กเกจ 365 วัน (รายปี)", description: "1 คีย์ ใช้ได้ 1 เครื่อง • สายฟาร์มยาว 1 ปีเต็ม คุ้มที่สุด", duration_days: 365, price_thb: 149 },
               ]
           ).map((plan, idx) => (
