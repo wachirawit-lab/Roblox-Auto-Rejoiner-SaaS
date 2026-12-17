@@ -6541,6 +6541,13 @@ class RobloxRejoinerApp:
                         st.status = "idle"
                         st.status_detail = "พร้อม"
                         self._update_account_badge(username, "idle", "พร้อม")
+                elif st.pid is not None and not self.monitor.is_pid_alive(st.pid) and st.status == "online":
+                    st.pid = None
+                    st.log_path = None
+                    st.status = "disconnected"
+                    st.status_detail = "หน้าต่างปิดไปแล้ว"
+                    self._update_account_badge(username, "disconnected", st.status_detail)
+                    disc_count += 1
                 continue
 
             # If multiple live windows exist for the exact same UserID (e.g. Error 276 duplicate),
@@ -7811,6 +7818,22 @@ class RobloxRejoinerApp:
                                 self.monitor.set_all_roblox_mute(True, {state.pid})
                             break
                         if poll in ("failed", "dead"):
+                            if poll == "dead" and (
+                                self.monitor.did_log_handoff_to_installer(state.log_path)
+                                or self.monitor.is_roblox_installer_running()
+                            ):
+                                state.pid = None
+                                state.log_path = None
+                                state.status = "joining"
+                                state.status_detail = "รอ Roblox สลับเวอร์ชัน/เปิดจอใหม่..."
+                                self._update_account_badge(username, "joining", state.status_detail)
+                                self.log(
+                                    f"🔄 [{username}] Roblox กำลังสลับเวอร์ชัน/Channel ผ่าน RobloxPlayerInstaller — รอจับ PID ใหม่โดยไม่กด Join ซ้ำ (กัน Error 276)...",
+                                    "info",
+                                )
+                                stuck_deadline = max(stuck_deadline, time.monotonic() + 35.0)
+                                self.stop_event.wait(0.8)
+                                continue
                             if self._is_error_276_or_273(state.status_detail, state.log_path):
                                 if self._handle_error_276_recovery(username, state, state.status_detail):
                                     need_retry = False
@@ -8559,6 +8582,22 @@ class RobloxRejoinerApp:
                                 rejoin_succeeded = True
                                 break
                             if poll in ("failed", "dead"):
+                                if poll == "dead" and (
+                                    self.monitor.did_log_handoff_to_installer(st.log_path)
+                                    or self.monitor.is_roblox_installer_running()
+                                ):
+                                    st.pid = None
+                                    st.log_path = None
+                                    st.status = "joining"
+                                    st.status_detail = "รอ Roblox สลับเวอร์ชัน/เปิดจอใหม่..."
+                                    self._update_account_badge(username, "joining", st.status_detail)
+                                    self.log(
+                                        f"🔄 [{username}] Roblox กำลังสลับเวอร์ชัน/Channel ผ่าน RobloxPlayerInstaller — รอจับ PID ใหม่โดยไม่กด Join ซ้ำ (กัน Error 276)...",
+                                        "info",
+                                    )
+                                    rj_deadline = max(rj_deadline, time.monotonic() + 35.0)
+                                    self.stop_event.wait(0.8)
+                                    continue
                                 if self._is_error_276_or_273(st.status_detail, st.log_path):
                                     if self._handle_error_276_recovery(username, st, st.status_detail):
                                         rejoin_succeeded = True

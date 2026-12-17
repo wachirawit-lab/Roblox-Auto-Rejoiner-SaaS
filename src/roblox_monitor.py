@@ -2793,6 +2793,28 @@ class RobloxMonitor:
 
         return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"
 
+    def is_roblox_installer_running(self) -> bool:
+        """Return True if RobloxPlayerInstaller / Launcher is currently updating or handing off a launch."""
+        try:
+            return bool(
+                self._snapshot_pids_by_names({"robloxplayerinstaller.exe", "robloxplayerlauncher.exe"})
+            )
+        except Exception:
+            return False
+
+    @staticmethod
+    def did_log_handoff_to_installer(log_path: Optional[Path]) -> bool:
+        """Return True if a short-lived RobloxPlayerBeta log handed off launch to RobloxPlayerInstaller."""
+        if not log_path or not log_path.is_file():
+            return False
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="ignore")[:16384].lower()
+            return ("update thread: start" in text and "robloxplayerinstaller.exe" in text) or (
+                "[flog::updatecontroller] update thread: start" in text
+            )
+        except OSError:
+            return False
+
     @staticmethod
     def _find_roblox_player_exe_on_disk() -> Optional[Path]:
         """Locate the newest installed RobloxPlayerBeta.exe on disk."""

@@ -1,8 +1,8 @@
 {
-  "version": "1.3.5",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.5.exe",
-  "sha256": "e24a93f757c48d25131d79e5cb5950c6c88b2362acbc84dc03bc37a85accc527",
-  "changelog": "อัปเกรดโหมดกันแบนขั้นสุดครบ 5 ระบบ พร้อม Popup ตั้งค่าและ Preset (ปกติ / ปลอดภัย / เข้มงวดสุด): 1) Global Panic Brake หยุดฉุกเฉินเมื่อโดนแบนหลายไอดีใน 1 ชม. หรือพักทั้งระบบเมื่อเจอ Error 529/429 รัว 2) สุ่มลำดับการเปิดไอดีทุกรอบ 3) ตารางพักเบรกเสมือนคนเล่นจริง (Human Break / Sleep) 4) สลับกะอัตโนมัติ (Batch / Shift Rotation) 5) ปรับค่า Jitter/คูลดาวน์/Burst เองได้ + เลื่อนเมาส์แบบโค้ง (Bezier Curve) ใน Macro",
+  "version": "1.3.6",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.6.exe",
+  "sha256": "1d9bb15d75ed731e6c6f4be0d5b5451a0b85d88240fee76aff2dddc1785dc3a2",
+  "changelog": "1) แก้ปัญหา Error 276 ที่เกิดจาก Roblox สลับเวอร์ชัน/Channel ผ่าน RobloxPlayerInstaller แล้วโปรแกรมกด Join ซ้ำซ้อน 2 จอ โดยให้ตรวจจับและรอจับ PID ใหม่ที่ Installer เปิดให้แทน 2) แก้สถานะ ออนไลน์ ค้างบนรายชื่อไอดีเมื่อหน้าต่างเกมถูกปิดไปแล้ว",
   "is_mandatory": false,
-  "published_at": "2026-12-17T16:21:53Z"
+  "published_at": "2026-12-17T16:41:37Z"
 }
