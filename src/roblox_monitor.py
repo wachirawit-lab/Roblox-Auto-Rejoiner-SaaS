@@ -2838,6 +2838,153 @@ class RobloxMonitor:
             return True, f"เปิดติดตั้ง Roblox Player แล้ว ({dest})"
         except Exception as exc:
             return False, f"ดาวน์โหลดตัวติดตั้ง Roblox ไม่สำเร็จ: {exc}"
-            time.sleep(0.3)
 
-        return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"
+    # ── Anti-AFK & Macro / Auto-Click helpers ──────────────────────────────────
+    _MACRO_VK_MAP = {
+        "SPACE": 0x20,
+        "W": 0x57,
+        "A": 0x41,
+        "S": 0x53,
+        "D": 0x44,
+        "E": 0x45,
+        "F": 0x46,
+        "R": 0x52,
+        "Q": 0x51,
+        "1": 0x31,
+        "2": 0x32,
+        "3": 0x33,
+        "4": 0x34,
+        "ENTER": 0x0D,
+    }
+
+    @staticmethod
+    def _post_key_tap(hwnd: int, vk_code: int, hold_sec: float = 0.08) -> None:
+        WM_KEYDOWN = 0x0100
+        WM_KEYUP = 0x0101
+        scan = user32.MapVirtualKeyW(vk_code, 0) if hasattr(user32, "MapVirtualKeyW") else 0
+        lparam_down = 1 | (scan << 16)
+        lparam_up = 1 | (scan << 16) | (1 << 30) | (1 << 31)
+        user32.PostMessageW(hwnd, WM_KEYDOWN, vk_code, lparam_down)
+        time.sleep(hold_sec)
+        user32.PostMessageW(hwnd, WM_KEYUP, vk_code, lparam_up)
+
+    def send_anti_afk_to_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
+        """Send a gentle Spacebar tap via PostMessageW to every active Roblox window (non-intrusive)."""
+        exclude = exclude_pids or set()
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
+        sent = 0
+        for proc in procs:
+            if proc.pid in exclude or not proc.hwnd:
+                continue
+            try:
+                self._post_key_tap(proc.hwnd, 0x20, hold_sec=0.07)
+                sent += 1
+            except Exception:
+                pass
+        return sent
+
+    def capture_roblox_cursor_ratio(self) -> Tuple[bool, str, float, float]:
+        """Capture current mouse position relative to the Roblox window under cursor (0.0..1.0)."""
+        pt = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(pt)):
+            return False, "ไม่สามารถอ่านตำแหน่งเมาส์ได้", 0.5, 0.5
+        raw_hwnd = user32.WindowFromPoint(pt)
+        if not raw_hwnd:
+            return False, "ไม่พบหน้าต่างใต้ตำแหน่งเมาส์", 0.5, 0.5
+        root_hwnd = user32.GetAncestor(raw_hwnd, 2) or raw_hwnd  # GA_ROOT = 2
+        w_pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(root_hwnd, ctypes.byref(w_pid))
+        pid = int(w_pid.value)
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
+        matched = next((p for p in procs if p.pid == pid), None)
+        if not matched:
+            return False, "ตำแหน่งที่วางเมาส์ไม่ได้อยู่บนหน้าต่างเกม Roblox", 0.5, 0.5
+        crc = wintypes.RECT()
+        if not user32.GetClientRect(root_hwnd, ctypes.byref(crc)):
+            return False, "อ่านขนาดพื้นที่หน้าต่าง Roblox ไม่สำเร็จ", 0.5, 0.5
+        tl = wintypes.POINT(0, 0)
+        user32.ClientToScreen(root_hwnd, ctypes.byref(tl))
+        cw = max(1, crc.right - crc.left)
+        ch = max(1, crc.bottom - crc.top)
+        rx = max(0.0, min(1.0, (pt.x - tl.x) / float(cw)))
+        ry = max(0.0, min(1.0, (pt.y - tl.y) / float(ch)))
+        return True, f"จับตำแหน่งสำเร็จบน PID {pid} ({int(rx*100)}%, {int(ry*100)}%)", rx, ry
+
+    def run_macro_points_on_windows(
+        self,
+        points: List[dict],
+        exclude_pids: Optional[Set[int]] = None,
+        click_mode: str = "background",
+    ) -> int:
+        """Execute configured click/key macro points across all active Roblox windows."""
+        if not points:
+            return 0
+        exclude = exclude_pids or set()
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
+        active = [p for p in procs if p.pid not in exclude and p.hwnd]
+        if not active:
+            return 0
+
+        WM_MOUSEMOVE = 0x0200
+        WM_LBUTTONDOWN = 0x0201
+        WM_LBUTTONUP = 0x0202
+        MK_LBUTTON = 0x0001
+        MOUSEEVENTF_LEFTDOWN = 0x0002
+        MOUSEEVENTF_LEFTUP = 0x0004
+
+        orig_pt = wintypes.POINT()
+        has_orig = bool(user32.GetCursorPos(ctypes.byref(orig_pt))) if click_mode == "real_click" else False
+
+        executed_windows = 0
+        try:
+            for proc in active:
+                hwnd = proc.hwnd
+                crc = wintypes.RECT()
+                if not user32.GetClientRect(hwnd, ctypes.byref(crc)):
+                    continue
+                cw = max(1, crc.right - crc.left)
+                ch = max(1, crc.bottom - crc.top)
+                rc = wintypes.RECT()
+                user32.GetWindowRect(hwnd, ctypes.byref(rc))
+                is_onscreen = (not user32.IsIconic(hwnd)) and rc.left > -16000 and rc.top > -16000
+
+                did_any = False
+                for pt in points:
+                    act = str(pt.get("action") or "click")
+                    delay_s = max(0.05, min(5.0, float(pt.get("delay_ms") or 200) / 1000.0))
+                    if act == "key":
+                        kname = str(pt.get("key") or "Space").strip().upper()
+                        vk = self._MACRO_VK_MAP.get(kname, 0x20)
+                        self._post_key_tap(hwnd, vk, hold_sec=0.07)
+                        did_any = True
+                    else:
+                        rx = max(0.0, min(1.0, float(pt.get("rx", 0.5))))
+                        ry = max(0.0, min(1.0, float(pt.get("ry", 0.5))))
+                        cx = int(rx * cw)
+                        cy = int(ry * ch)
+                        if click_mode == "real_click" and is_onscreen:
+                            tl = wintypes.POINT(0, 0)
+                            user32.ClientToScreen(hwnd, ctypes.byref(tl))
+                            sx, sy = tl.x + cx, tl.y + cy
+                            user32.SetForegroundWindow(hwnd)
+                            time.sleep(0.05)
+                            user32.SetCursorPos(sx, sy)
+                            time.sleep(0.03)
+                            user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                            time.sleep(0.04)
+                            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                            did_any = True
+                        else:
+                            lparam = (cy << 16) | (cx & 0xFFFF)
+                            user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lparam)
+                            user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam)
+                            time.sleep(0.04)
+                            user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lparam)
+                            did_any = True
+                    time.sleep(delay_s)
+                if did_any:
+                    executed_windows += 1
+        finally:
+            if click_mode == "real_click" and has_orig:
+                user32.SetCursorPos(orig_pt.x, orig_pt.y)
+        return executed_windows

@@ -152,6 +152,9 @@ class RobloxRejoinerApp:
         self._game_online_results: List[Dict[str, object]] = []
         self._game_search_after_id: Optional[str] = None
         self._game_search_seq = 0
+        self._last_anti_afk_at = time.monotonic()
+        self._last_macro_at = time.monotonic()
+        self._anti_afk_macro_busy = False
 
         self._setup_window()
         self._build_ui()
@@ -172,6 +175,7 @@ class RobloxRejoinerApp:
         self._schedule_security_scan()
         self._schedule_ram_trim()
         self._schedule_license_heartbeat()
+        self._schedule_anti_afk_and_macro()
         self.root.after(6000, self._stealth_sweep)
         import sys
         if "--check" not in sys.argv:
@@ -1325,6 +1329,106 @@ class RobloxRejoinerApp:
             tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=("Segoe UI", 8, "bold"), padx=8, pady=2
         ).grid(row=1, column=2, pady=2)
 
+        # 7. Anti-AFK & Macro / Auto-Click
+        tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
+        tk.Label(
+            inner,
+            text="7. Anti-AFK & Macro / Auto-Click (เลือกเปิด-ปิด & ตั้งเวลาแยกได้)",
+            font=("Segoe UI", 9, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+
+        afk_row = tk.Frame(inner, bg=BG_CARD)
+        afk_row.pack(fill="x", pady=(3, 2))
+        self.var_anti_afk_enabled = tk.BooleanVar(value=False)
+        self._make_check(
+            afk_row,
+            "เปิดใช้ Anti-AFK (กันหลุด 20 นาที)",
+            self.var_anti_afk_enabled,
+            command=self._save_current_config,
+        ).pack(side="left")
+        tk.Label(afk_row, text="ทำทุก (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
+        self.var_anti_afk_sec = tk.StringVar(value="600")
+        ent_afk_sec = tk.Entry(
+            afk_row,
+            textvariable=self.var_anti_afk_sec,
+            width=6,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            justify="center",
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_afk_sec.pack(side="left")
+        ent_afk_sec.bind("<FocusOut>", lambda _e: self._save_current_config())
+
+        macro_row = tk.Frame(inner, bg=BG_CARD)
+        macro_row.pack(fill="x", pady=(2, 4))
+        self.var_macro_enabled = tk.BooleanVar(value=False)
+        self._make_check(
+            macro_row,
+            "เปิดใช้ Macro / Auto-Click",
+            self.var_macro_enabled,
+            command=self._save_current_config,
+        ).pack(side="left")
+        tk.Label(macro_row, text="ทำทุก (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
+        self.var_macro_sec = tk.StringVar(value="30")
+        ent_macro_sec = tk.Entry(
+            macro_row,
+            textvariable=self.var_macro_sec,
+            width=6,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            justify="center",
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_macro_sec.pack(side="left")
+        ent_macro_sec.bind("<FocusOut>", lambda _e: self._save_current_config())
+
+        macro_btns = tk.Frame(inner, bg=BG_CARD)
+        macro_btns.pack(fill="x", pady=(0, 4))
+        self.btn_macro_setup = self._make_btn(
+            macro_btns,
+            "🎯 ตั้งค่าจุด Macro (0 จุด)",
+            self.open_macro_dialog,
+            bg="#1E3A5F",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_macro_setup.pack(side="left", padx=(0, 6))
+        self._make_btn(
+            macro_btns,
+            "▶ ทดสอบ Anti-AFK",
+            self.test_anti_afk_now,
+            bg=BG_INPUT,
+            hover=ACCENT_TEAL,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            macro_btns,
+            "▶ ทดสอบ Macro",
+            self.test_macro_now,
+            bg=BG_INPUT,
+            hover=ACCENT_GREEN,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+        ).pack(side="left")
+
         # Fixed Control Footer in Right Card
         footer = tk.Frame(right_card, bg=BG_CARD)
         footer.pack(fill="x", padx=14, pady=(4, 12))
@@ -1608,6 +1712,11 @@ class RobloxRejoinerApp:
         self.var_tg_mode.set(self.config.telegram_notify_mode)
         self.var_tg_token.set(self.config.telegram_bot_token)
         self.var_tg_chat_id.set(self.config.telegram_chat_id)
+        self.var_anti_afk_enabled.set(self.config.anti_afk_enabled)
+        self.var_anti_afk_sec.set(str(int(self.config.anti_afk_interval_sec)))
+        self.var_macro_enabled.set(self.config.macro_enabled)
+        self.var_macro_sec.set(str(int(self.config.macro_interval_sec)))
+        self._refresh_macro_btn_label()
         self.telegram.configure(
             self.config.telegram_enabled,
             self.config.telegram_bot_token,
@@ -1653,6 +1762,15 @@ class RobloxRejoinerApp:
         except ValueError:
             per_row = 5
 
+        try:
+            afk_sec = max(15, min(1140, int(self.var_anti_afk_sec.get().strip() or "600")))
+        except ValueError:
+            afk_sec = 600
+        try:
+            macro_sec = max(2, min(3600, int(self.var_macro_sec.get().strip() or "30")))
+        except ValueError:
+            macro_sec = 30
+
         selected = [
             acc.username
             for acc in self.accounts
@@ -1695,6 +1813,12 @@ class RobloxRejoinerApp:
             telegram_notify_mode=self.var_tg_mode.get(),
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
+            anti_afk_enabled=self.var_anti_afk_enabled.get(),
+            anti_afk_interval_sec=afk_sec,
+            macro_enabled=self.var_macro_enabled.get(),
+            macro_interval_sec=macro_sec,
+            macro_click_mode=self.config.macro_click_mode,
+            macro_points=list(self.config.macro_points),
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
             username_userids=dict(self.config.username_userids),
@@ -2617,6 +2741,256 @@ class RobloxRejoinerApp:
         self._make_btn(btn_row, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
         self._make_btn(btn_row, "บันทึก", _do_save, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=16, pady=6).pack(side="right", padx=(0, 8))
         self._fit_popup_to_screen(dlg, body, min_w=440, min_h=240, pref_w=510, pref_h=270)
+
+    def _refresh_macro_btn_label(self) -> None:
+        if hasattr(self, "btn_macro_setup"):
+            cnt = len(self.config.macro_points)
+            self.btn_macro_setup.configure(text=f"🎯 ตั้งค่าจุด Macro ({cnt} จุด)")
+
+    def test_anti_afk_now(self) -> None:
+        def _w() -> None:
+            skip = self._get_security_protected_pids()
+            n = self.monitor.send_anti_afk_to_windows(exclude_pids=skip)
+            if n > 0:
+                self.log(f"🕹 Anti-AFK: ส่งคำสั่งขยับ/กระโดดเข้า {n} จอ Roblox แล้ว", "success")
+            else:
+                self.log("⚠ Anti-AFK: ยังไม่พบหน้าต่าง Roblox ที่ออนไลน์อยู่", "warn")
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def test_macro_now(self) -> None:
+        pts = list(self.config.macro_points)
+        if not pts:
+            messagebox.showinfo("ยังไม่มีจุด Macro", "กรุณากด '🎯 ตั้งค่าจุด Macro' เพื่อจับจุดคลิกหรือเพิ่มปุ่มก่อนครับ")
+            self.open_macro_dialog()
+            return
+
+        def _w() -> None:
+            skip = self._get_security_protected_pids()
+            n = self.monitor.run_macro_points_on_windows(
+                pts, exclude_pids=skip, click_mode=self.config.macro_click_mode
+            )
+            if n > 0:
+                self.log(f"🎯 Macro: ส่ง {len(pts)} คำสั่งไปยัง {n} จอ Roblox เรียบร้อย", "success")
+            else:
+                self.log("⚠ Macro: ยังไม่พบหน้าต่าง Roblox ที่ออนไลน์อยู่", "warn")
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _schedule_anti_afk_and_macro(self) -> None:
+        """Background timer that runs Anti-AFK and Macro at each user-configured interval."""
+        try:
+            afk_on = self.var_anti_afk_enabled.get()
+            mac_on = self.var_macro_enabled.get() and bool(self.config.macro_points)
+            if (afk_on or mac_on) and not self._anti_afk_macro_busy:
+                now = time.monotonic()
+                try:
+                    afk_iv = max(15, min(1140, int(self.var_anti_afk_sec.get().strip() or "600")))
+                except ValueError:
+                    afk_iv = 600
+                try:
+                    mac_iv = max(2, min(3600, int(self.var_macro_sec.get().strip() or "30")))
+                except ValueError:
+                    mac_iv = 30
+
+                do_afk = afk_on and (now - self._last_anti_afk_at >= afk_iv)
+                do_mac = mac_on and (now - self._last_macro_at >= mac_iv)
+                if do_afk or do_mac:
+                    self._anti_afk_macro_busy = True
+                    pts_copy = list(self.config.macro_points)
+                    cmode = self.config.macro_click_mode
+
+                    def _bg() -> None:
+                        try:
+                            skip = self._get_security_protected_pids()
+                            if do_afk:
+                                self._last_anti_afk_at = time.monotonic()
+                                n_afk = self.monitor.send_anti_afk_to_windows(exclude_pids=skip)
+                                if n_afk > 0:
+                                    self.log(f"🕹 Anti-AFK อัตโนมัติ ({afk_iv} วิ): ส่งเข้า {n_afk} จอ", "info")
+                            if do_mac:
+                                self._last_macro_at = time.monotonic()
+                                n_mac = self.monitor.run_macro_points_on_windows(
+                                    pts_copy, exclude_pids=skip, click_mode=cmode
+                                )
+                                if n_mac > 0:
+                                    self.log(f"🎯 Macro อัตโนมัติ ({mac_iv} วิ): ทำงาน {len(pts_copy)} จุดใน {n_mac} จอ", "info")
+                        finally:
+                            self._anti_afk_macro_busy = False
+
+                    threading.Thread(target=_bg, daemon=True).start()
+        except Exception:
+            pass
+        self.root.after(1000, self._schedule_anti_afk_and_macro)
+
+    def open_macro_dialog(self) -> None:
+        """Popup to capture click points from Roblox windows, add key presses, and configure Macro mode."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("ตั้งค่า Macro / Auto-Click — Roblox Auto Rejoiner")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(True, True)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        body = self._create_scrollable_dialog_body(dlg)
+
+        tk.Label(
+            body,
+            text="🎯 ตั้งค่าจุด Macro / Auto-Click (ใช้ได้พร้อมกันทุกจอ Roblox)",
+            font=("Segoe UI", 11, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text="ระบบเก็บตำแหน่งคลิกเป็น % ของหน้าต่าง จึงทำงานตรงจุดเดียวกันได้ทุกจอแม้ย่อขนาดเรียงไว้",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+            wraplength=540,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 10))
+
+        mode_row = tk.Frame(body, bg=BG_CARD)
+        mode_row.pack(fill="x", pady=(0, 8))
+        tk.Label(mode_row, text="วิธีคลิก:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        v_cmode = tk.StringVar(value=self.config.macro_click_mode)
+        self._make_radio(mode_row, "ส่งคลิกเบื้องหลัง (ไม่แย่งเมาส์)", v_cmode, "background").pack(side="left", padx=(8, 8))
+        self._make_radio(mode_row, "คลิกเมาส์จริง (ตรง UI 100%)", v_cmode, "real_click").pack(side="left")
+
+        pts_holder: List[dict] = [dict(p) for p in self.config.macro_points]
+
+        capture_card = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        capture_card.pack(fill="x", pady=(0, 10))
+        cap_in = tk.Frame(capture_card, bg=BG_MAIN)
+        cap_in.pack(fill="x", padx=12, pady=10)
+
+        lbl_cap_status = tk.Label(
+            cap_in,
+            text="กดปุ่มจับตำแหน่ง แล้วนำเมาส์ไปวางบนปุ่มในหน้าต่าง Roblox ภายใน 3 วินาที",
+            font=("Segoe UI", 8),
+            fg=FG_MUTED,
+            bg=BG_MAIN,
+        )
+        lbl_cap_status.pack(anchor="w", pady=(0, 6))
+
+        cap_btns = tk.Frame(cap_in, bg=BG_MAIN)
+        cap_btns.pack(fill="x")
+
+        v_delay_ms = tk.StringVar(value="250")
+        tk.Label(cap_btns, text="หน่วง(ms):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(0, 4))
+        tk.Entry(
+            cap_btns,
+            textvariable=v_delay_ms,
+            width=6,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            justify="center",
+        ).pack(side="left", padx=(0, 10))
+
+        list_frame = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        list_frame.pack(fill="both", expand=True, pady=(0, 10))
+
+        def _render_pts() -> None:
+            for w in list_frame.winfo_children():
+                w.destroy()
+            if not pts_holder:
+                tk.Label(
+                    list_frame,
+                    text="ยังไม่มีจุด Macro — กด '🎯 จับจุดคลิก (3 วิ)' หรือ '+ เพิ่มปุ่มคีย์บอร์ด' ด้านบน",
+                    font=("Segoe UI", 9),
+                    fg=FG_MUTED,
+                    bg=BG_MAIN,
+                ).pack(pady=16)
+                return
+            for idx, pt in enumerate(pts_holder):
+                row = tk.Frame(list_frame, bg=BG_MAIN)
+                row.pack(fill="x", padx=10, pady=4)
+                txt = f"{idx + 1}. {pt.get('label', '')}  (หน่วง {pt.get('delay_ms', 250)} ms)"
+                tk.Label(row, text=txt, font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_MAIN, anchor="w").pack(side="left", fill="x", expand=True)
+
+                def _del(i: int = idx) -> None:
+                    if 0 <= i < len(pts_holder):
+                        pts_holder.pop(i)
+                        _render_pts()
+
+                self._make_btn(row, "ลบ", _del, bg="#3D1F28", hover=ACCENT_RED_HOVER, font=("Segoe UI", 8), padx=8, pady=2).pack(side="right")
+
+        def _start_capture() -> None:
+            try:
+                d_ms = max(50, min(5000, int(v_delay_ms.get().strip() or "250")))
+            except ValueError:
+                d_ms = 250
+
+            def _tick(rem: int) -> None:
+                if not dlg.winfo_exists():
+                    return
+                if rem > 0:
+                    lbl_cap_status.configure(text=f"⏳ เอาเมาส์ไปวางบนปุ่มในหน้าต่าง Roblox... ({rem})", fg=ACCENT_AMBER)
+                    dlg.after(1000, lambda: _tick(rem - 1))
+                else:
+                    ok, msg, rx, ry = self.monitor.capture_roblox_cursor_ratio()
+                    if ok:
+                        pts_holder.append({
+                            "action": "click",
+                            "rx": round(rx, 4),
+                            "ry": round(ry, 4),
+                            "label": f"คลิกตำแหน่ง ({int(rx*100)}%, {int(ry*100)}%)",
+                            "delay_ms": d_ms,
+                        })
+                        lbl_cap_status.configure(text=f"✅ {msg}", fg=ACCENT_GREEN_HOVER)
+                        _render_pts()
+                    else:
+                        lbl_cap_status.configure(text=f"⚠ {msg}", fg=ACCENT_RED_HOVER)
+
+            _tick(3)
+
+        v_key_choice = tk.StringVar(value="Space")
+        key_opts = ["Space", "E", "F", "R", "Q", "W", "A", "S", "D", "1", "2", "3", "4"]
+
+        def _add_key() -> None:
+            try:
+                d_ms = max(50, min(5000, int(v_delay_ms.get().strip() or "250")))
+            except ValueError:
+                d_ms = 250
+            k = v_key_choice.get().strip() or "Space"
+            pts_holder.append({"action": "key", "key": k, "label": f"กดปุ่ม [{k}]", "delay_ms": d_ms})
+            _render_pts()
+
+        self._make_btn(
+            cap_btns, "🎯 จับจุดคลิก (3 วิ)", _start_capture, bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=("Segoe UI", 8, "bold"), padx=10, pady=4
+        ).pack(side="left", padx=(0, 8))
+
+        cb_key = ttk.Combobox(cap_btns, textvariable=v_key_choice, values=key_opts, state="readonly", width=7)
+        cb_key.pack(side="left", padx=(0, 4))
+        self._make_btn(
+            cap_btns, "+ เพิ่มปุ่มคีย์", _add_key, bg=BG_INPUT, hover=ACCENT_TEAL, font=("Segoe UI", 8, "bold"), padx=8, pady=4
+        ).pack(side="left")
+
+        _render_pts()
+
+        foot = tk.Frame(body, bg=BG_CARD)
+        foot.pack(fill="x", pady=(4, 0))
+
+        def _clear_all() -> None:
+            pts_holder.clear()
+            _render_pts()
+
+        def _save_macro() -> None:
+            self.config.macro_click_mode = v_cmode.get()
+            self.config.macro_points = pts_holder[:30]
+            self._save_current_config()
+            self._refresh_macro_btn_label()
+            self.log(f"💾 บันทึก Macro เรียบร้อย ({len(self.config.macro_points)} จุด | โหมด: {self.config.macro_click_mode})", "success")
+            dlg.destroy()
+
+        self._make_btn(foot, "ล้างทั้งหมด", _clear_all, bg="#3D1F28", hover=ACCENT_RED_HOVER, padx=10, pady=6).pack(side="left")
+        self._make_btn(foot, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
+        self._make_btn(foot, "💾 บันทึก Macro", _save_macro, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=14, pady=6).pack(side="right", padx=(0, 8))
+
+        self._fit_popup_to_screen(dlg, body, min_w=500, min_h=380, pref_w=580, pref_h=440)
 
     def test_telegram_now(self) -> None:
         self._save_current_config()

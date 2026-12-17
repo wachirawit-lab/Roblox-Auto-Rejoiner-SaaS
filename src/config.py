@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.2.8"
+APP_VERSION = "1.2.9"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -132,6 +132,14 @@ class AppConfig:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
 
+    # Anti-AFK & Macro / Auto-Click settings
+    anti_afk_enabled: bool = False
+    anti_afk_interval_sec: int = 600
+    macro_enabled: bool = False
+    macro_interval_sec: int = 30
+    macro_click_mode: str = "background"  # "background" or "real_click"
+    macro_points: List[dict] = field(default_factory=list)
+
     # SaaS License / Auto-Updater
     license_key: str = ""
     license_api_url: str = "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev"
@@ -223,6 +231,44 @@ def load_config() -> AppConfig:
             cfg.telegram_bot_token = raw["telegram_bot_token"].strip()
         if isinstance(raw.get("telegram_chat_id"), str):
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
+        if isinstance(raw.get("anti_afk_enabled"), bool):
+            cfg.anti_afk_enabled = raw["anti_afk_enabled"]
+        if isinstance(raw.get("anti_afk_interval_sec"), (int, float)):
+            cfg.anti_afk_interval_sec = max(15, min(1140, int(raw["anti_afk_interval_sec"])))
+        if isinstance(raw.get("macro_enabled"), bool):
+            cfg.macro_enabled = raw["macro_enabled"]
+        if isinstance(raw.get("macro_interval_sec"), (int, float)):
+            cfg.macro_interval_sec = max(2, min(3600, int(raw["macro_interval_sec"])))
+        if raw.get("macro_click_mode") in ("background", "real_click"):
+            cfg.macro_click_mode = raw["macro_click_mode"]
+        if isinstance(raw.get("macro_points"), list):
+            valid_pts: List[dict] = []
+            for pt in raw["macro_points"]:
+                if not isinstance(pt, dict):
+                    continue
+                act = str(pt.get("action") or "click")
+                if act == "key":
+                    key_name = str(pt.get("key") or "Space").strip()
+                    valid_pts.append({
+                        "action": "key",
+                        "key": key_name,
+                        "label": str(pt.get("label") or f"Key: {key_name}").strip(),
+                        "delay_ms": max(50, min(5000, int(pt.get("delay_ms") or 200))),
+                    })
+                else:
+                    try:
+                        rx = max(0.0, min(1.0, float(pt.get("rx", 0.5))))
+                        ry = max(0.0, min(1.0, float(pt.get("ry", 0.5))))
+                    except (TypeError, ValueError):
+                        continue
+                    valid_pts.append({
+                        "action": "click",
+                        "rx": round(rx, 4),
+                        "ry": round(ry, 4),
+                        "label": str(pt.get("label") or f"คลิก ({int(rx*100)}%, {int(ry*100)}%)").strip(),
+                        "delay_ms": max(50, min(5000, int(pt.get("delay_ms") or 250))),
+                    })
+            cfg.macro_points = valid_pts[:30]
         if isinstance(raw.get("license_key"), str):
             cfg.license_key = raw["license_key"].strip().upper()
         if isinstance(raw.get("license_api_url"), str) and raw["license_api_url"].strip():
