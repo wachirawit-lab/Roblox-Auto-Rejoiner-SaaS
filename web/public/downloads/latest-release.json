@@ -1,8 +1,8 @@
 {
-  "version": "1.2.6",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.6.exe",
-  "sha256": "fb6a08f97a07764b71ece78b26d70fabd16b0fb9b74b5cb6fbd43e40d2943484",
-  "changelog": "1) ตรวจสอบว่าเครื่องติดตั้งตัวเกม Roblox Player (roblox-player:) แล้วหรือยังก่อนเริ่มรัน ป้องกันหน้าต่าง error ของ Windows 2) หากยังไม่พบตัวเกม สามารถกดดาวน์โหลดและเปิดตัวติดตั้ง Roblox Player ให้อัตโนมัติได้ทันที",
+  "version": "1.2.7",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.7.exe",
+  "sha256": "b71ea401b7fac84625153cfff6b83f4268b7740ae53a683c2998d9f4d5e95fc9",
+  "changelog": "1) ปรับหน้าต่างแจ้งเตือน Security และแจ้งเตือนหลุดล็อกอิน (RAM Relogin) ให้วัดขนาดจริงตาม DPI ของแต่ละเครื่อง ไม่เล็กเกินหรือโดนตัดขอบ 2) จัดเรียงหน้าต่างแจ้งเตือนหลายอันไม่ให้ซ้อนทับปุ่มกันเอง",
   "is_mandatory": false,
-  "published_at": "2026-12-17T13:24:27Z"
+  "published_at": "2026-12-17T13:50:51Z"
 }

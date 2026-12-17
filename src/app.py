@@ -3667,6 +3667,40 @@ class RobloxRejoinerApp:
                 self._update_account_badge(uname, "verify", "รอกดยืนยัน Security")
             self._show_security_popup(pid, uname)
 
+    def _fit_toast_top_right(
+        self,
+        popup: tk.Toplevel,
+        content_widget: tk.Widget,
+        min_w: int = 430,
+        min_h: int = 185,
+        y_hint: Optional[int] = None,
+    ) -> None:
+        """Auto-fit top-right notification popup to rendered DPI/content size without clipping or overlapping."""
+        popup.update_idletasks()
+        sw = max(640, popup.winfo_screenwidth())
+        sh = max(480, popup.winfo_screenheight())
+        req_w = max(min_w, content_widget.winfo_reqwidth() + 16)
+        req_h = max(min_h, content_widget.winfo_reqheight() + 14)
+        w = min(req_w, sw - 40)
+        h = min(req_h, sh - 70)
+        x = max(16, sw - w - 24)
+        if y_hint is not None:
+            y = max(20, min(y_hint, sh - h - 40))
+        else:
+            y = 24
+            for existing in list(self._security_popups.values()):
+                try:
+                    if existing is not popup and existing.winfo_exists():
+                        bottom = existing.winfo_y() + existing.winfo_height() + 12
+                        if bottom > y:
+                            y = bottom
+                except Exception:
+                    pass
+            if y + h > sh - 50:
+                y = 24
+        popup.geometry(f"{w}x{h}+{x}+{y}")
+        popup.minsize(min(min_w, sw - 40), min(min_h, sh - 70))
+
     def _show_security_popup(self, pid: int, label: str) -> None:
         """Display an Always-on-Top alert popup and bring the Roblox Security window up."""
         if pid in self._security_popups and self._security_popups[pid].winfo_exists():
@@ -3694,15 +3728,8 @@ class RobloxRejoinerApp:
         popup = tk.Toplevel(self.root)
         popup.title("🔔 แจ้งเตือนยืนยัน Security — Roblox")
         popup.configure(bg=BG_CARD)
-        popup.resizable(False, False)
+        popup.resizable(True, True)
         popup.attributes("-topmost", True)
-
-        # Position cleanly at top-right of screen so it doesn't cover the center Security button
-        w, h = 420, 185
-        sw = popup.winfo_screenwidth()
-        x = max(20, sw - w - 24)
-        y = 24 + (len(self._security_popups) % 3) * (h + 14)
-        popup.geometry(f"{w}x{h}+{x}+{y}")
 
         border = tk.Frame(popup, bg=BG_CARD, highlightbackground="#FF9F43", highlightthickness=2)
         border.pack(fill="both", expand=True)
@@ -3722,6 +3749,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             bg=BG_CARD,
             justify="left",
+            wraplength=480,
         ).pack(anchor="w", padx=14, pady=(0, 12))
 
         btns = tk.Frame(border, bg=BG_CARD)
@@ -3759,6 +3787,7 @@ class RobloxRejoinerApp:
         ).pack(side="right")
 
         popup.protocol("WM_DELETE_WINDOW", _dismiss)
+        self._fit_toast_top_right(popup, border, min_w=430, min_h=185)
         self._security_popups[pid] = popup
         popup.lift()
 
@@ -3785,14 +3814,8 @@ class RobloxRejoinerApp:
         popup = tk.Toplevel(self.root)
         popup.title("🔑 บัญชีหลุดล็อกอิน — Login ใหม่ใน RAM")
         popup.configure(bg=BG_CARD)
-        popup.resizable(False, False)
+        popup.resizable(True, True)
         popup.attributes("-topmost", True)
-
-        w, h = 460, 215
-        sw = popup.winfo_screenwidth()
-        x = max(20, sw - w - 24)
-        y = 225
-        popup.geometry(f"{w}x{h}+{x}+{y}")
 
         border = tk.Frame(popup, bg=BG_CARD, highlightbackground=ACCENT_RED_HOVER, highlightthickness=2)
         border.pack(fill="both", expand=True)
@@ -3818,6 +3841,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             bg=BG_CARD,
             justify="left",
+            wraplength=500,
         ).pack(anchor="w", padx=14, pady=(0, 12))
 
         btns = tk.Frame(border, bg=BG_CARD)
@@ -3888,6 +3912,7 @@ class RobloxRejoinerApp:
         ).pack(side="right")
 
         popup.protocol("WM_DELETE_WINDOW", _skip)
+        self._fit_toast_top_right(popup, border, min_w=470, min_h=215, y_hint=235)
         self._relogin_popup = popup
         popup.lift()
 
