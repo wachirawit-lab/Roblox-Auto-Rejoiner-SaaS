@@ -1,8 +1,8 @@
 {
-  "version": "1.0.14",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.14.exe",
-  "sha256": "a4cf40583375327039fe7600133cd696af4b515d92441482d42ffa0a598babc5",
-  "changelog": "1) ปิดเสียง Roblox ทุกหน้าต่าง (ทั้งเสียงดนตรี + เสียงเอฟเฟกต์) ทันทีผ่าน Windows Volume Mixer (WASAPI) + ตั้งค่า XML ครบทุกช่องเสียง 2) เพิ่มปุ่ม '🔇 ปิดเสียงทุกจอ' / '🔊 เปิดเสียง' และติ๊ก 'ปิดเสียงทุกหน้าต่าง Roblox อัตโนมัติ' ในหัวข้อ 5 และปิดเสียงให้อัตโนมัติทุกครั้งที่จอใหม่เข้าเกม",
+  "version": "1.0.15",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.15.exe",
+  "sha256": "e00cdd78c1d969a2b060a183afd679d07c1e84bdaa97c6c231f9df5005cc0224",
+  "changelog": "ตรวจจับหน้าต่าง 'Invalid Authentication Ticket / Roblox signed you out' ของ RAM อัตโนมัติ: ปิดกล่องแจ้งเตือน RAM (รวมกล่องซ้อน) → ดึงหน้าต่าง RAM + เลือกไอดีที่หลุด + กด Add Account เปิดหน้า Login ใหม่ให้อัตโนมัติ พร้อมปุ่มกด Rejoin ต่อทันทีหลัง Login เสร็จ และแจ้งเตือน Telegram",
   "is_mandatory": false,
-  "published_at": "2026-12-16T14:26:18Z"
+  "published_at": "2026-12-17T07:36:47Z"
 }

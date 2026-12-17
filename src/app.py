@@ -59,6 +59,17 @@ class _SingletonConflict(Exception):
     """Raised when a newly launched Roblox window caused Roblox to close an older window."""
 
 
+class _RAMAuthExpiredError(RAMError):
+    """Raised when RAM shows 'Invalid Authentication Ticket / Roblox signed you out'."""
+
+    def __init__(self, username: str, raw_message: str = "") -> None:
+        self.username = username
+        self.raw_message = raw_message
+        super().__init__(
+            f"บัญชี '{username}' หลุดล็อกอินใน RAM (Invalid Authentication Ticket) — ต้อง Login ใหม่"
+        )
+
+
 class RobloxRejoinerApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -86,6 +97,8 @@ class RobloxRejoinerApp:
         self.round_count = 0
         self._security_popups: Dict[int, tk.Toplevel] = {}
         self._dismissed_security_pids: set[int] = set()
+        self._relogin_popup: Optional[tk.Toplevel] = None
+        self._ram_dialog_lock = threading.Lock()
         self._sec_scan_busy = False
         self._idle_sync_busy = False
         self._license_verify_busy = False
@@ -2486,18 +2499,43 @@ class RobloxRejoinerApp:
 
         _check_latest()
 
+    def _check_ram_auth_dialogs(self) -> List[str]:
+        if not self._ram_dialog_lock.acquire(blocking=False):
+            return []
+        try:
+            return self.controller.dismiss_auth_ticket_dialogs()
+        except Exception:
+            return []
+        finally:
+            self._ram_dialog_lock.release()
+
     def _schedule_security_scan(self) -> None:
         """Continuously detect any Roblox Security prompt across ALL live Roblox windows."""
         if not self._sec_scan_busy:
             self._sec_scan_busy = True
 
             def _scan() -> None:
+                idle_auth_msgs: List[str] = []
+                idle_auth_user = ""
                 try:
                     found = self.monitor.scan_active_security_prompts()
+                    if not self.is_running:
+                        idle_auth_msgs = self._check_ram_auth_dialogs()
+                        if idle_auth_msgs:
+                            sel = self.controller.get_selected_usernames()
+                            idle_auth_user = sel[0] if sel else ""
                 except Exception:
                     found = []
                 finally:
                     self._sec_scan_busy = False
+                if idle_auth_msgs:
+                    st = self.tracked_states.get(idle_auth_user) if idle_auth_user else None
+                    self._handle_ram_auth_expired(
+                        idle_auth_user,
+                        st,
+                        wait_for_user=False,
+                        raw_message=idle_auth_msgs[0],
+                    )
                 self.root.after(0, lambda: self._handle_global_security_scan(found))
 
             threading.Thread(target=_scan, daemon=True).start()
@@ -2670,6 +2708,196 @@ class RobloxRejoinerApp:
         popup.protocol("WM_DELETE_WINDOW", _dismiss)
         self._security_popups[pid] = popup
         popup.lift()
+
+    def _show_ram_relogin_popup(
+        self,
+        username: str,
+        done_evt: Optional[threading.Event] = None,
+        choice_holder: Optional[List[str]] = None,
+    ) -> None:
+        """Display Always-on-Top guide popup when RAM detects an expired/signed-out account cookie."""
+        if self._relogin_popup and self._relogin_popup.winfo_exists():
+            try:
+                self._relogin_popup.destroy()
+            except Exception:
+                pass
+            self._relogin_popup = None
+
+        try:
+            import winsound
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        except Exception:
+            pass
+
+        popup = tk.Toplevel(self.root)
+        popup.title("🔑 บัญชีหลุดล็อกอิน — Login ใหม่ใน RAM")
+        popup.configure(bg=BG_CARD)
+        popup.resizable(False, False)
+        popup.attributes("-topmost", True)
+
+        w, h = 460, 215
+        sw = popup.winfo_screenwidth()
+        x = max(20, sw - w - 24)
+        y = 225
+        popup.geometry(f"{w}x{h}+{x}+{y}")
+
+        border = tk.Frame(popup, bg=BG_CARD, highlightbackground=ACCENT_RED_HOVER, highlightthickness=2)
+        border.pack(fill="both", expand=True)
+
+        tk.Label(
+            border,
+            text="🔑 RAM แจ้งหลุดล็อกอิน (Invalid Authentication Ticket)",
+            font=("Segoe UI", 11, "bold"),
+            fg=ACCENT_RED_HOVER,
+            bg=BG_CARD,
+        ).pack(anchor="w", padx=14, pady=(12, 4))
+
+        target_label = username or "บัญชีที่เลือกใน RAM"
+        tk.Label(
+            border,
+            text=(
+                f"บัญชี: {target_label}\n"
+                "Roblox ดีดบัญชีนี้ออกจากระบบ (Cookie หมดอายุ)\n"
+                "ระบบปิดแจ้งเตือน RAM, ดึงหน้าต่าง RAM และกด 'Add Account' ให้แล้ว\n"
+                "กรุณา Login บัญชีนี้ใหม่ใน RAM แล้วกดปุ่มด้านล่าง"
+            ),
+            font=("Segoe UI", 9),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+            justify="left",
+        ).pack(anchor="w", padx=14, pady=(0, 12))
+
+        btns = tk.Frame(border, bg=BG_CARD)
+        btns.pack(fill="x", padx=14, pady=(0, 12))
+
+        def _reopen_ram() -> None:
+            threading.Thread(
+                target=lambda: self.controller.open_ram_relogin_prompt(username, click_add_account=True),
+                daemon=True,
+            ).start()
+
+        def _done_rejoin() -> None:
+            self._relogin_popup = None
+            if popup.winfo_exists():
+                popup.destroy()
+            if done_evt is not None and choice_holder is not None:
+                choice_holder[:] = ["rejoin"]
+                done_evt.set()
+            elif username and not self.is_running:
+                self.run_single_account(username)
+
+        def _skip() -> None:
+            self._relogin_popup = None
+            if popup.winfo_exists():
+                popup.destroy()
+            if done_evt is not None and choice_holder is not None:
+                choice_holder[:] = ["skip"]
+                done_evt.set()
+
+        self._make_btn(
+            btns,
+            "เปิด RAM / Add Account",
+            _reopen_ram,
+            bg=ACCENT_BLUE,
+            hover=ACCENT_BLUE_HOVER,
+            padx=10,
+            pady=6,
+        ).pack(side="left", padx=(0, 6))
+
+        self._make_btn(
+            btns,
+            "Login เสร็จแล้ว → Rejoin",
+            _done_rejoin,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            padx=10,
+            pady=6,
+        ).pack(side="left", padx=(0, 6))
+
+        self._make_btn(
+            btns,
+            "ข้าม / ปิด",
+            _skip,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            padx=10,
+            pady=6,
+        ).pack(side="right")
+
+        popup.protocol("WM_DELETE_WINDOW", _skip)
+        self._relogin_popup = popup
+        popup.lift()
+
+    def _handle_ram_auth_expired(
+        self,
+        username: str,
+        state: Optional[AccountMonitorState],
+        wait_for_user: bool = True,
+        raw_message: str = "",
+    ) -> str:
+        """
+        Handle RAM's 'Invalid Authentication Ticket' error:
+        1) Dismiss all stacked OK error dialogs in RAM.
+        2) Mark account as auth_expired, log, and notify Telegram.
+        3) Focus RAM, select account, and click 'Add Account' so user can re-login.
+        4) Show Always-on-Top guide popup (and optionally wait until user finishes login).
+        """
+        self._check_ram_auth_dialogs()
+        label = username or "RAM"
+        if state is not None:
+            state.auth_expired = True
+            state.pid = None
+            state.log_path = None
+            state.awaiting_verification = False
+            state.verification_notified = False
+            state.status = "disconnected"
+            state.status_detail = "หลุดล็อกอิน — Login ใหม่ใน RAM"
+        if username:
+            self._update_account_badge(username, "disconnected", "หลุดล็อกอิน — Login ใหม่ใน RAM")
+
+        self._set_run_banner(
+            f"🔑 {label} หลุดล็อกอินใน RAM!",
+            "ดึงหน้าต่าง RAM และกด 'Add Account' ให้แล้ว — กรุณา Login ใหม่แล้วกดปุ่มที่แจ้งเตือน",
+            ACCENT_RED_HOVER,
+        )
+        ram_note = "ดึง RAM และเปิด Add Account ให้แล้ว"
+        try:
+            _ok, ram_note = self.controller.open_ram_relogin_prompt(username, click_add_account=True)
+        except Exception as exc:
+            ram_note = f"เปิด Add Account ไม่สำเร็จ: {exc}"
+
+        self.log(
+            f"🔑 [{label}] Cookie หลุด/หมดอายุ (Invalid Authentication Ticket) — {ram_note}",
+            "error",
+        )
+        self.telegram.notify(
+            "🔑",
+            "บัญชีหลุดล็อกอินใน RAM (Invalid Authentication Ticket)",
+            f"กรุณา Login บัญชีนี้ใหม่ใน RAM ({ram_note})",
+            username=username or None,
+            category="error",
+        )
+
+        done_evt = threading.Event() if wait_for_user else None
+        choice_holder = ["skip"] if wait_for_user else None
+        self.root.after(
+            0,
+            lambda u=username, d=done_evt, c=choice_holder: self._show_ram_relogin_popup(u, d, c),
+        )
+
+        if wait_for_user and done_evt is not None and choice_holder is not None:
+            while not self.stop_event.is_set() and not done_evt.wait(0.25):
+                pass
+            if self.stop_event.is_set():
+                def _close_pop() -> None:
+                    if self._relogin_popup and self._relogin_popup.winfo_exists():
+                        self._relogin_popup.destroy()
+                    self._relogin_popup = None
+
+                self.root.after(0, _close_pop)
+                return "stop"
+            return choice_holder[0]
+        return "skip"
 
     def _update_status_bar(self) -> None:
         status = self.controller.get_status()
@@ -3897,6 +4125,7 @@ class RobloxRejoinerApp:
         state = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
         if not state.userid and username in self.config.username_userids:
             state.userid = self.config.username_userids[username]
+        state.auth_expired = False
         state.status = "joining"
         state.status_detail = f"กำลัง {action_label}..."
         self._update_account_badge(username, "joining", state.status_detail)
@@ -3904,6 +4133,7 @@ class RobloxRejoinerApp:
         if close_own_old:
             self._close_old_for_account(username, cfg)
 
+        self._check_ram_auth_dialogs()
         before_pids = self.monitor.get_all_roblox_pids()
         self.controller.rejoin_account(
             username=username,
@@ -3915,6 +4145,11 @@ class RobloxRejoinerApp:
             place_id=cfg.ram_place_id,
             job_id=cfg.ram_job_id,
         )
+
+        time.sleep(0.25)
+        immediate_auth_err = self._check_ram_auth_dialogs()
+        if immediate_auth_err:
+            raise _RAMAuthExpiredError(username, immediate_auth_err[0])
 
         now = time.monotonic()
         state.launched_at = now
@@ -3938,13 +4173,25 @@ class RobloxRejoinerApp:
                 f"กด '{action_label}' แล้ว — กำลังรอหน้าต่าง Roblox เปิดขึ้น...",
                 ACCENT_BLUE_HOVER,
             )
+            auth_err_hits: List[str] = []
+
+            def _abort_on_ram_auth() -> bool:
+                hits = self._check_ram_auth_dialogs()
+                if hits:
+                    auth_err_hits.extend(hits)
+                    return True
+                return False
+
             first_wait = min(capture_timeout, 10.0)
             search_before = before_pids | self._other_tracked_pids(username)
             proc = self.monitor.wait_for_new_game_pid(
                 before_pids=search_before,
                 timeout=first_wait,
                 stop_event=self.stop_event,
+                abort_check=_abort_on_ram_auth,
             )
+            if auth_err_hits:
+                raise _RAMAuthExpiredError(username, auth_err_hits[0])
             rem_wait = max(0.0, capture_timeout - first_wait)
             if proc is None and not self.stop_event.is_set():
                 if self._try_adopt_existing_pid(username, state):
@@ -3952,6 +4199,8 @@ class RobloxRejoinerApp:
                     return state
                 new_pids_started = self.monitor.get_all_roblox_pids() - search_before
                 if not new_pids_started:
+                    if _abort_on_ram_auth():
+                        raise _RAMAuthExpiredError(username, auth_err_hits[0])
                     self.log(
                         f"🔁 [{username}] ยังไม่พบโปรเซส Roblox เริ่มทำงานภายใน {int(first_wait)} วิ — ส่งคำสั่งกด {action_label} ซ้ำให้อัตโนมัติ",
                         "warn",
@@ -3969,13 +4218,19 @@ class RobloxRejoinerApp:
                         )
                     except RAMError as retry_exc:
                         self.log(f"[{username}] กด {action_label} ซ้ำไม่สำเร็จ: {retry_exc}", "warn")
+                    time.sleep(0.25)
+                    if _abort_on_ram_auth():
+                        raise _RAMAuthExpiredError(username, auth_err_hits[0])
                     rem_wait = max(rem_wait, 14.0)
                 if rem_wait > 0 and not self.stop_event.is_set():
                     proc = self.monitor.wait_for_new_game_pid(
                         before_pids=before_pids | self._other_tracked_pids(username),
                         timeout=rem_wait,
                         stop_event=self.stop_event,
+                        abort_check=_abort_on_ram_auth,
                     )
+                    if auth_err_hits:
+                        raise _RAMAuthExpiredError(username, auth_err_hits[0])
             if proc and proc.pid in self._other_tracked_pids(username):
                 proc = None
             if proc:
@@ -4127,6 +4382,13 @@ class RobloxRejoinerApp:
                         return
                 self.log(f"เลือก '{username}' -> กด '{cfg.action}' สำเร็จ", "success")
                 self._set_run_banner("สถานะ: เสร็จสิ้น", f"Rejoin {username} เรียบร้อยแล้ว", ACCENT_GREEN_HOVER)
+            except _RAMAuthExpiredError as exc:
+                self._handle_ram_auth_expired(
+                    exc.username,
+                    self.tracked_states.get(exc.username),
+                    wait_for_user=False,
+                    raw_message=exc.raw_message,
+                )
             except RAMError as exc:
                 self.log(f"ผิดพลาด ({username}): {exc}", "error")
                 self.telegram.notify("❌", f"กด {cfg.action} ไม่สำเร็จ", str(exc).splitlines()[0], username=username, category="error")
@@ -4169,6 +4431,9 @@ class RobloxRejoinerApp:
         )
         self.stop_event.clear()
         self.round_count = 0
+        for u in cfg.selected_usernames:
+            if u in self.tracked_states:
+                self.tracked_states[u].auth_expired = False
         self._set_controls_running(True)
 
         self.worker_thread = threading.Thread(
@@ -4635,6 +4900,20 @@ class RobloxRejoinerApp:
                         capture_timeout=capture_wait,
                         close_own_old=close_per_account or (retry_attempt > 0),
                     )
+                except _RAMAuthExpiredError as exc:
+                    st_cur = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+                    choice = self._handle_ram_auth_expired(
+                        username,
+                        st_cur,
+                        wait_for_user=True,
+                        raw_message=exc.raw_message,
+                    )
+                    if choice == "stop":
+                        return False
+                    if choice == "rejoin":
+                        st_cur.auth_expired = False
+                        continue
+                    break
                 except RAMError as exc:
                     self.log(f"[{idx}/{total}] '{username}' ผิดพลาด: {exc}", "error")
                     self.telegram.notify("❌", f"เข้าเกมไม่สำเร็จ ({idx}/{total})", str(exc).splitlines()[0], username=username, category="error")
@@ -5004,6 +5283,16 @@ class RobloxRejoinerApp:
                 self.log(f"[{u}] ยังไม่ได้เปิดเกม -> กำลังเปิดให้...", "warn")
                 try:
                     self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
+                except _RAMAuthExpiredError as exc:
+                    choice = self._handle_ram_auth_expired(
+                        u, st, wait_for_user=True, raw_message=exc.raw_message
+                    )
+                    if choice == "rejoin":
+                        st.auth_expired = False
+                        try:
+                            self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
+                        except RAMError as retry_exc:
+                            self.log(f"[{u}] เปิดเกมหลัง Login ใหม่ไม่สำเร็จ: {retry_exc}", "error")
                 except RAMError as exc:
                     self.log(f"[{u}] เปิดเกมไม่สำเร็จ: {exc}", "error")
 
@@ -5020,6 +5309,11 @@ class RobloxRejoinerApp:
                 if self.stop_event.is_set():
                     break
                 st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+                if st.auth_expired:
+                    st.status = "disconnected"
+                    st.status_detail = "หลุดล็อกอิน — Login ใหม่ใน RAM"
+                    self._update_account_badge(username, "disconnected", st.status_detail)
+                    continue
 
                 # Before judging missing/dead PID as disconnected, try to adopt an existing matching PID
                 if (st.pid is None or not self.monitor.is_pid_alive(st.pid)) and (
@@ -5218,6 +5512,22 @@ class RobloxRejoinerApp:
                         f"PID ใหม่: {st.pid or '-'}",
                         username=username,
                     )
+                except _RAMAuthExpiredError as exc:
+                    choice = self._handle_ram_auth_expired(
+                        username, st, wait_for_user=True, raw_message=exc.raw_message
+                    )
+                    if choice == "rejoin":
+                        st.auth_expired = False
+                        try:
+                            self._launch_and_track_account(
+                                username=username, cfg=cfg, capture_timeout=14.0, close_own_old=False
+                            )
+                            st.last_rejoin_at = time.monotonic()
+                        except RAMError as retry_exc:
+                            st.last_rejoin_at = time.monotonic()
+                            self.log(f"[{username}] Auto-Rejoin หลัง Login ใหม่ไม่สำเร็จ: {retry_exc}", "error")
+                    else:
+                        st.last_rejoin_at = time.monotonic()
                 except RAMError as exc:
                     st.last_rejoin_at = time.monotonic()
                     self.log(f"[{username}] Auto-Rejoin ไม่สำเร็จ: {exc}", "error")

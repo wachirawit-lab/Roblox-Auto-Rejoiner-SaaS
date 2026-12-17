@@ -18,7 +18,7 @@ import winreg
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 
 # Win32 Constants
@@ -334,6 +334,7 @@ class AccountMonitorState:
     challenge_completed_at: Optional[float] = None
     needs_security_rejoin: bool = False
     closed_by_singleton_conflict: bool = False
+    auth_expired: bool = False
     status: str = "idle"           # idle, joining, online, checking, verify, disconnected
     status_detail: str = "พร้อม"
     rejoin_count: int = 0
@@ -1207,6 +1208,7 @@ class RobloxMonitor:
         before_pids: Set[int],
         timeout: float = 22.0,
         stop_event: Optional[threading.Event] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
     ) -> Optional[RobloxProcessInfo]:
         """
         Wait for a newly launched REAL Roblox game process after clicking Join/Follow.
@@ -1220,6 +1222,8 @@ class RobloxMonitor:
 
         while time.monotonic() < deadline:
             if stop_event and stop_event.is_set():
+                return None
+            if abort_check and abort_check():
                 return None
 
             raw = self._snapshot_roblox_pids()

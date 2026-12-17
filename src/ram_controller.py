@@ -8,7 +8,7 @@ import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 
 DEFAULT_RAM_DIR = Path(r"D:\Roblox.Account.Manager")
@@ -50,6 +50,7 @@ HWND_NOTOPMOST = ctypes.c_void_p(-2)
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_SHOWWINDOW = 0x0040
+WM_CLOSE = 0x0010
 WM_SETTEXT = 0x000C
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
@@ -432,6 +433,122 @@ class RAMController:
             if "BUTTON" in cls.upper() and txt.strip().lower() == target:
                 return hwnd
         return None
+
+    def _find_button_prefix(self, parent_hwnd: int, prefixes: Tuple[str, ...]) -> Optional[int]:
+        exact = self._find_button(parent_hwnd, prefixes[0])
+        if exact:
+            return exact
+        norm_prefixes = tuple(p.strip().lower() for p in prefixes if p.strip())
+        for hwnd, cls, txt in self._enum_children(parent_hwnd):
+            if "BUTTON" not in cls.upper():
+                continue
+            low = txt.strip().lower()
+            if any(low.startswith(p) for p in norm_prefixes):
+                return hwnd
+        return None
+
+    def dismiss_auth_ticket_dialogs(self) -> List[str]:
+        """
+        Detect and click OK on stacked Roblox Account Manager error popups such as:
+        'ERROR: Invalid Authentication Ticket, re-add the account or try again
+         (Failed to get Authentication Ticket, Roblox has probably signed you out)'.
+        Returns the list of dismissed error texts.
+        """
+        ram_pid = 0
+        main_hwnd = self.find_main_window()
+        if main_hwnd:
+            pid_w = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(main_hwnd, ctypes.byref(pid_w))
+            ram_pid = int(pid_w.value or 0)
+
+        keywords = (
+            "invalid authentication ticket",
+            "failed to get authentication ticket",
+            "re-add the account",
+            "signed you out",
+        )
+        dismissed: List[str] = []
+
+        for _pass in range(6):
+            matches: List[Tuple[int, str, Optional[int]]] = []
+
+            def callback(h: int, _lp: int) -> bool:
+                if not user32.IsWindowVisible(h):
+                    return True
+                cls = self._get_class_name(h)
+                pid_w = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(h, ctypes.byref(pid_w))
+                win_pid = int(pid_w.value or 0)
+
+                if cls != "#32770" and (ram_pid == 0 or win_pid != ram_pid):
+                    return True
+                if main_hwnd and h == main_hwnd:
+                    return True
+                if ram_pid and win_pid != ram_pid and cls != "#32770":
+                    return True
+
+                texts: List[str] = []
+                ok_btn: Optional[int] = None
+                fallback_btn: Optional[int] = None
+                for ch_hwnd, ch_cls, ch_txt in self._enum_children(h):
+                    clean = ch_txt.strip()
+                    if "STATIC" in ch_cls.upper() and clean:
+                        texts.append(clean)
+                    elif "BUTTON" in ch_cls.upper():
+                        if fallback_btn is None:
+                            fallback_btn = ch_hwnd
+                        if clean.lower() in ("ok", "ตกลง", "yes", "close", "ปิด"):
+                            ok_btn = ch_hwnd
+
+                joined = " | ".join(texts).strip()
+                low = joined.lower()
+                if any(k in low for k in keywords):
+                    matches.append((int(h), joined, ok_btn or fallback_btn))
+                return True
+
+            user32.EnumWindows(ENUM_WND_PROC(callback), 0)
+            if not matches:
+                break
+
+            for dlg_hwnd, msg_text, btn_hwnd in matches:
+                dismissed.append(msg_text)
+                if btn_hwnd:
+                    self._click_button_msg(btn_hwnd)
+                else:
+                    user32.PostMessageW(dlg_hwnd, WM_CLOSE, 0, 0)
+            time.sleep(0.10)
+
+        return dismissed
+
+    def open_ram_relogin_prompt(
+        self, username: str = "", click_add_account: bool = True
+    ) -> Tuple[bool, str]:
+        """
+        Clear blocking RAM error dialogs, bring RAM to front, select the expired account,
+        and click 'Add Account' so the user can sign back in immediately.
+        """
+        self.dismiss_auth_ticket_dialogs()
+        main_hwnd = self.find_main_window()
+        if not main_hwnd:
+            raise RAMError("ไม่พบหน้าต่าง Roblox Account Manager")
+
+        self._bring_to_front(main_hwnd)
+        if username.strip():
+            try:
+                self.select_username(username.strip(), click_mode="background")
+            except Exception:
+                pass
+
+        if not click_add_account:
+            return True, "ดึงหน้าต่าง RAM ขึ้นมาแล้ว"
+
+        btn_hwnd = self._find_button_prefix(main_hwnd, ("add account",))
+        if not btn_hwnd:
+            return False, "ดึงหน้าต่าง RAM ขึ้นมาแล้ว (กรุณากดปุ่ม 'Add Account' ด้วยตัวเอง)"
+
+        self._click_button_msg(btn_hwnd)
+        time.sleep(0.15)
+        return True, "ดึง RAM และกด 'Add Account' เพื่อเปิดหน้า Login ใหม่แล้ว"
 
     def _open_target_process(self, hwnd: int) -> Tuple[int, int, bool]:
         """Open target process with VM permissions and detect whether it is 32-bit."""
