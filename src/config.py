@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.15"
+APP_VERSION = "1.0.16"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -115,6 +115,9 @@ class AppConfig:
     # Learned mapping of Roblox Username -> numeric UserID (prevents duplicate launches)
     username_userids: dict = field(default_factory=dict)
 
+    # Recently picked / searched Roblox games [{"name": "...", "place_id": "..."}]
+    saved_games: List[dict] = field(default_factory=list)
+
 
 def load_config() -> AppConfig:
     cfg = AppConfig()
@@ -200,6 +203,18 @@ def load_config() -> AppConfig:
             for v in cleaned.values():
                 uid_counts[v] = uid_counts.get(v, 0) + 1
             cfg.username_userids = {k: v for k, v in cleaned.items() if uid_counts.get(v, 0) == 1}
+        if isinstance(raw.get("saved_games"), list):
+            seen_g = set()
+            valid_games: List[dict] = []
+            for item in raw["saved_games"]:
+                if not isinstance(item, dict):
+                    continue
+                g_name = str(item.get("name") or "").strip()
+                g_pid = sanitize_place_id(str(item.get("place_id") or ""))
+                if g_name and g_pid and g_pid not in seen_g:
+                    seen_g.add(g_pid)
+                    valid_games.append({"name": g_name, "place_id": g_pid})
+            cfg.saved_games = valid_games[:30]
         return cfg
     except Exception:
         cfg.ram_folder = auto_detect_ram_folder()

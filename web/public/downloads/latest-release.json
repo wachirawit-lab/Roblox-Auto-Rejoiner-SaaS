@@ -1,8 +1,8 @@
 {
-  "version": "1.0.15",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.15.exe",
-  "sha256": "e00cdd78c1d969a2b060a183afd679d07c1e84bdaa97c6c231f9df5005cc0224",
-  "changelog": "ตรวจจับหน้าต่าง 'Invalid Authentication Ticket / Roblox signed you out' ของ RAM อัตโนมัติ: ปิดกล่องแจ้งเตือน RAM (รวมกล่องซ้อน) → ดึงหน้าต่าง RAM + เลือกไอดีที่หลุด + กด Add Account เปิดหน้า Login ใหม่ให้อัตโนมัติ พร้อมปุ่มกด Rejoin ต่อทันทีหลัง Login เสร็จ และแจ้งเตือน Telegram",
+  "version": "1.0.16",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.16.exe",
+  "sha256": "86f6f749a743a140ad6ea5349225cba5fd78aa98ec2ba6e16becab5f6515a264",
+  "changelog": "เพิ่มช่อง 'เลือก/ค้นหาเกม' แบบ Dropdown + พิมพ์ค้นหาชื่อเกมจาก Roblox ได้ทันที (พร้อมรายชื่อเกมยอดนิยมและดึง Place ID อัตโนมัติ, รองรับวางลิงก์เกม roblox.com/games/..., และจำเกมที่เคยเลือกไว้)",
   "is_mandatory": false,
-  "published_at": "2026-12-17T07:36:47Z"
+  "published_at": "2026-12-17T07:47:51Z"
 }

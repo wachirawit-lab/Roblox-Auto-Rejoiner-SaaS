@@ -23,6 +23,13 @@ from config import (
 )
 from license_client import LicenseClient, LicenseVerifyResult, ReleaseInfo, is_newer_version
 from ram_controller import AccountItem, RAMController, RAMError, enable_dpi_awareness, resolve_ram_exe
+from roblox_games import (
+    POPULAR_ROBLOX_GAMES,
+    extract_place_id_from_text,
+    fetch_game_name_by_place_id,
+    format_game_choice,
+    search_roblox_games,
+)
 from roblox_monitor import AccountMonitorState, RobloxMonitor
 from telegram_notifier import TelegramNotifier
 
@@ -102,6 +109,10 @@ class RobloxRejoinerApp:
         self._sec_scan_busy = False
         self._idle_sync_busy = False
         self._license_verify_busy = False
+        self._game_dropdown_map: Dict[str, tuple[str, str]] = {}
+        self._game_online_results: List[Dict[str, object]] = []
+        self._game_search_after_id: Optional[str] = None
+        self._game_search_seq = 0
 
         self._setup_window()
         self._build_ui()
@@ -257,7 +268,7 @@ class RobloxRejoinerApp:
 
         def _entry_ctrl_key(event: tk.Event) -> Optional[str]:
             w = event.widget
-            if not isinstance(w, tk.Entry) or str(w.cget("state")) == "disabled":
+            if not isinstance(w, (tk.Entry, ttk.Entry)) or str(w.cget("state")) == "disabled":
                 return None
             # When keyboard is English, Tkinter's built-in Entry bindings already handle Ctrl+V/C/X/A.
             # Only intercept when keyboard layout is non-English (e.g. Thai) to prevent double-paste!
@@ -295,7 +306,7 @@ class RobloxRejoinerApp:
 
         def _entry_context_menu(event: tk.Event) -> None:
             w = event.widget
-            if not isinstance(w, tk.Entry):
+            if not isinstance(w, (tk.Entry, ttk.Entry)):
                 return
             w.focus_set()
             menu = tk.Menu(self.root, tearoff=0)
@@ -737,9 +748,52 @@ class RobloxRejoinerApp:
             bg=BG_CARD,
         ).pack(side="left")
 
-        # Persistent Place ID + Job ID / Private Server Link (auto-filled into RAM so reopening RAM never loses it)
+        # Searchable Game Selector + Place ID + Job ID / Private Server Link
+        game_row = tk.Frame(inner, bg=BG_CARD)
+        game_row.pack(fill="x", pady=(2, 2))
+        tk.Label(
+            game_row,
+            text="เลือก/ค้นหาเกม:",
+            font=("Segoe UI", 8, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(side="left", padx=(0, 6))
+        self.var_game_search = tk.StringVar(value="")
+        self.cmb_game_search = ttk.Combobox(
+            game_row,
+            textvariable=self.var_game_search,
+            state="normal",
+            width=36,
+            font=("Segoe UI", 9),
+        )
+        self.cmb_game_search.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.cmb_game_search.bind("<<ComboboxSelected>>", self._on_game_selected)
+        self.cmb_game_search.bind("<KeyRelease>", self._on_game_search_key)
+        self.cmb_game_search.bind("<Return>", lambda _e: self._search_games_online_now(open_dropdown=True))
+
+        self.btn_search_game = self._make_btn(
+            game_row,
+            "🔍 ค้นหาเกม",
+            lambda: self._search_games_online_now(open_dropdown=True),
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        )
+        self.btn_search_game.pack(side="left")
+
+        self.lbl_game_hint = tk.Label(
+            inner,
+            text="💡 พิมพ์ชื่อเกมเพื่อ Search หรือกดลูกศร ▼ เลือกจากรายการเกมยอดนิยม (เติม Place ID ให้อัตโนมัติ)",
+            font=("Segoe UI", 7),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+        self.lbl_game_hint.pack(anchor="w", pady=(0, 2))
+
         vip_grid = tk.Frame(inner, bg=BG_CARD)
-        vip_grid.pack(fill="x", pady=(2, 4))
+        vip_grid.pack(fill="x", pady=(0, 4))
         vip_grid.grid_columnconfigure(3, weight=1)
 
         tk.Label(vip_grid, text="Place ID:", font=("Segoe UI", 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
@@ -747,7 +801,7 @@ class RobloxRejoinerApp:
         ent_place = tk.Entry(
             vip_grid,
             textvariable=self.var_ram_place_id,
-            width=15,
+            width=16,
             bg=BG_INPUT,
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
@@ -758,7 +812,8 @@ class RobloxRejoinerApp:
             highlightthickness=1,
         )
         ent_place.grid(row=0, column=1, sticky="w", padx=(4, 8), pady=2, ipady=2)
-        ent_place.bind("<FocusOut>", lambda _e: self._on_place_job_changed())
+        ent_place.bind("<FocusOut>", lambda _e: self._on_place_job_changed(resolve_game_name=True))
+        ent_place.bind("<Return>", lambda _e: self._on_place_job_changed(resolve_game_name=True))
 
         tk.Label(vip_grid, text="Job ID / VIP Link:", font=("Segoe UI", 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_ram_job_id = tk.StringVar(value="")
@@ -1307,6 +1362,8 @@ class RobloxRejoinerApp:
         self.var_action.set(self.config.action)
         self.var_main_account.set(self.config.main_account_username)
         self.var_ram_place_id.set(self.config.ram_place_id)
+        self._refresh_game_dropdown()
+        self._sync_game_display_from_place_id(self.config.ram_place_id, resolve_remote=bool(self.config.ram_place_id))
         self.var_ram_job_id.set(self.config.ram_job_id)
         self.var_click_mode.set(self.config.click_mode)
         self.var_delay_accounts.set(str(self.config.delay_between_accounts))
@@ -1421,6 +1478,7 @@ class RobloxRejoinerApp:
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
             username_userids=dict(self.config.username_userids),
+            saved_games=list(self.config.saved_games),
         )
 
     def _save_current_config(self) -> None:
@@ -1438,13 +1496,266 @@ class RobloxRejoinerApp:
 
     @staticmethod
     def _sanitize_place_id(raw: str) -> str:
-        return sanitize_place_id(raw)
+        extracted = extract_place_id_from_text(raw)
+        return sanitize_place_id(extracted)
 
-    def _on_place_job_changed(self) -> None:
+    def _remember_saved_game(self, name: str, place_id: str) -> None:
+        clean_pid = self._sanitize_place_id(place_id)
+        clean_name = " ".join((name or "").split()).strip()
+        if not clean_pid or not clean_name:
+            return
+        rest = [g for g in self.config.saved_games if g.get("place_id") != clean_pid]
+        self.config.saved_games = [{"name": clean_name, "place_id": clean_pid}, *rest][:30]
+        save_config(self.config)
+
+    def _all_known_games(self) -> List[Dict[str, object]]:
+        merged: List[Dict[str, object]] = []
+        seen = set()
+        for source in (self._game_online_results, self.config.saved_games, POPULAR_ROBLOX_GAMES):
+            for item in source:
+                pid = str(item.get("place_id") or "").strip()
+                name = str(item.get("name") or "").strip()
+                if not pid or not name or pid in seen:
+                    continue
+                seen.add(pid)
+                merged.append(
+                    {
+                        "name": name,
+                        "place_id": pid,
+                        "player_count": int(item.get("player_count") or 0),
+                    }
+                )
+        return merged
+
+    def _refresh_game_dropdown(self, filter_query: str = "") -> List[str]:
+        q = (filter_query or "").strip().lower()
+        catalog = self._all_known_games()
+        values: List[str] = []
+        mapping: Dict[str, tuple[str, str]] = {}
+        for item in catalog:
+            name = str(item["name"])
+            pid = str(item["place_id"])
+            pcount = int(item.get("player_count") or 0)
+            label = format_game_choice(name, pid, pcount if pcount > 0 else None)
+            if not q or q in name.lower() or q in pid or q in label.lower():
+                values.append(label)
+                mapping[label] = (name, pid)
+
+        self._game_dropdown_map.update(mapping)
+        self.cmb_game_search["values"] = values
+        return values
+
+    def _sync_game_display_from_place_id(self, place_id: str, resolve_remote: bool = False) -> None:
+        clean_pid = self._sanitize_place_id(place_id)
+        if not clean_pid:
+            return
+        for item in self._all_known_games():
+            if str(item["place_id"]) == clean_pid:
+                label = format_game_choice(str(item["name"]), clean_pid)
+                self._game_dropdown_map[label] = (str(item["name"]), clean_pid)
+                self.var_game_search.set(label)
+                return
+
+        if not resolve_remote:
+            return
+
+        def _worker() -> None:
+            try:
+                name = fetch_game_name_by_place_id(clean_pid)
+            except Exception:
+                name = None
+            if not name:
+                return
+
+            def _apply() -> None:
+                if self._sanitize_place_id(self.var_ram_place_id.get()) != clean_pid:
+                    return
+                self._remember_saved_game(name, clean_pid)
+                self._refresh_game_dropdown()
+                label = format_game_choice(name, clean_pid)
+                self._game_dropdown_map[label] = (name, clean_pid)
+                self.var_game_search.set(label)
+
+            self.root.after(0, _apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_game_selected(self, _event: Optional[tk.Event] = None) -> None:
+        if self._game_search_after_id:
+            try:
+                self.root.after_cancel(self._game_search_after_id)
+            except Exception:
+                pass
+            self._game_search_after_id = None
+
+        selected = self.var_game_search.get().strip()
+        info = self._game_dropdown_map.get(selected)
+        if info:
+            name, pid = info
+        else:
+            pid = self._sanitize_place_id(selected)
+            name = selected.split("  |  ", 1)[0].strip() if "  |  " in selected else f"Place {pid}"
+
+        if not pid:
+            return
+        self.var_ram_place_id.set(pid)
+        self._remember_saved_game(name, pid)
+        self._refresh_game_dropdown()
+        clean_label = format_game_choice(name, pid)
+        self._game_dropdown_map[clean_label] = (name, pid)
+        self.var_game_search.set(clean_label)
+        self.lbl_game_hint.configure(
+            text=f"✅ เลือกเกม '{name}' (Place ID: {pid}) แล้ว",
+            fg=ACCENT_GREEN_HOVER,
+        )
+        self._on_place_job_changed(resolve_game_name=False)
+
+    def _on_game_search_key(self, event: Optional[tk.Event] = None) -> None:
+        if event is not None and getattr(event, "keysym", "") in ("Up", "Down", "Left", "Right", "Return", "Escape", "Tab"):
+            return
+
+        txt = self.var_game_search.get().strip()
+        if txt in self._game_dropdown_map:
+            return
+
+        # If user pasted a full Roblox game URL directly into the search box
+        if "roblox.com/games/" in txt.lower():
+            pid = extract_place_id_from_text(txt)
+            if pid:
+                self.var_ram_place_id.set(pid)
+                self._sync_game_display_from_place_id(pid, resolve_remote=True)
+                self._on_place_job_changed(resolve_game_name=False)
+                return
+
+        local_matches = self._refresh_game_dropdown(txt)
+        if not txt:
+            self.lbl_game_hint.configure(
+                text="💡 พิมพ์ชื่อเกมเพื่อ Search หรือกดลูกศร ▼ เลือกจากรายการเกมยอดนิยม (เติม Place ID ให้อัตโนมัติ)",
+                fg=FG_MUTED,
+            )
+        elif local_matches:
+            self.lbl_game_hint.configure(
+                text=f"พบในรายการ {len(local_matches)} เกม (กด ▼ เพื่อเลือก หรือรอค้นหาออนไลน์จาก Roblox...)",
+                fg="#7DD3FC",
+            )
+        else:
+            self.lbl_game_hint.configure(
+                text=f"กำลังค้นหา '{txt}' บน Roblox...",
+                fg=ACCENT_AMBER,
+            )
+
+        if self._game_search_after_id:
+            try:
+                self.root.after_cancel(self._game_search_after_id)
+            except Exception:
+                pass
+            self._game_search_after_id = None
+
+        if len(txt) >= 2 and not txt.isdigit():
+            self._game_search_after_id = self.root.after(
+                450, lambda q=txt: self._search_games_online_now(query_override=q, open_dropdown=False)
+            )
+
+    def _search_games_online_now(self, query_override: Optional[str] = None, open_dropdown: bool = False) -> None:
+        if self._game_search_after_id:
+            try:
+                self.root.after_cancel(self._game_search_after_id)
+            except Exception:
+                pass
+            self._game_search_after_id = None
+
+        raw_txt = (query_override if query_override is not None else self.var_game_search.get()).strip()
+        if raw_txt in self._game_dropdown_map:
+            raw_txt = self._game_dropdown_map[raw_txt][0]
+        elif "  |  " in raw_txt:
+            raw_txt = raw_txt.split("  |  ", 1)[0].strip()
+
+        if raw_txt.isdigit() and len(raw_txt) >= 4:
+            self.var_ram_place_id.set(raw_txt)
+            self._sync_game_display_from_place_id(raw_txt, resolve_remote=True)
+            self._on_place_job_changed(resolve_game_name=False)
+            return
+
+        if len(raw_txt) < 2:
+            self._refresh_game_dropdown(raw_txt)
+            if open_dropdown:
+                try:
+                    self.cmb_game_search.focus_set()
+                    self.cmb_game_search.event_generate("<Down>")
+                except Exception:
+                    pass
+            return
+
+        self._game_search_seq += 1
+        seq = self._game_search_seq
+        self.lbl_game_hint.configure(text=f"🔎 กำลังค้นหาเกม '{raw_txt}' จาก Roblox...", fg=ACCENT_AMBER)
+
+        def _worker() -> None:
+            try:
+                found = search_roblox_games(raw_txt, limit=18)
+                err_msg = ""
+            except Exception as exc:
+                found = []
+                err_msg = str(exc)
+
+            def _apply() -> None:
+                if seq != self._game_search_seq:
+                    return
+                if err_msg:
+                    local_vals = self._refresh_game_dropdown(raw_txt)
+                    self.lbl_game_hint.configure(
+                        text=f"ค้นหาออนไลน์ไม่สำเร็จ (แสดงผลในเครื่อง {len(local_vals)} เกม): {err_msg[:60]}",
+                        fg=ACCENT_AMBER,
+                    )
+                else:
+                    self._game_online_results = found
+                    vals: List[str] = []
+                    for item in found:
+                        lbl = format_game_choice(
+                            str(item["name"]), str(item["place_id"]), int(item.get("player_count") or 0)
+                        )
+                        self._game_dropdown_map[lbl] = (str(item["name"]), str(item["place_id"]))
+                        vals.append(lbl)
+                    # Append matching local entries not already in live results
+                    seen_p = {str(x["place_id"]) for x in found}
+                    for item in self._all_known_games():
+                        if str(item["place_id"]) in seen_p:
+                            continue
+                        if raw_txt.lower() in str(item["name"]).lower() or raw_txt in str(item["place_id"]):
+                            lbl = format_game_choice(str(item["name"]), str(item["place_id"]))
+                            self._game_dropdown_map[lbl] = (str(item["name"]), str(item["place_id"]))
+                            vals.append(lbl)
+
+                    if vals:
+                        self.cmb_game_search["values"] = vals
+                        self.lbl_game_hint.configure(
+                            text=f"🎮 พบ {len(vals)} เกมสำหรับ '{raw_txt}' — กดเลือกจากรายการด้านบนได้เลย",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                        if open_dropdown:
+                            try:
+                                self.cmb_game_search.focus_set()
+                                self.cmb_game_search.event_generate("<Down>")
+                            except Exception:
+                                pass
+                    else:
+                        self._refresh_game_dropdown("")
+                        self.lbl_game_hint.configure(
+                            text=f"ไม่พบเกม '{raw_txt}' — ลองพิมพ์คำค้นอื่น หรือกรอก Place ID ตรงๆ ได้เลย",
+                            fg=ACCENT_AMBER,
+                        )
+
+            self.root.after(0, _apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_place_job_changed(self, resolve_game_name: bool = False) -> None:
         raw_p = self.var_ram_place_id.get().strip()
         p_id = self._sanitize_place_id(raw_p)
         if p_id != raw_p and p_id:
             self.var_ram_place_id.set(p_id)
+        if resolve_game_name and p_id:
+            self._sync_game_display_from_place_id(p_id, resolve_remote=True)
         self._save_current_config()
         j_id = self.var_ram_job_id.get().strip()
         main_u = self.var_main_account.get().strip()
