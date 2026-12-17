@@ -6841,6 +6841,13 @@ class RobloxRejoinerApp:
         if close_own_old:
             self._close_old_for_account(username, cfg)
 
+        restored_ver = self.monitor.sync_roblox_registry_to_running_version()
+        if restored_ver:
+            self.log(
+                f"🛡 ตรวจพบ Roblox แอบสลับ Channel เบื้องหลัง — ล็อก Registry กลับเป็น {restored_ver} ให้ตรงกับจอที่เปิดอยู่แล้ว (กันตัวติดตั้งปิดทุกจอ)",
+                "warn",
+            )
+
         self._check_ram_error_dialogs()
         before_pids = self.monitor.get_all_roblox_pids()
         launch_wall_ts = time.time()

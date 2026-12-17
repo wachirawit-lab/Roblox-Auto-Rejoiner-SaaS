@@ -2793,6 +2793,80 @@ class RobloxMonitor:
 
         return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"
 
+    @staticmethod
+    def _get_process_exe_path(pid: int) -> Optional[Path]:
+        """Return full executable path for a running PID via QueryFullProcessImageNameW."""
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not hproc:
+            return None
+        try:
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.LPWSTR,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                p = Path(buf.value)
+                if p.is_file():
+                    return p
+            return None
+        except Exception:
+            return None
+        finally:
+            kernel32.CloseHandle(hproc)
+
+    def sync_roblox_registry_to_running_version(self) -> Optional[str]:
+        """
+        Prevent Roblox's background A/B channel updater (e.g. -channel zallocationratezero)
+        from hijacking HKCU roblox-player: to another Versions folder while game windows are
+        already open — which would cause the next launch to invoke RobloxPlayerInstaller and
+        kill all running RobloxPlayerBeta.exe processes!
+        Returns the restored version folder name if a mismatch was repaired, else None.
+        """
+        procs = self.list_game_processes(refresh_metadata=False, include_tray=False)
+        if not procs:
+            return None
+        exe_counts: Dict[str, int] = {}
+        exe_by_key: Dict[str, Path] = {}
+        for p in procs:
+            exe_p = self._get_process_exe_path(p.pid)
+            if exe_p and exe_p.name.lower() == "robloxplayerbeta.exe":
+                key = str(exe_p).lower()
+                exe_counts[key] = exe_counts.get(key, 0) + 1
+                exe_by_key[key] = exe_p
+        if not exe_counts:
+            return None
+        best_key = max(exe_counts.items(), key=lambda kv: kv[1])[0]
+        active_exe = exe_by_key[best_key]
+
+        # Inspect current HKCU roblox-player command
+        cur_cmd = ""
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\shell\open\command") as k:
+                val, _ = winreg.QueryValueEx(k, None)
+                cur_cmd = str(val or "").strip()
+        except OSError:
+            pass
+
+        if str(active_exe).lower() in cur_cmd.lower():
+            return None
+
+        try:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player") as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "URL: Roblox Protocol")
+                winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\DefaultIcon") as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, f'"{active_exe}",0')
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\shell\open\command") as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, f'"{active_exe}" %1')
+            return active_exe.parent.name
+        except OSError:
+            return None
+
     def is_roblox_installer_running(self) -> bool:
         """Return True if RobloxPlayerInstaller / Launcher is currently updating or handing off a launch."""
         try:
