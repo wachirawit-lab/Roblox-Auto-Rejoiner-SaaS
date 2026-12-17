@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -2897,17 +2898,22 @@ class RobloxMonitor:
         time.sleep(hold_sec)
         user32.PostMessageW(hwnd, WM_KEYUP, vk_code, lparam_up)
 
-    def send_anti_afk_to_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
-        """Send a gentle Spacebar tap via PostMessageW to every active Roblox window (non-intrusive)."""
+    def send_anti_afk_to_windows(self, exclude_pids: Optional[Set[int]] = None, human_jitter: bool = True) -> int:
+        """Send a gentle key tap via PostMessageW to every active Roblox window (with optional human-like jitter)."""
         exclude = exclude_pids or set()
         procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
         sent = 0
+        afk_vks = (0x20, 0x20, 0x57, 0x41, 0x53, 0x44)  # Space (weighted), W, A, S, D
         for proc in procs:
             if proc.pid in exclude or not proc.hwnd:
                 continue
             try:
-                self._post_key_tap(proc.hwnd, 0x20, hold_sec=0.07)
+                vk = random.choice(afk_vks) if human_jitter else 0x20
+                hold = random.uniform(0.05, 0.13) if human_jitter else 0.07
+                self._post_key_tap(proc.hwnd, vk, hold_sec=hold)
                 sent += 1
+                if human_jitter and sent < len(procs):
+                    time.sleep(random.uniform(0.15, 0.45))
             except Exception:
                 pass
         return sent
@@ -2944,6 +2950,7 @@ class RobloxMonitor:
         points: List[dict],
         exclude_pids: Optional[Set[int]] = None,
         click_mode: str = "background",
+        human_jitter: bool = True,
     ) -> int:
         """Execute configured click/key macro points across all active Roblox windows."""
         if not points:
@@ -2989,8 +2996,10 @@ class RobloxMonitor:
                     else:
                         rx = max(0.0, min(1.0, float(pt.get("rx", 0.5))))
                         ry = max(0.0, min(1.0, float(pt.get("ry", 0.5))))
-                        cx = int(rx * cw)
-                        cy = int(ry * ch)
+                        jx = random.randint(-4, 4) if human_jitter else 0
+                        jy = random.randint(-4, 4) if human_jitter else 0
+                        cx = max(1, min(cw - 1, int(rx * cw) + jx))
+                        cy = max(1, min(ch - 1, int(ry * ch) + jy))
                         if click_mode == "real_click" and is_onscreen:
                             tl = wintypes.POINT(0, 0)
                             user32.ClientToScreen(hwnd, ctypes.byref(tl))
@@ -3010,7 +3019,10 @@ class RobloxMonitor:
                             time.sleep(0.04)
                             user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lparam)
                             did_any = True
-                    time.sleep(delay_s)
+                    if human_jitter:
+                        time.sleep(delay_s * random.uniform(0.8, 1.25))
+                    else:
+                        time.sleep(delay_s)
                 if did_any:
                     executed_windows += 1
         finally:

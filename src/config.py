@@ -7,11 +7,11 @@ import os
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -98,7 +98,7 @@ class AppConfig:
     ram_place_id: str = ""                # Optional Place ID auto-filled into RAM
     ram_job_id: str = ""                  # Optional Job ID / Private Server Link auto-filled into RAM
     click_mode: str = "real_click"        # "real_click" or "background"
-    delay_between_accounts: float = 15.0  # seconds between accounts
+    delay_between_accounts: float = 20.0  # seconds between accounts
     select_to_click_delay: float = 0.5   # seconds between clicking username and clicking button
     pid_wait_timeout: float = 60.0       # seconds to wait for PID / Security / game load before reopening
     loop_minutes: int = 30
@@ -133,12 +133,14 @@ class AppConfig:
     telegram_chat_id: str = ""
 
     # Anti-AFK & Macro / Auto-Click settings
+    safe_anti_ban_mode: bool = True
     anti_afk_enabled: bool = False
     anti_afk_interval_sec: int = 600
     macro_enabled: bool = False
     macro_interval_sec: int = 30
     macro_click_mode: str = "background"  # "background" or "real_click"
     macro_points: List[dict] = field(default_factory=list)
+    banned_usernames: Dict[str, str] = field(default_factory=dict)
 
     # SaaS License / Auto-Updater
     license_key: str = ""
@@ -231,6 +233,12 @@ def load_config() -> AppConfig:
             cfg.telegram_bot_token = raw["telegram_bot_token"].strip()
         if isinstance(raw.get("telegram_chat_id"), str):
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
+        if isinstance(raw.get("safe_anti_ban_mode"), bool):
+            cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
+        if isinstance(raw.get("banned_usernames"), dict):
+            cfg.banned_usernames = {
+                str(k): str(v)[:120] for k, v in raw["banned_usernames"].items() if k
+            }
         if isinstance(raw.get("anti_afk_enabled"), bool):
             cfg.anti_afk_enabled = raw["anti_afk_enabled"]
         if isinstance(raw.get("anti_afk_interval_sec"), (int, float)):

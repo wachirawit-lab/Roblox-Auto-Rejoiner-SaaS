@@ -1,8 +1,8 @@
 {
-  "version": "1.3.0",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.0.exe",
-  "sha256": "63ab31bc0ce6874985e487c66910c6d873efa5d8598f0acb4191bc7d7f877540",
-  "changelog": "1) ตรวจจับ Registry roblox-player: โดยตรงและซ่อม Registry ให้อัตโนมัติหากพบ RobloxPlayerBeta.exe อยู่แล้วบนเครื่อง 2) ตรวจจับและปิด Error ของ RAM (Failed to launch Roblox / Application not found) อัตโนมัติ พร้อมหยุดลูปและเสนอเปิดตัวติดตั้ง Roblox Player ให้ทันที",
+  "version": "1.3.1",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.1.exe",
+  "sha256": "136c401003fcd705fdabfb2cb633ecd407555f134fd5145dc0a1a0c52923eabf",
+  "changelog": "1) เพิ่ม โหมดปลอดภัยกันแบน (เปิดอัตโนมัติ): สุ่มเวลา ±20% ทั้งการเปิดไอดี, Anti-AFK, Macro และรอบตรวจ Watchdog พร้อมสุ่มปุ่ม Anti-AFK (Space/W/A/S/D) และสุ่มพิกัดคลิก Macro ±4 px 2) ไม่ Rejoin ทีละหลายไอดี: หน่วงคิว Rejoin ทีละ 1 ไอดีตามระยะเวลาสุ่มและเพิ่มคูลดาวน์รายไอดี 45 วินาที 3) ไอดีที่โดนแบนจะเอาเครื่องหมายติ๊กเลือกออกอัตโนมัติและจำสถานะโดนแบนไว้ จนกว่าจะถูกติ๊กเลือกใหม่และเข้าเกมได้สำเร็จ",
   "is_mandatory": false,
-  "published_at": "2026-12-17T15:19:46Z"
+  "published_at": "2026-12-17T15:35:09Z"
 }

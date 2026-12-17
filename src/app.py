@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import random
 import threading
 import time
 import tkinter as tk
@@ -154,6 +155,9 @@ class RobloxRejoinerApp:
         self._game_search_seq = 0
         self._last_anti_afk_at = time.monotonic()
         self._last_macro_at = time.monotonic()
+        self._next_anti_afk_delay = 600.0
+        self._next_macro_delay = 30.0
+        self._last_global_rejoin_at = 0.0
         self._anti_afk_macro_busy = False
 
         self._setup_window()
@@ -1333,11 +1337,19 @@ class RobloxRejoinerApp:
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
         tk.Label(
             inner,
-            text="7. Anti-AFK & Macro / Auto-Click (เลือกเปิด-ปิด & ตั้งเวลาแยกได้)",
+            text="7. โหมดปลอดภัย, Anti-AFK & Macro / Auto-Click",
             font=("Segoe UI", 9, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
+
+        self.var_safe_anti_ban = tk.BooleanVar(value=True)
+        self._make_check(
+            inner,
+            "🛡 โหมดปลอดภัยกันแบน (สุ่มเวลา ±20% + ไม่ Rejoin ทีละหลายไอดี + คูลดาวน์)",
+            self.var_safe_anti_ban,
+            command=self._save_current_config,
+        ).pack(anchor="w", pady=(3, 2))
 
         afk_row = tk.Frame(inner, bg=BG_CARD)
         afk_row.pack(fill="x", pady=(3, 2))
@@ -1712,6 +1724,7 @@ class RobloxRejoinerApp:
         self.var_tg_mode.set(self.config.telegram_notify_mode)
         self.var_tg_token.set(self.config.telegram_bot_token)
         self.var_tg_chat_id.set(self.config.telegram_chat_id)
+        self.var_safe_anti_ban.set(self.config.safe_anti_ban_mode)
         self.var_anti_afk_enabled.set(self.config.anti_afk_enabled)
         self.var_anti_afk_sec.set(str(int(self.config.anti_afk_interval_sec)))
         self.var_macro_enabled.set(self.config.macro_enabled)
@@ -1813,12 +1826,14 @@ class RobloxRejoinerApp:
             telegram_notify_mode=self.var_tg_mode.get(),
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
+            safe_anti_ban_mode=self.var_safe_anti_ban.get(),
             anti_afk_enabled=self.var_anti_afk_enabled.get(),
             anti_afk_interval_sec=afk_sec,
             macro_enabled=self.var_macro_enabled.get(),
             macro_interval_sec=macro_sec,
             macro_click_mode=self.config.macro_click_mode,
             macro_points=list(self.config.macro_points),
+            banned_usernames=dict(self.config.banned_usernames),
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
             username_userids=dict(self.config.username_userids),
@@ -2777,11 +2792,20 @@ class RobloxRejoinerApp:
 
         threading.Thread(target=_w, daemon=True).start()
 
+    @staticmethod
+    def _jittered_seconds(base_sec: float, pct: float = 0.20, enabled: bool = True) -> float:
+        if not enabled or base_sec <= 0:
+            return max(0.0, base_sec)
+        low = max(1.0, base_sec * (1.0 - pct))
+        high = max(low, base_sec * (1.0 + pct))
+        return random.uniform(low, high)
+
     def _schedule_anti_afk_and_macro(self) -> None:
-        """Background timer that runs Anti-AFK and Macro at each user-configured interval."""
+        """Background timer that runs Anti-AFK and Macro at each user-configured interval (with human jitter)."""
         try:
             afk_on = self.var_anti_afk_enabled.get()
             mac_on = self.var_macro_enabled.get() and bool(self.config.macro_points)
+            safe_mode = self.var_safe_anti_ban.get()
             if (afk_on or mac_on) and not self._anti_afk_macro_busy:
                 now = time.monotonic()
                 try:
@@ -2793,8 +2817,16 @@ class RobloxRejoinerApp:
                 except ValueError:
                     mac_iv = 30
 
-                do_afk = afk_on and (now - self._last_anti_afk_at >= afk_iv)
-                do_mac = mac_on and (now - self._last_macro_at >= mac_iv)
+                if not safe_mode:
+                    self._next_anti_afk_delay = float(afk_iv)
+                    self._next_macro_delay = float(mac_iv)
+                elif self._next_anti_afk_delay <= 0:
+                    self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), 0.20, True)
+                elif self._next_macro_delay <= 0:
+                    self._next_macro_delay = self._jittered_seconds(float(mac_iv), 0.15, True)
+
+                do_afk = afk_on and (now - self._last_anti_afk_at >= self._next_anti_afk_delay)
+                do_mac = mac_on and (now - self._last_macro_at >= self._next_macro_delay)
                 if do_afk or do_mac:
                     self._anti_afk_macro_busy = True
                     pts_copy = list(self.config.macro_points)
@@ -2805,16 +2837,24 @@ class RobloxRejoinerApp:
                             skip = self._get_security_protected_pids()
                             if do_afk:
                                 self._last_anti_afk_at = time.monotonic()
-                                n_afk = self.monitor.send_anti_afk_to_windows(exclude_pids=skip)
+                                self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), 0.20, safe_mode)
+                                n_afk = self.monitor.send_anti_afk_to_windows(exclude_pids=skip, human_jitter=safe_mode)
                                 if n_afk > 0:
-                                    self.log(f"🕹 Anti-AFK อัตโนมัติ ({afk_iv} วิ): ส่งเข้า {n_afk} จอ", "info")
+                                    self.log(
+                                        f"🕹 Anti-AFK อัตโนมัติ (รอบถัดไป ~{int(self._next_anti_afk_delay)} วิ): ส่งเข้า {n_afk} จอ",
+                                        "info",
+                                    )
                             if do_mac:
                                 self._last_macro_at = time.monotonic()
+                                self._next_macro_delay = self._jittered_seconds(float(mac_iv), 0.15, safe_mode)
                                 n_mac = self.monitor.run_macro_points_on_windows(
-                                    pts_copy, exclude_pids=skip, click_mode=cmode
+                                    pts_copy, exclude_pids=skip, click_mode=cmode, human_jitter=safe_mode
                                 )
                                 if n_mac > 0:
-                                    self.log(f"🎯 Macro อัตโนมัติ ({mac_iv} วิ): ทำงาน {len(pts_copy)} จุดใน {n_mac} จอ", "info")
+                                    self.log(
+                                        f"🎯 Macro อัตโนมัติ (รอบถัดไป ~{int(self._next_macro_delay)} วิ): ทำงาน {len(pts_copy)} จุดใน {n_mac} จอ",
+                                        "info",
+                                    )
                         finally:
                             self._anti_afk_macro_busy = False
 
@@ -3841,7 +3881,23 @@ class RobloxRejoinerApp:
         _check_latest()
 
     def _is_account_banned_for_session(self, username: str) -> bool:
-        return bool(username and username in self._session_banned_accounts)
+        return bool(
+            username
+            and (username in self._session_banned_accounts or username in self.config.banned_usernames)
+        )
+
+    def _clear_account_banned(self, username: str) -> None:
+        """Clear persistent & session ban status once the user re-checks and successfully enters the game."""
+        if not username:
+            return
+        self._session_banned_accounts.pop(username, None)
+        st = self.tracked_states.get(username)
+        if st:
+            st.banned_in_session = False
+        if username in self.config.banned_usernames:
+            self.config.banned_usernames.pop(username, None)
+            save_config(self.config)
+            self.log(f"🔓 [{username}] เข้าเกมได้สำเร็จ — ปลดสถานะโดนแบนเรียบร้อย", "success")
 
     def _mark_account_banned_for_session(
         self, username: str, reason: str = "", notify: bool = True
@@ -3853,8 +3909,21 @@ class RobloxRejoinerApp:
                 "error",
             )
             return
-        already_marked = username in self._session_banned_accounts
+        already_marked = self._is_account_banned_for_session(username)
         self._session_banned_accounts[username] = clean_reason
+        self.config.banned_usernames[username] = clean_reason
+        if username in self.config.selected_usernames:
+            self.config.selected_usernames = [u for u in self.config.selected_usernames if u != username]
+        save_config(self.config)
+
+        def _uncheck_ui() -> None:
+            var = self.account_vars.get(username)
+            if var is not None and var.get():
+                var.set(False)
+            self._update_selected_counter()
+
+        self.root.after(0, _uncheck_ui)
+
         st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
         if st.pid and self.monitor.is_pid_alive(st.pid):
             try:
@@ -3868,17 +3937,17 @@ class RobloxRejoinerApp:
         st.auth_expired = False
         st.banned_in_session = True
         st.status = "banned"
-        st.status_detail = "⛔ โดนแบน (ข้ามจนเปิดใหม่)"
+        st.status_detail = "⛔ โดนแบน (เอาติ๊กออก — ติ๊กเลือกใหม่เพื่อลองเข้า)"
         self._update_account_badge(username, "banned", st.status_detail)
         if not already_marked:
             self.log(
-                f"⛔ [{username}] ตรวจพบบัญชีโดนแบน ({clean_reason}) — ข้ามการ Login/เปิดจออัตโนมัติ จนกว่าจะปิดเปิดโปรแกรมใหม่",
+                f"⛔ [{username}] ตรวจพบบัญชีโดนแบน ({clean_reason}) — เอาเครื่องหมายติ๊กออกและติดสถานะโดนแบน จนกว่าจะติ๊กเลือกใหม่และเข้าเกมได้",
                 "error",
             )
             if notify:
                 self.telegram.notify(
                     "⛔",
-                    "พบบัญชีโดนแบน — ข้ามอัตโนมัติจนกว่าจะเปิดโปรแกรมใหม่",
+                    "พบบัญชีโดนแบน — เอาติ๊กออกและข้ามอัตโนมัติ",
                     clean_reason,
                     username=username,
                     category="error",
@@ -6002,6 +6071,9 @@ class RobloxRejoinerApp:
             return
 
         for idx, acc in enumerate(self.accounts):
+            is_persist_banned = acc.username in self.config.banned_usernames
+            if is_persist_banned and acc.username in self.account_vars:
+                self.account_vars[acc.username].set(False)
             row_bg = "#1D2027" if idx % 2 == 0 else "#181A1F"
             row = tk.Frame(self.acc_list_frame, bg=row_bg)
             row.pack(fill="x", padx=4, pady=2)
@@ -6010,10 +6082,27 @@ class RobloxRejoinerApp:
             left_col.pack(side="left", fill="x", expand=True, padx=(6, 4), pady=4)
 
             label_text = acc.username if not acc.alias else f"{acc.username} ({acc.alias})"
+
+            def _on_acc_chk_click(u: str = acc.username) -> None:
+                v = self.account_vars.get(u)
+                if v is not None and v.get() and self._is_account_banned_for_session(u):
+                    # Temporarily allow re-testing this account; permanent ban clears only after entering game
+                    self._session_banned_accounts.pop(u, None)
+                    self.config.banned_usernames.pop(u, None)
+                    st_u = self.tracked_states.get(u)
+                    if st_u:
+                        st_u.banned_in_session = False
+                        st_u.status = "idle"
+                        st_u.status_detail = "รอทดสอบเข้าเกม (เคยโดนแบน)"
+                    self._update_account_badge(u, "idle", "รอทดสอบเข้าเกม (เคยโดนแบน)")
+                    self.log(f"🔄 [{u}] ติ๊กเลือกใหม่แล้ว — พร้อมให้ลองเข้าเกม (หากเข้าไม่ได้จะติดสถานะโดนแบนอีก)", "info")
+                self._on_selection_changed()
+
             chk = tk.Checkbutton(
                 left_col,
                 text=label_text,
                 variable=self.account_vars[acc.username],
+                command=_on_acc_chk_click,
                 bg=row_bg,
                 fg=FG_TEXT,
                 activebackground=row_bg,
@@ -6027,6 +6116,10 @@ class RobloxRejoinerApp:
             chk.pack(anchor="w")
 
             st = self.tracked_states.get(acc.username) or AccountMonitorState(username=acc.username)
+            if is_persist_banned:
+                st.banned_in_session = True
+                st.status = "banned"
+                st.status_detail = "⛔ โดนแบน (เอาติ๊กออก — ติ๊กเลือกใหม่เพื่อลองเข้า)"
             lbl_st = tk.Label(
                 left_col,
                 text=f"● {st.status_detail}",
@@ -7423,6 +7516,7 @@ class RobloxRejoinerApp:
                                 break
                             # After passing Security, check again if entered game or needs a moment
                             if self.monitor.poll_verification_state(state) == "online":
+                                self._clear_account_banned(username)
                                 self._update_account_badge(username, "online", f"ออนไลน์ (PID {state.pid})")
                                 self.log(f"✅ [{username}] เข้าเกมสำเร็จแล้ว (PID {state.pid})", "success")
                                 if cfg.auto_mute_audio and state.pid:
@@ -7555,10 +7649,11 @@ class RobloxRejoinerApp:
                 )
                 self.stop_event.wait(3.5)
 
-            # Phase B: Wait any remaining delay_between_accounts before launching the next account
+            # Phase B: Wait any remaining delay_between_accounts (with human jitter if safe mode) before launching the next account
             if idx < total and cfg.delay_between_accounts > 0:
+                target_delay = self._jittered_seconds(cfg.delay_between_accounts, 0.20, cfg.safe_anti_ban_mode)
                 elapsed = time.monotonic() - t_start
-                rem_total = cfg.delay_between_accounts - elapsed
+                rem_total = target_delay - elapsed
                 if rem_total > 0:
                     end_wait = time.monotonic() + rem_total
                     while not self.stop_event.is_set():
@@ -7912,9 +8007,23 @@ class RobloxRejoinerApp:
                     self.stop_event.set()
                     break
 
-                # Cooldown guard (avoid rapid spam if internet/Roblox is down)
-                if time.monotonic() - st.last_rejoin_at < 15.0:
+                # Cooldown guard (avoid rapid spam if internet/Roblox is down; stricter in safe mode)
+                per_acc_cd = 45.0 if cfg.safe_anti_ban_mode else 15.0
+                if time.monotonic() - st.last_rejoin_at < per_acc_cd:
                     continue
+
+                # Sequential single-account rejoin guard: never fire multiple rejoins at once
+                if cfg.safe_anti_ban_mode and self._last_global_rejoin_at > 0:
+                    global_gap = self._jittered_seconds(max(12.0, cfg.delay_between_accounts), 0.20, True)
+                    since_last = time.monotonic() - self._last_global_rejoin_at
+                    if since_last < global_gap:
+                        wait_rem = global_gap - since_last
+                        self.log(
+                            f"🛡 [{username}] หลุด — หน่วงคิว Rejoin ทีละ 1 ไอดีอีก {wait_rem:.1f} วิ (กันตรวจจับเป็นบอท)",
+                            "info",
+                        )
+                        if self.stop_event.wait(wait_rem):
+                            break
 
                 self.log(f"⚠ [{username}] ตรวจพบอาการหลุด: {reason}", "error")
                 self.telegram.notify(
@@ -7981,6 +8090,7 @@ class RobloxRejoinerApp:
                                 rj_deadline = time.monotonic() + 25.0
                                 continue
                             if poll == "online":
+                                self._clear_account_banned(username)
                                 self._update_account_badge(username, "online", f"ออนไลน์ (PID {st.pid})")
                                 rejoin_succeeded = True
                                 break
@@ -8014,9 +8124,11 @@ class RobloxRejoinerApp:
                         break
                     if not rejoin_succeeded:
                         st.last_rejoin_at = time.monotonic()
+                        self._last_global_rejoin_at = time.monotonic()
                         continue
                     st.rejoin_count += 1
                     total_rejoins += 1
+                    self._last_global_rejoin_at = time.monotonic()
                     self.log(
                         f"✅ [{username}] Auto-Rejoin สำเร็จ! (ไอดีนี้ Rejoin แล้ว {st.rejoin_count} ครั้ง)",
                         "success",
@@ -8071,12 +8183,13 @@ class RobloxRejoinerApp:
             verify_note = f" | รอยืนยัน Security: {verify_count}" if verify_count else ""
             if cfg.auto_mute_audio:
                 self.monitor.set_all_roblox_mute(True)
+            wait_iv = self._jittered_seconds(cfg.watchdog_check_interval, 0.12, cfg.safe_anti_ban_mode)
             self._set_run_banner(
                 f"🛡 กำลังเฝ้าระวัง: ออนไลน์ {online_count}/{len(usernames)} ไอดี{verify_note}",
-                f"เช็คทุก {int(cfg.watchdog_check_interval)} วิ | Auto-Rejoin ไปแล้ว {total_rejoins} ครั้ง (กด Esc เพื่อหยุด)",
+                f"เช็คทุก ~{int(wait_iv)} วิ | Auto-Rejoin ไปแล้ว {total_rejoins} ครั้ง (กด Esc เพื่อหยุด)",
                 ACCENT_AMBER if verify_count else ACCENT_TEAL_HOVER,
             )
-            self.stop_event.wait(cfg.watchdog_check_interval)
+            self.stop_event.wait(wait_iv)
 
         if not singleton_conflict_detected:
             self._set_run_banner(
