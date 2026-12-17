@@ -1,5 +1,23 @@
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2, Cpu, Download, Gamepad2, Gift, Layers, ShieldCheck, Zap } from "lucide-react";
+import {
+  Bell,
+  CheckCircle2,
+  Cloud,
+  Cpu,
+  Download,
+  EyeOff,
+  Gamepad2,
+  Gift,
+  KeyRound,
+  Layers,
+  Lock,
+  Monitor,
+  ServerOff,
+  ShieldCheck,
+  Sparkles,
+  VolumeX,
+  Zap,
+} from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
@@ -202,11 +220,14 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/15 px-3 py-0.5 text-[11px] font-bold text-blue-300 ring-1 ring-blue-500/30">
-                📸 ภาพใช้งานจริง • ฟาร์มพร้อมกันได้จริง 15–100 จอ
+                📸 ภาพใช้งานจริง (v1.2.1) • ฟาร์มพร้อมกันได้จริง 15–100 จอ
               </span>
               <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
-                เปิดหลายจอ จัดเรียงอัตโนมัติ เฝ้าระวังหลุด &amp; เลือก Top 20 เกมฮิตในหน้าต่างเดียว
+                เปิดหลายจอ จัดเรียงอัตโนมัติ เฝ้าระวังหลุด &amp; คุม RAM ครบจบในโปรแกรมเดียว
               </h2>
+              <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+                ลดภาระเครื่องสุดขีด ด้วยระบบซ่อนหน้าต่าง RAM เบื้องหลัง, ปิดเสียงเกมทุกจออัตโนมัติ, ข้ามไอดีโดนแบนอัจฉริยะ และย้ายการตั้งค่าข้ามเครื่องได้แบบ Zero-Knowledge
+              </p>
             </div>
             <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
               <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-emerald-300">● ซ่อน RAM เบื้องหลังได้</span>
@@ -221,6 +242,24 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
               className="w-full object-cover"
               loading="eager"
             />
+          </div>
+          <div className="mt-4 grid gap-2.5 text-xs sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
+              <p className="font-bold text-blue-300">🎮 คุมครบจบในแอปเดียว</p>
+              <p className="mt-0.5 text-slate-400">โหลด/อัปเดต RAM + แก้การตั้งค่าจากหน้าจอเดียว</p>
+            </div>
+            <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
+              <p className="font-bold text-emerald-300">⚡ รีดสเปคเปิด 15–100 จอ</p>
+              <p className="mt-0.5 text-slate-400">ล็อก 15 FPS + ปิดเสียงทุกจอ + เพิ่ม Pagefile 64GB</p>
+            </div>
+            <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
+              <p className="font-bold text-amber-300">🤖 เฝ้าระวังหลุด 24 ชม.</p>
+              <p className="mt-0.5 text-slate-400">ข้ามไอดีแบน + แจ้งเตือน Human Verify ผ่าน Telegram</p>
+            </div>
+            <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
+              <p className="font-bold text-cyan-300">🔐 Zero-Knowledge 100%</p>
+              <p className="mt-0.5 text-slate-400">เข้ารหัสจากเครื่องคุณ แม้แต่ Admin ก็ดูไม่ได้</p>
+            </div>
           </div>
         </div>
       </section>
@@ -239,6 +278,190 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
             <p className="mt-1.5 text-sm leading-relaxed text-slate-400">{f.desc}</p>
           </div>
         ))}
+      </section>
+
+      {/* Complete Function Breakdown */}
+      <section className="mt-14">
+        <div className="text-center">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-1 text-xs font-semibold text-indigo-300">
+            <Sparkles className="h-3.5 w-3.5" /> ฟีเจอร์ระดับมืออาชีพสำหรับสายฟาร์ม &amp; ร้านรับฟาร์ม
+          </span>
+          <h2 className="mt-3 text-2xl font-extrabold text-white sm:text-3xl">
+            ฟังก์ชันจัดเต็มทุกมิติ — ซื้อตัวเดียวจบ ไม่ต้องต่อหลายโปรแกรม
+          </h2>
+          <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-400">
+            ทุกฟังก์ชันออกแบบจากปัญหาจริงของคนเปิด Roblox หลายสิบจอ เพื่อให้เปิดทิ้งไว้ข้ามวันข้ามคืนได้อย่างเสถียรที่สุด
+          </p>
+        </div>
+
+        <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="rounded-2xl border border-slate-800 bg-[#141821] p-5 transition hover:border-blue-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400">
+              <Layers className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3.5 text-base font-bold text-white">Managed RAM Engine ในตัว</h3>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
+              <li>• ติดตั้งและอัปเดต RAM จาก GitHub ในคลิกเดียว (ตั้งค่า Repo เองได้)</li>
+              <li>• แก้ไข <code className="text-slate-300">RAMSettings.ini</code> ได้โดยตรงจากหน้าแอป</li>
+              <li>• <strong className="text-slate-200">ซ่อนหน้าต่าง RAM แบบโปร่งใส</strong> ทำงานเบื้องหลัง ไม่บังจอ</li>
+              <li>• เพิ่ม/ลบไอดี, เปิด Browser และ Reset Multi-Roblox ในปุ่มเดียว</li>
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#141821] p-5 transition hover:border-emerald-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+              <VolumeX className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3.5 text-base font-bold text-white">รีดสเปค 15–100 จอลื่นไม่เด้ง</h3>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
+              <li>• โหมด Preset ลดกราฟิกต่ำสุด + จำกัด 15 FPS ลดกิน CPU/GPU</li>
+              <li>• <strong className="text-slate-200">ปิดเสียงดนตรีและเอฟเฟกต์ทุกหน้าต่าง</strong> ผ่าน Volume Mixer</li>
+              <li>• วิเคราะห์สเปคเครื่องคำนวณ <strong className="text-slate-200">จำนวนจอสูงสุดที่รันไหว</strong></li>
+              <li>• ปุ่มตั้งค่า SSD Pagefile (16 / 32 / 64 GB) + Auto-Trim RAM</li>
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#141821] p-5 transition hover:border-purple-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-purple-500/15 text-purple-400">
+              <Gamepad2 className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3.5 text-base font-bold text-white">Top 20 เกมฮิต + โหมด Follow</h3>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
+              <li>• โหลดรายชื่อ <strong className="text-slate-200">Top 20 เกมยอดนิยม</strong> พร้อมค้นหาและเพิ่มเกมเอง</li>
+              <li>• โหมด <strong className="text-slate-200">ตัวหลัก Join Server + ตัวอื่น Follow ตาม</strong> อัตโนมัติ</li>
+              <li>• รองรับ Private Server Link / Job ID และจำค่าเข้า RAM ถาวร</li>
+              <li>• จัดเรียงหน้าต่างหรือย่อหน้าต่างทั้งหมดอัตโนมัติไม่เกะกะ</li>
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#141821] p-5 transition hover:border-amber-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+              <Monitor className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3.5 text-base font-bold text-white">เฝ้าระวังหลุด &amp; ข้ามไอดีแบน</h3>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
+              <li>• ตรวจหลุดแม่นยำ แยก Teleport ออกจากหลุดจริง ไม่ปิดจอมั่ว</li>
+              <li>• ผูก <strong className="text-slate-200">UserID–PID รายไอดี</strong> ป้องกันจอซ้ำ Error 276</li>
+              <li>• ตรวจจับและ <strong className="text-slate-200">ข้ามไอดีที่โดนแบนอัตโนมัติ</strong> รอบนั้นไม่ค้างลูป</li>
+              <li>• ถ้าต้อง Login ใหม่ จะขึ้นถามเพียงครั้งเดียวแล้วจำสถานะทันที</li>
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#141821] p-5 transition hover:border-rose-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-500/15 text-rose-400">
+              <Bell className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3.5 text-base font-bold text-white">จับ Security + Telegram 3 โหมด</h3>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
+              <li>• พบ Human Verification จะหยุดรอ, ดึงจอขึ้นหน้าสุด + เสียงเตือน</li>
+              <li>• แจ้งเตือน Telegram เลือกได้ 3 โหมด: ทุก Action / Error / Security</li>
+              <li>• ตั้งเวลา Wait PID Timeout เองได้ แก้จอค้างและกู้คืนอัตโนมัติ</li>
+              <li>• อัปเดตโปรแกรมเวอร์ชันใหม่แบบ 1 คลิก ติดตั้งและเปิดต่อให้อัตโนมัติ</li>
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#141821] p-5 transition hover:border-cyan-500/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-400">
+              <Cloud className="h-5 w-5" />
+            </div>
+            <h3 className="mt-3.5 text-base font-bold text-white">ระบบบัญชี, เติมเงิน &amp; Cloud Sync</h3>
+            <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
+              <li>• Login ผ่าน Email หรือ Gmail ได้จากในตัวโปรแกรมทันที</li>
+              <li>• สร้าง QR PromptPay + ตรวจสลิป SlipOK อนุมัติวันใน 3 วินาที</li>
+              <li>• Backup &amp; Restore ค่า RAM + Auto Rejoiner ข้ามเครื่องผ่าน Cloud Sync</li>
+              <li>• รองรับหลาย License Key และ Reset HWID ออนไลน์ได้เอง</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* Zero-Knowledge 100% Security Section */}
+      <section className="mt-14 overflow-hidden rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-[#0f1f1c] via-[#121923] to-[#11151f] p-6 shadow-2xl shadow-emerald-950/20 sm:p-8">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1 text-xs font-bold text-emerald-300">
+              <ShieldCheck className="h-4 w-4" />
+              ZERO-KNOWLEDGE SECURITY GUARANTEE • ปลอดภัย 100%
+            </div>
+            <h2 className="mt-3 text-2xl font-extrabold leading-tight text-white sm:text-3xl">
+              ข้อมูลของคุณถูกป้องกันระดับ Zero-Knowledge{" "}
+              <span className="text-emerald-400">แม้แต่ Admin เองก็ไม่สามารถเข้าถึงข้อมูลได้</span>
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">
+              เราออกแบบระบบ Cloud Sync และการจัดเก็บข้อมูลทั้งหมดโดยยึดหลัก{" "}
+              <strong className="text-white">Zero-Knowledge End-to-End Encryption (E2EE)</strong>{" "}
+              ข้อมูลบัญชี การตั้งค่า RAM และรหัสลับของคุณจะถูกเข้ารหัสบนเครื่องของคุณเอง 100% ก่อนส่งออกจากเครื่อง
+              เซิร์ฟเวอร์เก็บเพียงข้อมูลที่ถูกเข้ารหัสแล้ว (Ciphertext) ที่ไม่มีใครเปิดอ่านได้
+            </p>
+          </div>
+          <div className="shrink-0 rounded-2xl border border-emerald-500/30 bg-emerald-950/40 px-5 py-4 text-center lg:w-64">
+            <Lock className="mx-auto h-8 w-8 text-emerald-400" />
+            <p className="mt-2 text-sm font-extrabold text-white">AES-256-GCM + DPAPI</p>
+            <p className="mt-1 text-xs text-emerald-300/90">
+              PBKDF2-HMAC-SHA256 • 600,000 รอบ
+            </p>
+            <p className="mt-2 border-t border-emerald-500/20 pt-2 text-[11px] text-slate-300">
+              ไม่มี Admin Master Key • ไม่มี Backdoor
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-emerald-500/20 bg-[#0d141b]/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+              <KeyRound className="h-4 w-4 shrink-0" /> เข้ารหัสก่อนส่งทุกครั้ง
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+              ข้อมูลทุกชุดถูกเข้ารหัสบนเครื่องด้วย <strong className="text-slate-200">AES-256-GCM</strong>{" "}
+              และอนุพันธ์คีย์ด้วย <strong className="text-slate-200">PBKDF2 600,000 รอบ</strong>{" "}
+              พร้อม Salt สุ่มเฉพาะไฟล์
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/20 bg-[#0d141b]/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+              <EyeOff className="h-4 w-4 shrink-0" /> Passphrase ไม่ออกจากเครื่อง
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+              <strong className="text-slate-200">Sync Passphrase</strong> ไม่เคยถูกส่งขึ้น Server หรือบันทึกใน Database
+              ดังนั้นแม้แต่ Admin หรือคนที่มีสิทธิ์เข้าถึงฐานข้อมูลก็เปิดดูไม่ได้
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/20 bg-[#0d141b]/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+              <ShieldCheck className="h-4 w-4 shrink-0" /> ผูก User-Bound AAD + SHA-256
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+              ผูกข้อมูลเข้ารหัสเข้ากับ User ID ของคุณ (AAD) ป้องกันการสวมรอยหรือปลอมแปลงแพ็กเกจ พร้อมตรวจ{" "}
+              <strong className="text-slate-200">SHA-256 Integrity</strong> ก่อนกู้คืนเสมอ
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/20 bg-[#0d141b]/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+              <ServerOff className="h-4 w-4 shrink-0" /> Windows DPAPI + Supabase RLS
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+              Session ในเครื่องล็อกด้วย <strong className="text-slate-200">Windows DPAPI</strong> เฉพาะบัญชี Windows ของคุณ
+              และฐานข้อมูลกั้นสิทธิ์ด้วย <strong className="text-slate-200">Row Level Security (RLS)</strong> + Rate Limit
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-5 flex flex-col gap-3 rounded-xl border border-emerald-500/20 bg-slate-950/60 px-4 py-3 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
+          <p className="leading-relaxed">
+            <strong className="text-emerald-300">หมายเหตุความโปร่งใส 100%:</strong> เพราะระบบไม่เก็บรหัสลับของคุณไว้ที่เซิร์ฟเวอร์{" "}
+            <strong className="text-white">Admin จึงไม่สามารถเปิดดูหรือกู้คืน Sync Passphrase ให้คุณได้</strong>{" "}
+            กรุณาจดจำ Passphrase ของคุณไว้ให้ดี เพื่อความปลอดภัยสูงสุดของไอดีของคุณเอง
+          </p>
+          <button
+            onClick={() => navigate(isLoggedIn ? "dashboard" : "register")}
+            className="shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
+          >
+            {isLoggedIn ? "ไปที่ Dashboard ของฉัน" : "สมัครใช้งานอย่างมั่นใจ ฟรี 7 วัน"}
+          </button>
+        </div>
       </section>
 
       {/* Pricing */}
