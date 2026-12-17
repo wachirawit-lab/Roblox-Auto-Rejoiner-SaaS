@@ -4,7 +4,9 @@ import * as adminPayments from "./functions/api/admin/payments";
 import * as adminPlans from "./functions/api/admin/plans";
 import * as adminReleases from "./functions/api/admin/releases";
 import * as authCheckAvailability from "./functions/api/auth/check-availability";
+import * as authForgotPassword from "./functions/api/auth/forgot-password";
 import * as authRegister from "./functions/api/auth/register";
+import * as apiConfig from "./functions/api/config";
 import * as licenseClaimTrial from "./functions/api/license/claim-trial";
 import * as licenseMe from "./functions/api/license/me";
 import * as licenseResetHwid from "./functions/api/license/reset-hwid";
@@ -26,7 +28,9 @@ interface RouteModule {
 }
 
 const ROUTES: Record<string, RouteModule> = {
+  "/api/config": apiConfig,
   "/api/auth/check-availability": authCheckAvailability,
+  "/api/auth/forgot-password": authForgotPassword,
   "/api/auth/register": authRegister,
   "/api/license/verify": licenseVerify,
   "/api/license/me": licenseMe,
@@ -46,20 +50,6 @@ export default {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/\/+$/, "") || "/";
-
-    if (pathname === "/api/config" && request.method.toUpperCase() === "GET") {
-      const supabaseUrl = (env.VITE_SB_URL || env.VITE_SUPABASE_URL || env.SB_URL || "").trim();
-      const supabaseKey = (env.VITE_SB_KEY || env.VITE_SUPABASE_ANON_KEY || "").trim();
-      return new Response(
-        JSON.stringify({ ok: true, supabaseUrl, supabaseKey }),
-        {
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "no-store",
-          },
-        }
-      );
-    }
 
     if (pathname.startsWith("/api/")) {
       const mod = ROUTES[pathname];
