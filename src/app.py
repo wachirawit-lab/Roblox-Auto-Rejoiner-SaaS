@@ -170,6 +170,7 @@ class RobloxRejoinerApp:
         self._schedule_security_scan()
         self._schedule_ram_trim()
         self._schedule_license_heartbeat()
+        self.root.after(6000, self._stealth_sweep)
         import sys
         if "--check" not in sys.argv:
             self.root.after(900, lambda: self._refresh_top_games_async(silent=True))
@@ -1193,6 +1194,26 @@ class RobloxRejoinerApp:
             self.minimize_windows_now,
             bg=BG_INPUT,
             hover=ACCENT_TEAL,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns2,
+            "🫥 ซ่อนจอทันที",
+            self.hide_windows_now,
+            bg=BG_INPUT,
+            hover=ACCENT_TEAL,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            opt_btns2,
+            "👁 แสดงจอกลับ",
+            self.show_windows_now,
+            bg=BG_INPUT,
+            hover=ACCENT_BLUE,
             font=("Segoe UI", 8, "bold"),
             padx=8,
             pady=4,
@@ -7628,6 +7649,36 @@ class RobloxRejoinerApp:
             self.log("หยุดโหมดวนลูปเรียบร้อยแล้ว", "warn")
         finally:
             self._set_controls_running(False)
+
+    def hide_windows_now(self) -> None:
+        def _worker() -> None:
+            skip = set(self._security_popups.keys())
+            n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
+            self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ", "info")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def show_windows_now(self) -> None:
+        def _worker() -> None:
+            n = self.monitor.uncloak_all_roblox_windows()
+            self.log(f"👁 แสดงจอ Roblox กลับมาแล้ว {n} จอ", "info")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _stealth_sweep(self) -> None:
+        """Every 6s keep stealth mode consistent: re-hide leftover windows (e.g. after Human Verification)."""
+        try:
+            if self.var_stealth_hide.get():
+                def _w() -> None:
+                    try:
+                        skip = set(self._security_popups.keys())
+                        self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_w, daemon=True).start()
+        finally:
+            self.root.after(6000, self._stealth_sweep)
 
     def _on_stealth_toggle(self) -> None:
         def _worker() -> None:

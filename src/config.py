@@ -1,4 +1,4 @@
-﻿"""Persistent JSON configuration for standalone Roblox Auto Rejoiner."""
+"""Persistent JSON configuration for standalone Roblox Auto Rejoiner."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 
 
 def sanitize_place_id(raw: str) -> str:
