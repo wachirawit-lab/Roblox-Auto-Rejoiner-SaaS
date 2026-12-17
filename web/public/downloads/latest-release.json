@@ -1,8 +1,8 @@
 {
-  "version": "1.2.5",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.5.exe",
-  "sha256": "35321873f42b167f04c9adad8ca56301a5b31e8c7d7c298e50968009b5821bc0",
-  "changelog": "1) ดาวน์โหลดและติดตั้ง Roblox Account Manager (RAM) ให้อัตโนมัติตอนติดตั้งโปรแกรมลงในโฟลเดอร์เดียวกับโปรแกรม และตั้งค่า Path ให้ Auto ทันที 2) ปรับแก้หน้าต่าง Popup ทุกหน้าให้รองรับ Scrollbar และ Auto-fit ตามขนาดหน้าจอ/DPI ของทุกเครื่อง ไม่โดนตัดหรือล้นขอบ",
+  "version": "1.2.6",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.6.exe",
+  "sha256": "fb6a08f97a07764b71ece78b26d70fabd16b0fb9b74b5cb6fbd43e40d2943484",
+  "changelog": "1) ตรวจสอบว่าเครื่องติดตั้งตัวเกม Roblox Player (roblox-player:) แล้วหรือยังก่อนเริ่มรัน ป้องกันหน้าต่าง error ของ Windows 2) หากยังไม่พบตัวเกม สามารถกดดาวน์โหลดและเปิดตัวติดตั้ง Roblox Player ให้อัตโนมัติได้ทันที",
   "is_mandatory": false,
-  "published_at": "2026-12-17T13:05:45Z"
+  "published_at": "2026-12-17T13:24:27Z"
 }

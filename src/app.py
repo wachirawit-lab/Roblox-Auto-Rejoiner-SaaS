@@ -2823,6 +2823,31 @@ class RobloxRejoinerApp:
             return
         self._verify_license_async(prompt_if_invalid=False)
 
+    def _ensure_roblox_player_installed(self) -> bool:
+        """Verify Roblox Player is installed on this PC; offer 1-click official installer if missing."""
+        if self.monitor.is_roblox_player_installed():
+            return True
+        self.log("⚠ ไม่พบตัวเกม Roblox Player (roblox-player:) บนเครื่องนี้", "warn")
+        ask = messagebox.askyesno(
+            "ไม่พบตัวเกม Roblox Player บนเครื่องนี้",
+            "เครื่องนี้ยังไม่ได้ติดตั้งตัวเกม Roblox Player (เวอร์ชันเว็บจาก roblox.com)\n"
+            "จึงขึ้นแจ้งเตือน 'Get an app to open this roblox-player link'\n\n"
+            "ต้องการให้โปรแกรมดาวน์โหลดและเปิดตัวติดตั้ง Roblox Player ให้อัตโนมัติเลยหรือไม่?",
+        )
+        if ask:
+            self.log("⬇ กำลังดาวน์โหลดตัวติดตั้ง Roblox Player...", "info")
+
+            def _dl() -> None:
+                ok, msg = self.monitor.download_and_launch_roblox_installer()
+                if ok:
+                    self.log(f"✅ {msg} — ติดตั้งเสร็จแล้วกดเริ่มทำงานใหม่อีกครั้งได้เลยครับ", "success")
+                else:
+                    self.log(f"❌ {msg}", "error")
+                    self.root.after(0, lambda: messagebox.showerror("โหลด Roblox ไม่สำเร็จ", msg))
+
+            threading.Thread(target=_dl, daemon=True).start()
+        return False
+
     def _ensure_valid_license_for_run(self) -> bool:
         """Gate automation start on a valid, non-expired License Key."""
         if not self.license_client.is_enforced:
@@ -6264,6 +6289,8 @@ class RobloxRejoinerApp:
             return
         if not self._ensure_valid_license_for_run():
             return
+        if not self._ensure_roblox_player_installed():
+            return
         try:
             cfg = self._read_settings_from_ui()
         except ValueError as exc:
@@ -6365,6 +6392,8 @@ class RobloxRejoinerApp:
         if self.is_running:
             return
         if not self._ensure_valid_license_for_run():
+            return
+        if not self._ensure_roblox_player_installed():
             return
 
         try:

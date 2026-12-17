@@ -2781,3 +2781,55 @@ class RobloxMonitor:
             time.sleep(0.3)
 
         return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"
+
+    @staticmethod
+    def is_roblox_player_installed() -> bool:
+        """Check whether Roblox Player (roblox-player: protocol + RobloxPlayerBeta.exe) is installed."""
+        for root_hive, subkey in (
+            (winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\shell\open\command"),
+            (winreg.HKEY_CLASSES_ROOT, r"roblox-player\shell\open\command"),
+        ):
+            try:
+                with winreg.OpenKey(root_hive, subkey) as k:
+                    val, _ = winreg.QueryValueEx(k, None)
+                    cmd = str(val or "").strip()
+                    m = re.search(r'"([^"]+\.exe)"|([^\s]+\.exe)', cmd, re.IGNORECASE)
+                    if m:
+                        exe_p = Path(m.group(1) or m.group(2))
+                        if exe_p.is_file():
+                            return True
+            except OSError:
+                pass
+
+        for base_env in ("LOCALAPPDATA", "PROGRAMFILES(X86)", "PROGRAMFILES"):
+            base = os.environ.get(base_env, "")
+            if not base:
+                continue
+            ver_dir = Path(base) / "Roblox" / "Versions"
+            if ver_dir.is_dir():
+                for child in ver_dir.iterdir():
+                    if child.is_dir() and (child / "RobloxPlayerBeta.exe").is_file():
+                        return True
+        return False
+
+    @staticmethod
+    def download_and_launch_roblox_installer() -> Tuple[bool, str]:
+        """Download official RobloxPlayerInstaller.exe and launch it."""
+        import tempfile
+
+        url = "https://www.roblox.com/download/client"
+        dest = Path(tempfile.gettempdir()) / "RobloxPlayerInstaller.exe"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "RobloxAutoRejoiner/1.2"})
+            with urllib.request.urlopen(req, timeout=30.0) as resp:
+                data = resp.read()
+            if len(data) < 200_000:
+                return False, "ไฟล์ติดตั้ง Roblox ที่ดาวน์โหลดได้มีขนาดผิดปกติ กรุณาโหลดจาก https://www.roblox.com/download"
+            dest.write_bytes(data)
+            os.startfile(str(dest))  # type: ignore[attr-defined]
+            return True, f"เปิดติดตั้ง Roblox Player แล้ว ({dest})"
+        except Exception as exc:
+            return False, f"ดาวน์โหลดตัวติดตั้ง Roblox ไม่สำเร็จ: {exc}"
+            time.sleep(0.3)
+
+        return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"
