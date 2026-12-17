@@ -6822,17 +6822,11 @@ class RobloxRejoinerApp:
                     return
                 self._set_run_banner(
                     f"กำลัง Rejoin: {username}",
-                    f"ปิดจอเก่า (ถ้าเปิดไว้) แล้วกดปุ่ม '{cfg.action}'...",
+                    f"ปิดจอเก่าเฉพาะ {username} (ถ้ามี) แล้วกดปุ่ม '{cfg.action}'...",
                     ACCENT_BLUE_HOVER,
                 )
-                if cfg.close_old_before_rejoin and cfg.close_old_scope == "all_before_round":
-                    closed = self.monitor.close_all_games()
-                    if closed > 0:
-                        self.log(f"ปิดหน้าต่าง Roblox เก่าทั้งหมดแล้ว ({closed} จอ)", "warn")
-                        time.sleep(1.0)
-                    close_own = False
-                else:
-                    close_own = True
+                # Single-account Rejoin must ONLY close this account's own old window, never other accounts!
+                close_own = bool(cfg.close_old_before_rejoin)
 
                 if self.monitor.count_game_clients() == 0:
                     self._preflight_multi_roblox()
