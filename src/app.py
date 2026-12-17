@@ -7347,6 +7347,9 @@ class RobloxRejoinerApp:
                     self._close_security_popup_for_pid(bad_pid)
                     if bad_pid and self.monitor.is_pid_alive(bad_pid):
                         self.monitor.close_pid(bad_pid)
+                    uid_f = state.userid or self.config.username_userids.get(username)
+                    if uid_f:
+                        self.monitor.close_pids_by_userid(uid_f)
                     state.pid = None
                     state.log_path = None
                     state.awaiting_verification = False
@@ -7355,22 +7358,40 @@ class RobloxRejoinerApp:
                     state.challenge_completed_at = None
                     state.needs_security_rejoin = True
                     state.status = "disconnected"
-                    state.status_detail = "ติด Error 529/Security ช้า — เปิดใหม่"
+                    state.status_detail = "ติด Error 529/Security ช้า — รอเคลียร์ Session 6 วิ"
                     self._update_account_badge(username, "disconnected", state.status_detail)
                     self.log(
-                        f"❌ [{username}] กด Security ช้าหรือเข้าเกมไม่ได้ (เช่น Error 529) — ปิดหน้าต่างแล้วเปิดใหม่ให้อัตโนมัติ",
+                        f"❌ [{username}] กด Security ช้าหรือเข้าเกมไม่ได้ — ปิดจอเก่าทุกตัวและรอเซิร์ฟเวอร์เคลียร์ Session 6 วิ ก่อนเปิดใหม่ (กัน Error 276)",
                         "error",
                     )
-                    self.telegram.notify("❌", "เข้าเกมไม่ได้หลัง Security (Error 529) — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
+                    self.telegram.notify("❌", "เข้าเกมไม่ได้หลัง Security — ปิดและรอเคลียร์ Session ก่อนเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
+                    self._sleep_interruptible(6.0)
                     return True
 
                 elapsed = time.monotonic() - wait_start
-                just_completed = state.challenge_completed_at is not None and (time.monotonic() - state.challenge_completed_at) < 18.0
+                just_completed = state.challenge_completed_at is not None and (time.monotonic() - state.challenge_completed_at) < 25.0
                 if max_wait_seconds > 0 and elapsed >= max_wait_seconds and not just_completed:
                     bad_pid = state.pid
+                    # Double-check if user JUST finished verifying right before timeout!
+                    if bad_pid and self.monitor.is_pid_alive(bad_pid):
+                        if self.monitor.is_log_connected(state.log_path) or self.monitor.has_active_game_udp(bad_pid):
+                            self._close_security_popup_for_pid(bad_pid)
+                            state.awaiting_verification = False
+                            state.verification_notified = False
+                            state.verify_started_at = None
+                            state.status = "online"
+                            state.status_detail = f"ออนไลน์ (PID {bad_pid})"
+                            self._clear_account_banned(username)
+                            self._update_account_badge(username, "online", state.status_detail)
+                            self.log(f"✅ [{username}] ยืนยัน Security ผ่านและเข้าเกมแล้ว! (PID {bad_pid})", "success")
+                            return True
+
                     self._close_security_popup_for_pid(bad_pid)
                     if bad_pid and self.monitor.is_pid_alive(bad_pid):
                         self.monitor.close_pid(bad_pid)
+                    uid_t = state.userid or self.config.username_userids.get(username)
+                    if uid_t:
+                        self.monitor.close_pids_by_userid(uid_t)
                     state.pid = None
                     state.log_path = None
                     state.awaiting_verification = False
@@ -7379,13 +7400,14 @@ class RobloxRejoinerApp:
                     state.challenge_completed_at = None
                     state.needs_security_rejoin = True
                     state.status = "disconnected"
-                    state.status_detail = "รอ Security เกิน 1 นาที — เปิดใหม่"
+                    state.status_detail = "รอ Security หมดเวลา — เคลียร์ Session 6 วิ"
                     self._update_account_badge(username, "disconnected", state.status_detail)
                     self.log(
-                        f"⏰ [{username}] รอยืนยัน Security / เข้าเกมเกิน {int(max_wait_seconds)} วินาที — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ (ป้องกัน Error 529)",
+                        f"⏰ [{username}] รอยืนยัน Security เกิน {int(max_wait_seconds)} วิ — ปิดจอเก่าทุกตัวและรอเซิร์ฟเวอร์เคลียร์ Session 6 วิ ก่อนเปิดใหม่ (กัน Error 276)",
                         "warn",
                     )
-                    self.telegram.notify("⏰", f"รอ Security เกิน {int(max_wait_seconds)} วิ — ปิดเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
+                    self.telegram.notify("⏰", f"รอ Security เกิน {int(max_wait_seconds)} วิ — ปิดและรอเคลียร์ Session ก่อนเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
+                    self._sleep_interruptible(6.0)
                     return True
 
                 rem = max(0, int(max_wait_seconds - elapsed)) if max_wait_seconds > 0 else 0
@@ -7532,7 +7554,15 @@ class RobloxRejoinerApp:
                 return False
             if st.needs_security_rejoin and uname in self.tracked_states:
                 try:
+                    self._sync_all_states_by_userid()
+                    if st.pid and self.monitor.is_pid_alive(st.pid) and (
+                        self.monitor.is_log_connected(st.log_path) or self.monitor.has_active_game_udp(st.pid)
+                    ):
+                        st.needs_security_rejoin = False
+                        self._update_account_badge(uname, "online", f"ออนไลน์ (PID {st.pid})")
+                        continue
                     self._close_old_for_account(uname, self.config, force_pid=True)
+                    self._sleep_interruptible(3.0)
                     self._launch_and_track_account(uname, self.config, capture_timeout=18.0, close_own_old=False)
                 except RAMError as exc:
                     self.log(f"[{uname}] เปิดใหม่หลัง Security ไม่สำเร็จ: {exc}", "error")
@@ -8578,7 +8608,16 @@ class RobloxRejoinerApp:
                                 if not self._wait_for_human_verification(username, st, max_wait_seconds=rj_wait):
                                     break
                                 if st.needs_security_rejoin:
+                                    self._sync_all_states_by_userid()
+                                    if st.pid and self.monitor.is_pid_alive(st.pid) and (
+                                        self.monitor.is_log_connected(st.log_path) or self.monitor.has_active_game_udp(st.pid)
+                                    ):
+                                        st.needs_security_rejoin = False
+                                        self._update_account_badge(username, "online", f"ออนไลน์ (PID {st.pid})")
+                                        rejoin_succeeded = True
+                                        break
                                     self._close_old_for_account(username, cfg, force_pid=True)
+                                    self._sleep_interruptible(3.0)
                                     before_rj_pids = self.monitor.get_all_roblox_pids()
                                     self._launch_and_track_account(username, cfg, capture_timeout=14.0, close_own_old=False)
                                 rj_deadline = time.monotonic() + 25.0

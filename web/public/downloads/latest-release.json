@@ -1,8 +1,8 @@
 {
-  "version": "1.3.7",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.7.exe",
-  "sha256": "b7394d49dc61bda2a77f3999ceef18f3f219742a4d6206f7b951b3b18c4e15ce",
-  "changelog": "1) แก้ปัญหาเปิดจอที่ 5+ แล้วจอเก่าเด้งดับหมดทุกจอ จากกรณี Roblox Background Updater แอบสลับ Channel (เช่น zallocationratezero) มาเปลี่ยน Registry roblox-player: โดยโปรแกรมจะล็อกคืน Registry ให้ตรงกับเวอร์ชัน Roblox ที่กำลังรันอยู่ก่อนเปิดจอถัดไปเสมอ เพื่อไม่ให้ RobloxPlayerInstaller มาปิดทุกจอ",
+  "version": "1.3.8",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.8.exe",
+  "sha256": "3ebbf63230ebc51545909cd5cefceb372ad7a369a3ccfe47607227bb85612fc7",
+  "changelog": "1) แก้ปัญหา Error 276 เมื่อติด Human Verification แล้วกดช้าหรือหมดเวลา: ตรวจซ้ำก่อนปิดเผื่อผู้ใช้เพิ่งกดผ่าน, กวาดปิดทุก PID ของ UserID เดียวกัน และหน่วงรอ 6 วินาทีให้เซิร์ฟเวอร์ Roblox เคลียร์ Session เก่าก่อนเปิดใหม่ 2) เพิ่มการตรวจซ้ำก่อน Rejoin หลัง Security เพื่อไม่ให้เปิดจอซ้อนถ้าไอดีเข้าเกมได้แล้ว",
   "is_mandatory": false,
-  "published_at": "2026-12-17T17:01:42Z"
+  "published_at": "2026-12-17T17:19:53Z"
 }
