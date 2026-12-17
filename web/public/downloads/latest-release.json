@@ -1,8 +1,8 @@
 {
-  "version": "1.3.1",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.1.exe",
-  "sha256": "136c401003fcd705fdabfb2cb633ecd407555f134fd5145dc0a1a0c52923eabf",
-  "changelog": "1) เพิ่ม โหมดปลอดภัยกันแบน (เปิดอัตโนมัติ): สุ่มเวลา ±20% ทั้งการเปิดไอดี, Anti-AFK, Macro และรอบตรวจ Watchdog พร้อมสุ่มปุ่ม Anti-AFK (Space/W/A/S/D) และสุ่มพิกัดคลิก Macro ±4 px 2) ไม่ Rejoin ทีละหลายไอดี: หน่วงคิว Rejoin ทีละ 1 ไอดีตามระยะเวลาสุ่มและเพิ่มคูลดาวน์รายไอดี 45 วินาที 3) ไอดีที่โดนแบนจะเอาเครื่องหมายติ๊กเลือกออกอัตโนมัติและจำสถานะโดนแบนไว้ จนกว่าจะถูกติ๊กเลือกใหม่และเข้าเกมได้สำเร็จ",
+  "version": "1.3.2",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.2.exe",
+  "sha256": "263b051f56c08b07a3543bbfd2559f4a9f4aa73cce631e4dc294679b55ee38f6",
+  "changelog": "1) ปรับค่าเริ่มต้น Macro เป็นโหมด คลิกเมาส์จริง (real_click) เพื่อคลิกติดบนหน้าจอ Roblox 100% 2) เพิ่ม _bring_hwnd_to_front_in_place() ด้วย AttachThreadInput ให้สลับหน้าต่าง Roblox ขึ้นหน้าสุดก่อนคลิกและคืนตำแหน่งเมาส์เดิมหลังคลิกเสร็จ",
   "is_mandatory": false,
-  "published_at": "2026-12-17T15:35:09Z"
+  "published_at": "2026-12-17T15:44:11Z"
 }

@@ -2895,8 +2895,8 @@ class RobloxRejoinerApp:
         mode_row.pack(fill="x", pady=(0, 8))
         tk.Label(mode_row, text="วิธีคลิก:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         v_cmode = tk.StringVar(value=self.config.macro_click_mode)
-        self._make_radio(mode_row, "ส่งคลิกเบื้องหลัง (ไม่แย่งเมาส์)", v_cmode, "background").pack(side="left", padx=(8, 8))
-        self._make_radio(mode_row, "คลิกเมาส์จริง (ตรง UI 100%)", v_cmode, "real_click").pack(side="left")
+        self._make_radio(mode_row, "คลิกเมาส์จริง (แนะนำ — คลิกติด Roblox 100%)", v_cmode, "real_click").pack(side="left", padx=(8, 8))
+        self._make_radio(mode_row, "ส่งคลิกเบื้องหลัง", v_cmode, "background").pack(side="left")
 
         pts_holder: List[dict] = [dict(p) for p in self.config.macro_points]
 

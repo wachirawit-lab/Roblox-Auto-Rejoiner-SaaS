@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -138,7 +138,7 @@ class AppConfig:
     anti_afk_interval_sec: int = 600
     macro_enabled: bool = False
     macro_interval_sec: int = 30
-    macro_click_mode: str = "background"  # "background" or "real_click"
+    macro_click_mode: str = "real_click"  # "real_click" or "background"
     macro_points: List[dict] = field(default_factory=list)
     banned_usernames: Dict[str, str] = field(default_factory=dict)
 

@@ -2945,11 +2945,36 @@ class RobloxMonitor:
         ry = max(0.0, min(1.0, (pt.y - tl.y) / float(ch)))
         return True, f"จับตำแหน่งสำเร็จบน PID {pid} ({int(rx*100)}%, {int(ry*100)}%)", rx, ry
 
+    @staticmethod
+    def _bring_hwnd_to_front_in_place(hwnd: int) -> None:
+        """Bring a visible window to foreground without moving or resizing it."""
+        fg_hwnd = user32.GetForegroundWindow()
+        cur_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+        attached_fg = False
+        attached_target = False
+        try:
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            if target_tid and target_tid != cur_tid:
+                attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+            flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+            user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached_target:
+                user32.AttachThreadInput(cur_tid, target_tid, False)
+            if attached_fg:
+                user32.AttachThreadInput(cur_tid, fg_tid, False)
+
     def run_macro_points_on_windows(
         self,
         points: List[dict],
         exclude_pids: Optional[Set[int]] = None,
-        click_mode: str = "background",
+        click_mode: str = "real_click",
         human_jitter: bool = True,
     ) -> int:
         """Execute configured click/key macro points across all active Roblox windows."""
@@ -2984,6 +3009,12 @@ class RobloxMonitor:
                 user32.GetWindowRect(hwnd, ctypes.byref(rc))
                 is_onscreen = (not user32.IsIconic(hwnd)) and rc.left > -16000 and rc.top > -16000
 
+                if click_mode == "real_click":
+                    if not is_onscreen:
+                        continue
+                    self._bring_hwnd_to_front_in_place(hwnd)
+                    time.sleep(0.08)
+
                 did_any = False
                 for pt in points:
                     act = str(pt.get("action") or "click")
@@ -3000,16 +3031,14 @@ class RobloxMonitor:
                         jy = random.randint(-4, 4) if human_jitter else 0
                         cx = max(1, min(cw - 1, int(rx * cw) + jx))
                         cy = max(1, min(ch - 1, int(ry * ch) + jy))
-                        if click_mode == "real_click" and is_onscreen:
+                        if click_mode == "real_click":
                             tl = wintypes.POINT(0, 0)
                             user32.ClientToScreen(hwnd, ctypes.byref(tl))
                             sx, sy = tl.x + cx, tl.y + cy
-                            user32.SetForegroundWindow(hwnd)
-                            time.sleep(0.05)
                             user32.SetCursorPos(sx, sy)
-                            time.sleep(0.03)
+                            time.sleep(0.08)
                             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-                            time.sleep(0.04)
+                            time.sleep(0.06)
                             user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
                             did_any = True
                         else:
