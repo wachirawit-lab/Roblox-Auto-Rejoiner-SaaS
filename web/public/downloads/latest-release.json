@@ -1,8 +1,8 @@
 {
-  "version": "1.2.9",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.9.exe",
-  "sha256": "bfc611d065553bea010d0ed611778c8ba984fdca2363aef09ab13f49744111ef",
-  "changelog": "1) เพิ่มระบบ Anti-AFK (กันหลุด 20 นาที) เลือกเปิด-ปิดและตั้งเวลาทำซ้ำ (วินาที) แยกได้ 2) เพิ่มระบบ Macro / Auto-Click จับตำแหน่งคลิกจากหน้าต่าง Roblox แบบ % ของจอ + เพิ่มปุ่มคีย์บอร์ด เลือกเปิด-ปิดและตั้งเวลาทำซ้ำได้ พร้อมโหมดส่งคลิกเบื้องหลังหรือคลิกเมาส์จริง",
+  "version": "1.3.0",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.0.exe",
+  "sha256": "63ab31bc0ce6874985e487c66910c6d873efa5d8598f0acb4191bc7d7f877540",
+  "changelog": "1) ตรวจจับ Registry roblox-player: โดยตรงและซ่อม Registry ให้อัตโนมัติหากพบ RobloxPlayerBeta.exe อยู่แล้วบนเครื่อง 2) ตรวจจับและปิด Error ของ RAM (Failed to launch Roblox / Application not found) อัตโนมัติ พร้อมหยุดลูปและเสนอเปิดตัวติดตั้ง Roblox Player ให้ทันที",
   "is_mandatory": false,
-  "published_at": "2026-12-17T14:48:33Z"
+  "published_at": "2026-12-17T15:19:46Z"
 }

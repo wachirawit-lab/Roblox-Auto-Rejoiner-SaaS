@@ -3914,7 +3914,22 @@ class RobloxRejoinerApp:
         if not self._ram_dialog_lock.acquire(blocking=False):
             return [], []
         try:
-            return self.controller.dismiss_ram_error_dialogs()
+            auth_msgs, ban_msgs = self.controller.dismiss_ram_error_dialogs()
+            launch_errs = self.controller.pop_launch_error_dialogs()
+            if launch_errs:
+                if self.monitor.repair_roblox_player_registry():
+                    self.log(
+                        "🔧 ตรวจพบ RAM แจ้งเปิด Roblox ไม่ได้ — ซ่อม Registry (roblox-player:) ให้อัตโนมัติแล้ว",
+                        "warn",
+                    )
+                else:
+                    self.log(
+                        "❌ RAM แจ้ง 'Failed to launch Roblox / Application not found' — ไม่พบตัวเกม Roblox Player บนเครื่องนี้",
+                        "error",
+                    )
+                    self.stop_event.set()
+                    self.root.after(0, self._ensure_roblox_player_installed)
+            return auth_msgs, ban_msgs
         except Exception:
             return [], []
         finally:

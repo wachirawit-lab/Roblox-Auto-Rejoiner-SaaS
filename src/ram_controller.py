@@ -400,6 +400,12 @@ class RAMController:
 
     def __init__(self) -> None:
         self._saved_exstyle_by_hwnd: dict[int, int] = {}
+        self._pending_launch_errors: List[str] = []
+
+    def pop_launch_error_dialogs(self) -> List[str]:
+        errs = list(self._pending_launch_errors)
+        self._pending_launch_errors.clear()
+        return errs
 
     @staticmethod
     def _is_window_layered_hidden(hwnd: int) -> bool:
@@ -559,11 +565,17 @@ class RAMController:
             "moderator note",
             "account warning",
         )
+        launch_keywords = (
+            "failed to launch roblox",
+            "try re-installing roblox",
+            "application not found",
+            "cannot find the file specified",
+        )
         auth_msgs: List[str] = []
         ban_msgs: List[str] = []
 
         for _pass in range(6):
-            matches: List[Tuple[int, str, Optional[int], bool, bool]] = []
+            matches: List[Tuple[int, str, Optional[int], bool, bool, bool]] = []
 
             def callback(h: int, _lp: int) -> bool:
                 if not user32.IsWindowVisible(h):
@@ -597,16 +609,19 @@ class RAMController:
                 low = joined.lower()
                 is_ban = any(k in low for k in ban_keywords)
                 is_auth = any(k in low for k in auth_keywords)
-                if is_ban or is_auth:
-                    matches.append((int(h), joined, ok_btn or fallback_btn, is_ban, is_auth))
+                is_launch_err = any(k in low for k in launch_keywords)
+                if is_ban or is_auth or is_launch_err:
+                    matches.append((int(h), joined, ok_btn or fallback_btn, is_ban, is_auth, is_launch_err))
                 return True
 
             user32.EnumWindows(ENUM_WND_PROC(callback), 0)
             if not matches:
                 break
 
-            for dlg_hwnd, msg_text, btn_hwnd, is_ban, _is_auth in matches:
-                if is_ban:
+            for dlg_hwnd, msg_text, btn_hwnd, is_ban, _is_auth, is_launch_err in matches:
+                if is_launch_err:
+                    self._pending_launch_errors.append(msg_text)
+                elif is_ban:
                     ban_msgs.append(msg_text)
                 else:
                     auth_msgs.append(msg_text)

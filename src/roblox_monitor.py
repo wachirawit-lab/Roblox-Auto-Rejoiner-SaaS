@@ -2791,8 +2791,46 @@ class RobloxMonitor:
         return False, "หมดเวลารอผลลัพธ์จาก PowerShell (กรุณากด Yes ที่หน้าต่างขอสิทธิ์ผู้ดูแลระบบแล้วลองใหม่)"
 
     @staticmethod
-    def is_roblox_player_installed() -> bool:
-        """Check whether Roblox Player (roblox-player: protocol + RobloxPlayerBeta.exe) is installed."""
+    def _find_roblox_player_exe_on_disk() -> Optional[Path]:
+        """Locate the newest installed RobloxPlayerBeta.exe on disk."""
+        candidates: List[Path] = []
+        for base_env in ("LOCALAPPDATA", "PROGRAMFILES(X86)", "PROGRAMFILES"):
+            base = os.environ.get(base_env, "")
+            if not base:
+                continue
+            ver_dir = Path(base) / "Roblox" / "Versions"
+            if ver_dir.is_dir():
+                for child in ver_dir.iterdir():
+                    if child.is_dir():
+                        beta = child / "RobloxPlayerBeta.exe"
+                        if beta.is_file():
+                            candidates.append(beta)
+        if not candidates:
+            return None
+        candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return candidates[0]
+
+    @classmethod
+    def repair_roblox_player_registry(cls) -> bool:
+        """If RobloxPlayerBeta.exe exists on disk but roblox-player: protocol is broken, repair HKCU registration."""
+        exe = cls._find_roblox_player_exe_on_disk()
+        if not exe:
+            return False
+        try:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player") as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "URL: Roblox Protocol")
+                winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\DefaultIcon") as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, f'"{exe}",0')
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\shell\open\command") as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, f'"{exe}" %1')
+            return True
+        except OSError:
+            return False
+
+    @classmethod
+    def is_roblox_player_installed(cls) -> bool:
+        """Verify roblox-player: protocol points to a valid .exe, auto-repairing from disk if broken."""
         for root_hive, subkey in (
             (winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox-player\shell\open\command"),
             (winreg.HKEY_CLASSES_ROOT, r"roblox-player\shell\open\command"),
@@ -2809,16 +2847,7 @@ class RobloxMonitor:
             except OSError:
                 pass
 
-        for base_env in ("LOCALAPPDATA", "PROGRAMFILES(X86)", "PROGRAMFILES"):
-            base = os.environ.get(base_env, "")
-            if not base:
-                continue
-            ver_dir = Path(base) / "Roblox" / "Versions"
-            if ver_dir.is_dir():
-                for child in ver_dir.iterdir():
-                    if child.is_dir() and (child / "RobloxPlayerBeta.exe").is_file():
-                        return True
-        return False
+        return cls.repair_roblox_player_registry()
 
     @staticmethod
     def download_and_launch_roblox_installer() -> Tuple[bool, str]:
