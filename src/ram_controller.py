@@ -44,13 +44,23 @@ LVIR_LABEL = 2
 
 # Window & Button Messages
 SW_HIDE = 0
+SW_SHOWNOACTIVATE = 4
 SW_SHOW = 5
 SW_RESTORE = 9
 HWND_TOPMOST = ctypes.c_void_p(-1)
 HWND_NOTOPMOST = ctypes.c_void_p(-2)
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
 SWP_SHOWWINDOW = 0x0040
+GWL_EXSTYLE = -20
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+WS_EX_LAYERED = 0x00080000
+LWA_ALPHA = 0x00000002
 WM_CLOSE = 0x0010
 WM_SETTEXT = 0x000C
 WM_LBUTTONDOWN = 0x0201
@@ -249,6 +259,28 @@ user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
 
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = wintypes.LONG
+
+user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+user32.SetWindowLongW.restype = wintypes.LONG
+
+user32.SetLayeredWindowAttributes.argtypes = [
+    wintypes.HWND,
+    wintypes.COLORREF,
+    ctypes.c_ubyte,
+    wintypes.DWORD,
+]
+user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+
+user32.GetLayeredWindowAttributes.argtypes = [
+    wintypes.HWND,
+    ctypes.POINTER(wintypes.COLORREF),
+    ctypes.POINTER(ctypes.c_ubyte),
+    ctypes.POINTER(wintypes.DWORD),
+]
+user32.GetLayeredWindowAttributes.restype = wintypes.BOOL
+
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
@@ -366,6 +398,46 @@ class RAMController:
 
     WINDOW_TITLE = "Roblox Account Manager"
 
+    def __init__(self) -> None:
+        self._saved_exstyle_by_hwnd: dict[int, int] = {}
+
+    @staticmethod
+    def _is_window_layered_hidden(hwnd: int) -> bool:
+        ex = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE) or 0)
+        if not (ex & WS_EX_LAYERED):
+            return False
+        alpha = ctypes.c_ubyte(255)
+        flags = wintypes.DWORD(0)
+        if user32.GetLayeredWindowAttributes(hwnd, None, ctypes.byref(alpha), ctypes.byref(flags)):
+            if (int(flags.value) & LWA_ALPHA) and int(alpha.value) == 0:
+                return True
+        return False
+
+    def _restore_cloaked_window(self, main_hwnd: int) -> None:
+        """Restore window opacity and extended styles if previously hidden invisibly."""
+        cur_ex = int(user32.GetWindowLongW(main_hwnd, GWL_EXSTYLE) or 0)
+        was_cloaked = self._is_window_layered_hidden(main_hwnd)
+        saved_ex = self._saved_exstyle_by_hwnd.pop(main_hwnd, None)
+        if not was_cloaked and saved_ex is None:
+            return
+        if cur_ex & WS_EX_LAYERED:
+            user32.SetLayeredWindowAttributes(main_hwnd, 0, 255, LWA_ALPHA)
+        if saved_ex is not None:
+            target_ex = saved_ex
+        else:
+            target_ex = cur_ex & ~(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)
+        if target_ex != cur_ex:
+            user32.SetWindowLongW(main_hwnd, GWL_EXSTYLE, target_ex)
+        user32.SetWindowPos(
+            main_hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+        )
+
     @staticmethod
     def _get_class_name(hwnd: int) -> str:
         buf = ctypes.create_unicode_buffer(256)
@@ -471,14 +543,21 @@ class RAMController:
         ban_keywords = (
             "account has been deleted",
             "account deleted",
+            "account has been banned",
             "has been banned",
             "is banned",
             "permanently banned",
+            "temporarily banned",
+            "banned for ",
             "account terminated",
             "has been terminated",
             "account moderated",
             "has been moderated",
             "account suspended",
+            "reactivate my account",
+            "reactivate account",
+            "moderator note",
+            "account warning",
         )
         auth_msgs: List[str] = []
         ban_msgs: List[str] = []
@@ -577,16 +656,51 @@ class RAMController:
         main_hwnd = self.find_main_window()
         if not main_hwnd:
             return None
-        return bool(user32.IsWindowVisible(main_hwnd))
+        if not user32.IsWindowVisible(main_hwnd):
+            return False
+        if self._is_window_layered_hidden(main_hwnd):
+            return False
+        return True
 
     def set_main_window_visible(self, visible: bool) -> bool:
+        """
+        Hide/show the RAM window.
+        When hiding (visible=False), keep WinForms Visible=True via alpha=0 + WS_EX_TOOLWINDOW +
+        WS_EX_TRANSPARENT + SW_SHOWNOACTIVATE instead of SW_HIDE, because .NET WinForms blocks
+        BM_CLICK / button events whenever IsWindowVisible is False!
+        """
         main_hwnd = self.find_main_window()
         if not main_hwnd:
             return False
         if visible:
             self._bring_to_front(main_hwnd)
-        else:
+            return True
+
+        # Already invisibly shown at alpha=0 -> do not flicker
+        if user32.IsWindowVisible(main_hwnd) and self._is_window_layered_hidden(main_hwnd):
+            return True
+
+        cur_ex = int(user32.GetWindowLongW(main_hwnd, GWL_EXSTYLE) or 0)
+        if main_hwnd not in self._saved_exstyle_by_hwnd:
+            self._saved_exstyle_by_hwnd[main_hwnd] = cur_ex
+
+        if user32.IsWindowVisible(main_hwnd):
             user32.ShowWindow(main_hwnd, SW_HIDE)
+
+        hidden_ex = (cur_ex & ~WS_EX_APPWINDOW) | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT
+        if hidden_ex != cur_ex:
+            user32.SetWindowLongW(main_hwnd, GWL_EXSTYLE, hidden_ex)
+        user32.SetLayeredWindowAttributes(main_hwnd, 0, 0, LWA_ALPHA)
+        user32.SetWindowPos(
+            main_hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+        user32.ShowWindow(main_hwnd, SW_SHOWNOACTIVATE)
         return True
 
     def trigger_ram_account_action(
@@ -606,6 +720,9 @@ class RAMController:
 
         if show_window:
             self._bring_to_front(main_hwnd)
+        elif not user32.IsWindowVisible(main_hwnd):
+            self.set_main_window_visible(False)
+            time.sleep(0.05)
 
         if username.strip():
             self.select_username(username.strip(), click_mode="background")
@@ -770,6 +887,7 @@ class RAMController:
             kernel32.CloseHandle(hproc)
 
     def _bring_to_front(self, main_hwnd: int) -> None:
+        self._restore_cloaked_window(main_hwnd)
         if user32.IsIconic(main_hwnd):
             user32.ShowWindow(main_hwnd, SW_RESTORE)
             time.sleep(0.20)
@@ -1206,6 +1324,10 @@ class RAMController:
                 time.sleep(0.1)
             self._click_button_msg(btn_hwnd)
         else:
+            # Ensure RAM is not SW_HIDE (alpha=0 WS_EX_LAYERED is fine; WinForms drops BM_CLICK on SW_HIDE)
+            if not user32.IsWindowVisible(main_hwnd):
+                self.set_main_window_visible(False)
+                time.sleep(0.05)
             self._click_button_msg(btn_hwnd)
 
     def rejoin_account(

@@ -1,8 +1,8 @@
 {
-  "version": "1.1.3",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.3.exe",
-  "sha256": "cdbc50e31c250fe27abe1bf463c32ea0f1df610cc4949ac7a73e0b8bddc37fb2",
-  "changelog": "1) ตรวจจับและข้าม Login ID ที่โดนแบนอัตโนมัติในเซสชันนี้จนกว่าจะเปิดโปรแกรมใหม่ (เช็คจาก Roblox Users API, กล่องแจ้งเตือน RAM และ Roblox Log แบบเรียลไทม์) 2) หาก RAM แจ้ง Invalid Authentication Ticket เพราะบัญชีโดนแบน จะข้ามให้ทันทีโดยไม่เด้ง Popup Login ซ้ำ และสลับตัวหลักอัตโนมัติถ้าตัวหลักโดนแบนในโหมด Follow",
+  "version": "1.1.4",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.4.exe",
+  "sha256": "36d6b89635ccbba93e4944c53ccfbdd92b772808e987b0052a72b14d416d2081",
+  "changelog": "1) แก้ปัญหาซ่อนหน้าต่าง RAM แล้วเปิด Roblox / ดึง PID ไม่ได้ถาวร — เปลี่ยนจาก SW_HIDE ที่ทำให้ปุ่ม Join Server/Follow ใน WinForms กดไม่ติด มาใช้ WS_EX_LAYERED (Alpha=0) + ToolWindow + SW_SHOWNOACTIVATE แทน 2) กู้คืนสถานะคลิกได้อัตโนมัติทันทีแม้ RAM ถูกซ่อนอยู่เดิม และขยายคำตรวจจับแจ้งเตือนบัญชีโดนแบนให้ครบขึ้น",
   "is_mandatory": false,
-  "published_at": "2026-12-17T08:39:30Z"
+  "published_at": "2026-12-17T08:56:28Z"
 }
