@@ -1,8 +1,8 @@
 {
-  "version": "1.3.4",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.4.exe",
-  "sha256": "48fe7bc747d01a9a0688721ddede8ea9251e8349cbaffd25b2ebf2b9b671350e",
-  "changelog": "1) เพิ่ม Rejoin Burst Circuit Breaker: หากไอดีใดหลุดและ Rejoin เกิน 3 ครั้งใน 15 นาที จะพักคูลดาวน์ 10 นาทีอัตโนมัติ (ลดความเสี่ยงโดน Flag / Chain-Ban) 2) เพิ่ม Error 529/429 Rate-Limit Backoff หน่วงรอสุ่ม 30-45 วินาทีก่อน Rejoin ใหม่ 3) เพิ่ม Human-like Anti-AFK Double-Tap สุ่มจังหวะกดเดิน/กระโดดเสมือนคนเล่นจริง",
+  "version": "1.3.5",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.5.exe",
+  "sha256": "e24a93f757c48d25131d79e5cb5950c6c88b2362acbc84dc03bc37a85accc527",
+  "changelog": "อัปเกรดโหมดกันแบนขั้นสุดครบ 5 ระบบ พร้อม Popup ตั้งค่าและ Preset (ปกติ / ปลอดภัย / เข้มงวดสุด): 1) Global Panic Brake หยุดฉุกเฉินเมื่อโดนแบนหลายไอดีใน 1 ชม. หรือพักทั้งระบบเมื่อเจอ Error 529/429 รัว 2) สุ่มลำดับการเปิดไอดีทุกรอบ 3) ตารางพักเบรกเสมือนคนเล่นจริง (Human Break / Sleep) 4) สลับกะอัตโนมัติ (Batch / Shift Rotation) 5) ปรับค่า Jitter/คูลดาวน์/Burst เองได้ + เลื่อนเมาส์แบบโค้ง (Bezier Curve) ใน Macro",
   "is_mandatory": false,
-  "published_at": "2026-12-17T15:53:31Z"
+  "published_at": "2026-12-17T16:21:53Z"
 }

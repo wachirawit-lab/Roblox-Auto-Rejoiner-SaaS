@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -134,11 +134,26 @@ class AppConfig:
 
     # Anti-AFK & Macro / Auto-Click settings
     safe_anti_ban_mode: bool = True
+    anti_ban_jitter_pct: int = 20          # ±% random time jitter (5..40)
+    anti_ban_rejoin_cooldown_sec: int = 45 # per-account rejoin cooldown (15..300s)
+    anti_ban_burst_max: int = 3            # max rejoins per account in 15 min (2..10)
+    anti_ban_burst_pause_min: int = 10     # pause minutes when burst limit hit (2..60)
+    panic_brake_enabled: bool = True       # Global Panic Brake on multi-ban / 529 storm
+    panic_ban_threshold: int = 2           # stop all if >= N new bans within 1 hour
+    panic_error529_threshold: int = 3      # pause all 10 min if >= N Error 529/429 in 10 min
+    randomize_launch_order: bool = True    # shuffle launch order each round (keep main first in Follow mode)
+    human_break_enabled: bool = False      # periodic break/sleep schedule like a real player
+    human_break_work_hours: float = 6.0    # continuous farming hours before taking a break
+    human_break_rest_minutes: int = 30     # break duration in minutes (±15% jitter)
+    shift_rotation_enabled: bool = False   # rotate batches of accounts automatically (e.g. 20 IDs -> 10 per shift)
+    shift_max_concurrent: int = 10         # max concurrent accounts per shift
+    shift_duration_hours: float = 4.0      # hours per shift before rotating
     anti_afk_enabled: bool = False
     anti_afk_interval_sec: int = 600
     macro_enabled: bool = False
     macro_interval_sec: int = 30
-    macro_click_mode: str = "real_click"  # "real_click" or "background"
+    macro_click_mode: str = "real_click"   # "real_click" or "background"
+    macro_curved_mouse: bool = True        # human-like Bezier curved mouse movement in Macro
     macro_points: List[dict] = field(default_factory=list)
     banned_usernames: Dict[str, str] = field(default_factory=dict)
 
@@ -235,6 +250,36 @@ def load_config() -> AppConfig:
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
         if isinstance(raw.get("safe_anti_ban_mode"), bool):
             cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
+        if isinstance(raw.get("anti_ban_jitter_pct"), (int, float)):
+            cfg.anti_ban_jitter_pct = max(5, min(40, int(raw["anti_ban_jitter_pct"])))
+        if isinstance(raw.get("anti_ban_rejoin_cooldown_sec"), (int, float)):
+            cfg.anti_ban_rejoin_cooldown_sec = max(15, min(300, int(raw["anti_ban_rejoin_cooldown_sec"])))
+        if isinstance(raw.get("anti_ban_burst_max"), (int, float)):
+            cfg.anti_ban_burst_max = max(2, min(10, int(raw["anti_ban_burst_max"])))
+        if isinstance(raw.get("anti_ban_burst_pause_min"), (int, float)):
+            cfg.anti_ban_burst_pause_min = max(2, min(60, int(raw["anti_ban_burst_pause_min"])))
+        if isinstance(raw.get("panic_brake_enabled"), bool):
+            cfg.panic_brake_enabled = raw["panic_brake_enabled"]
+        if isinstance(raw.get("panic_ban_threshold"), (int, float)):
+            cfg.panic_ban_threshold = max(1, min(10, int(raw["panic_ban_threshold"])))
+        if isinstance(raw.get("panic_error529_threshold"), (int, float)):
+            cfg.panic_error529_threshold = max(2, min(20, int(raw["panic_error529_threshold"])))
+        if isinstance(raw.get("randomize_launch_order"), bool):
+            cfg.randomize_launch_order = raw["randomize_launch_order"]
+        if isinstance(raw.get("human_break_enabled"), bool):
+            cfg.human_break_enabled = raw["human_break_enabled"]
+        if isinstance(raw.get("human_break_work_hours"), (int, float)):
+            cfg.human_break_work_hours = max(0.5, min(24.0, float(raw["human_break_work_hours"])))
+        if isinstance(raw.get("human_break_rest_minutes"), (int, float)):
+            cfg.human_break_rest_minutes = max(5, min(240, int(raw["human_break_rest_minutes"])))
+        if isinstance(raw.get("shift_rotation_enabled"), bool):
+            cfg.shift_rotation_enabled = raw["shift_rotation_enabled"]
+        if isinstance(raw.get("shift_max_concurrent"), (int, float)):
+            cfg.shift_max_concurrent = max(1, min(50, int(raw["shift_max_concurrent"])))
+        if isinstance(raw.get("shift_duration_hours"), (int, float)):
+            cfg.shift_duration_hours = max(0.5, min(24.0, float(raw["shift_duration_hours"])))
+        if isinstance(raw.get("macro_curved_mouse"), bool):
+            cfg.macro_curved_mouse = raw["macro_curved_mouse"]
         if isinstance(raw.get("banned_usernames"), dict):
             cfg.banned_usernames = {
                 str(k): str(v)[:120] for k, v in raw["banned_usernames"].items() if k

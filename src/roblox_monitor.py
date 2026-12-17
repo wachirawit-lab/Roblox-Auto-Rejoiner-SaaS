@@ -2975,12 +2975,48 @@ class RobloxMonitor:
             if attached_fg:
                 user32.AttachThreadInput(cur_tid, fg_tid, False)
 
+    @staticmethod
+    def _move_cursor_human_curve(target_x: int, target_y: int) -> None:
+        """Move cursor along a subtle quadratic Bezier curve with ease-in-out timing like a human hand."""
+        cur = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(cur)):
+            user32.SetCursorPos(target_x, target_y)
+            return
+        x0, y0 = cur.x, cur.y
+        dx, dy = target_x - x0, target_y - y0
+        dist = (dx * dx + dy * dy) ** 0.5
+        if dist < 8.0:
+            user32.SetCursorPos(target_x, target_y)
+            return
+        # Control point slightly offset perpendicular to path
+        mid_x = (x0 + target_x) / 2.0
+        mid_y = (y0 + target_y) / 2.0
+        arc = min(65.0, max(12.0, dist * random.uniform(0.08, 0.22))) * random.choice((-1.0, 1.0))
+        nx, ny = -dy / dist, dx / dist
+        ctrl_x = mid_x + nx * arc
+        ctrl_y = mid_y + ny * arc
+
+        steps = random.randint(10, 16)
+        total_dur = random.uniform(0.10, 0.22)
+        step_sleep = total_dur / steps
+        for i in range(1, steps + 1):
+            raw_t = i / float(steps)
+            # Smoothstep ease-in-out
+            t = raw_t * raw_t * (3.0 - 2.0 * raw_t)
+            inv = 1.0 - t
+            px = int(inv * inv * x0 + 2.0 * inv * t * ctrl_x + t * t * target_x)
+            py = int(inv * inv * y0 + 2.0 * inv * t * ctrl_y + t * t * target_y)
+            user32.SetCursorPos(px, py)
+            time.sleep(step_sleep * random.uniform(0.75, 1.25))
+        user32.SetCursorPos(target_x, target_y)
+
     def run_macro_points_on_windows(
         self,
         points: List[dict],
         exclude_pids: Optional[Set[int]] = None,
         click_mode: str = "real_click",
         human_jitter: bool = True,
+        curved_mouse: bool = True,
     ) -> int:
         """Execute configured click/key macro points across all active Roblox windows."""
         if not points:
@@ -3040,10 +3076,14 @@ class RobloxMonitor:
                             tl = wintypes.POINT(0, 0)
                             user32.ClientToScreen(hwnd, ctypes.byref(tl))
                             sx, sy = tl.x + cx, tl.y + cy
-                            user32.SetCursorPos(sx, sy)
-                            time.sleep(0.08)
+                            if curved_mouse and human_jitter:
+                                self._move_cursor_human_curve(sx, sy)
+                                time.sleep(random.uniform(0.04, 0.09))
+                            else:
+                                user32.SetCursorPos(sx, sy)
+                                time.sleep(0.08)
                             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-                            time.sleep(0.06)
+                            time.sleep(random.uniform(0.045, 0.085) if human_jitter else 0.06)
                             user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
                             did_any = True
                         else:

@@ -159,6 +159,8 @@ class RobloxRejoinerApp:
         self._next_macro_delay = 30.0
         self._last_global_rejoin_at = 0.0
         self._anti_afk_macro_busy = False
+        self._recent_ban_events: List[float] = []
+        self._recent_529_events: List[float] = []
 
         self._setup_window()
         self._build_ui()
@@ -1343,13 +1345,25 @@ class RobloxRejoinerApp:
             bg=BG_CARD,
         ).pack(anchor="w")
 
+        safe_row = tk.Frame(inner, bg=BG_CARD)
+        safe_row.pack(fill="x", pady=(3, 2))
         self.var_safe_anti_ban = tk.BooleanVar(value=True)
         self._make_check(
-            inner,
-            "🛡 โหมดปลอดภัยกันแบน (สุ่มเวลา ±20% + ไม่ Rejoin ทีละหลายไอดี + คูลดาวน์)",
+            safe_row,
+            "🛡 โหมดปลอดภัยกันแบน (สุ่มเวลา + คูลดาวน์ + เบรกฉุกเฉิน)",
             self.var_safe_anti_ban,
             command=self._save_current_config,
-        ).pack(anchor="w", pady=(3, 2))
+        ).pack(side="left")
+        self._make_btn(
+            safe_row,
+            "⚙ ตั้งค่ากันแบนขั้นสุด",
+            self.open_anti_ban_settings_dialog,
+            bg="#1E3A5F",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+        ).pack(side="right")
 
         afk_row = tk.Frame(inner, bg=BG_CARD)
         afk_row.pack(fill="x", pady=(3, 2))
@@ -1827,11 +1841,26 @@ class RobloxRejoinerApp:
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
             safe_anti_ban_mode=self.var_safe_anti_ban.get(),
+            anti_ban_jitter_pct=self.config.anti_ban_jitter_pct,
+            anti_ban_rejoin_cooldown_sec=self.config.anti_ban_rejoin_cooldown_sec,
+            anti_ban_burst_max=self.config.anti_ban_burst_max,
+            anti_ban_burst_pause_min=self.config.anti_ban_burst_pause_min,
+            panic_brake_enabled=self.config.panic_brake_enabled,
+            panic_ban_threshold=self.config.panic_ban_threshold,
+            panic_error529_threshold=self.config.panic_error529_threshold,
+            randomize_launch_order=self.config.randomize_launch_order,
+            human_break_enabled=self.config.human_break_enabled,
+            human_break_work_hours=self.config.human_break_work_hours,
+            human_break_rest_minutes=self.config.human_break_rest_minutes,
+            shift_rotation_enabled=self.config.shift_rotation_enabled,
+            shift_max_concurrent=self.config.shift_max_concurrent,
+            shift_duration_hours=self.config.shift_duration_hours,
             anti_afk_enabled=self.var_anti_afk_enabled.get(),
             anti_afk_interval_sec=afk_sec,
             macro_enabled=self.var_macro_enabled.get(),
             macro_interval_sec=macro_sec,
             macro_click_mode=self.config.macro_click_mode,
+            macro_curved_mouse=self.config.macro_curved_mouse,
             macro_points=list(self.config.macro_points),
             banned_usernames=dict(self.config.banned_usernames),
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
@@ -2783,7 +2812,11 @@ class RobloxRejoinerApp:
         def _w() -> None:
             skip = self._get_security_protected_pids()
             n = self.monitor.run_macro_points_on_windows(
-                pts, exclude_pids=skip, click_mode=self.config.macro_click_mode
+                pts,
+                exclude_pids=skip,
+                click_mode=self.config.macro_click_mode,
+                human_jitter=self.var_safe_anti_ban.get(),
+                curved_mouse=self.config.macro_curved_mouse,
             )
             if n > 0:
                 self.log(f"🎯 Macro: ส่ง {len(pts)} คำสั่งไปยัง {n} จอ Roblox เรียบร้อย", "success")
@@ -2817,13 +2850,14 @@ class RobloxRejoinerApp:
                 except ValueError:
                     mac_iv = 30
 
+                jitter_pct = max(0.05, min(0.40, float(self.config.anti_ban_jitter_pct) / 100.0))
                 if not safe_mode:
                     self._next_anti_afk_delay = float(afk_iv)
                     self._next_macro_delay = float(mac_iv)
                 elif self._next_anti_afk_delay <= 0:
-                    self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), 0.20, True)
+                    self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), jitter_pct, True)
                 elif self._next_macro_delay <= 0:
-                    self._next_macro_delay = self._jittered_seconds(float(mac_iv), 0.15, True)
+                    self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), True)
 
                 do_afk = afk_on and (now - self._last_anti_afk_at >= self._next_anti_afk_delay)
                 do_mac = mac_on and (now - self._last_macro_at >= self._next_macro_delay)
@@ -2831,13 +2865,14 @@ class RobloxRejoinerApp:
                     self._anti_afk_macro_busy = True
                     pts_copy = list(self.config.macro_points)
                     cmode = self.config.macro_click_mode
+                    curved = self.config.macro_curved_mouse
 
                     def _bg() -> None:
                         try:
                             skip = self._get_security_protected_pids()
                             if do_afk:
                                 self._last_anti_afk_at = time.monotonic()
-                                self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), 0.20, safe_mode)
+                                self._next_anti_afk_delay = self._jittered_seconds(float(afk_iv), jitter_pct, safe_mode)
                                 n_afk = self.monitor.send_anti_afk_to_windows(exclude_pids=skip, human_jitter=safe_mode)
                                 if n_afk > 0:
                                     self.log(
@@ -2846,9 +2881,13 @@ class RobloxRejoinerApp:
                                     )
                             if do_mac:
                                 self._last_macro_at = time.monotonic()
-                                self._next_macro_delay = self._jittered_seconds(float(mac_iv), 0.15, safe_mode)
+                                self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
                                 n_mac = self.monitor.run_macro_points_on_windows(
-                                    pts_copy, exclude_pids=skip, click_mode=cmode, human_jitter=safe_mode
+                                    pts_copy,
+                                    exclude_pids=skip,
+                                    click_mode=cmode,
+                                    human_jitter=safe_mode,
+                                    curved_mouse=curved,
                                 )
                                 if n_mac > 0:
                                     self.log(
@@ -2862,6 +2901,225 @@ class RobloxRejoinerApp:
         except Exception:
             pass
         self.root.after(1000, self._schedule_anti_afk_and_macro)
+
+    def open_anti_ban_settings_dialog(self) -> None:
+        """Popup to configure all 5 Ultimate Anti-Ban / Human Simulation systems."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("🛡 ตั้งค่าโหมดกันแบนขั้นสุด — Roblox Auto Rejoiner")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(True, True)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        body = self._create_scrollable_dialog_body(dlg)
+
+        tk.Label(
+            body,
+            text="🛡 ตั้งค่าโหมดกันแบนขั้นสุด (Stealth / Human Simulation)",
+            font=("Segoe UI", 11, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text="ปรับแต่งระบบเบรกฉุกเฉิน สุ่มลำดับ ตารางพักเบรก สลับกะอัตโนมัติ และเมาส์โค้งเสมือนคนเล่นจริง",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+            wraplength=560,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 8))
+
+        v_safe = tk.BooleanVar(value=self.var_safe_anti_ban.get())
+        v_panic = tk.BooleanVar(value=self.config.panic_brake_enabled)
+        v_panic_ban = tk.StringVar(value=str(self.config.panic_ban_threshold))
+        v_panic_529 = tk.StringVar(value=str(self.config.panic_error529_threshold))
+        v_rand_order = tk.BooleanVar(value=self.config.randomize_launch_order)
+        v_break = tk.BooleanVar(value=self.config.human_break_enabled)
+        v_break_work = tk.StringVar(value=str(self.config.human_break_work_hours))
+        v_break_rest = tk.StringVar(value=str(self.config.human_break_rest_minutes))
+        v_shift = tk.BooleanVar(value=self.config.shift_rotation_enabled)
+        v_shift_max = tk.StringVar(value=str(self.config.shift_max_concurrent))
+        v_shift_hrs = tk.StringVar(value=str(self.config.shift_duration_hours))
+        v_jitter = tk.StringVar(value=str(self.config.anti_ban_jitter_pct))
+        v_cd = tk.StringVar(value=str(self.config.anti_ban_rejoin_cooldown_sec))
+        v_burst_max = tk.StringVar(value=str(self.config.anti_ban_burst_max))
+        v_burst_min = tk.StringVar(value=str(self.config.anti_ban_burst_pause_min))
+        v_curved = tk.BooleanVar(value=self.config.macro_curved_mouse)
+
+        def _apply_preset(level: str) -> None:
+            v_safe.set(True)
+            if level == "normal":
+                v_jitter.set("15")
+                v_cd.set("30")
+                v_burst_max.set("4")
+                v_burst_min.set("5")
+                v_panic.set(True)
+                v_panic_ban.set("3")
+                v_panic_529.set("5")
+                v_rand_order.set(True)
+                v_break.set(False)
+                v_shift.set(False)
+                v_curved.set(True)
+            elif level == "safe":
+                v_jitter.set("20")
+                v_cd.set("45")
+                v_burst_max.set("3")
+                v_burst_min.set("10")
+                v_panic.set(True)
+                v_panic_ban.set("2")
+                v_panic_529.set("3")
+                v_rand_order.set(True)
+                v_break.set(False)
+                v_shift.set(False)
+                v_curved.set(True)
+            else:  # stealth
+                v_jitter.set("30")
+                v_cd.set("60")
+                v_burst_max.set("2")
+                v_burst_min.set("15")
+                v_panic.set(True)
+                v_panic_ban.set("2")
+                v_panic_529.set("2")
+                v_rand_order.set(True)
+                v_break.set(True)
+                v_break_work.set("6.0")
+                v_break_rest.set("35")
+                v_shift.set(True)
+                v_shift_max.set("10")
+                v_shift_hrs.set("4.0")
+                v_curved.set(True)
+
+        preset_row = tk.Frame(body, bg=BG_CARD)
+        preset_row.pack(fill="x", pady=(0, 8))
+        tk.Label(preset_row, text="Preset ด่วน:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left", padx=(0, 8))
+        self._make_btn(preset_row, "ปกติ", lambda: _apply_preset("normal"), bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=10, pady=3).pack(side="left", padx=(0, 6))
+        self._make_btn(preset_row, "🛡 ปลอดภัย (แนะนำ)", lambda: _apply_preset("safe"), bg="#174E3E", hover=ACCENT_GREEN, font=("Segoe UI", 8, "bold"), padx=10, pady=3).pack(side="left", padx=(0, 6))
+        self._make_btn(preset_row, "🥷 เข้มงวดสุด (Stealth)", lambda: _apply_preset("stealth"), bg="#4A3516", hover=ACCENT_AMBER, font=("Segoe UI", 8, "bold"), padx=10, pady=3).pack(side="left")
+
+        self._make_check(body, "เปิดใช้งานโหมดปลอดภัยกันแบน (Master Switch)", v_safe).pack(anchor="w", pady=(0, 6))
+
+        def _entry_box(parent: tk.Widget, var: tk.StringVar, w: int = 6) -> tk.Entry:
+            return tk.Entry(
+                parent,
+                textvariable=var,
+                width=w,
+                bg=BG_INPUT,
+                fg=FG_TEXT,
+                insertbackground=FG_TEXT,
+                relief="flat",
+                font=("Segoe UI", 9),
+                justify="center",
+                highlightbackground=BORDER,
+                highlightcolor=ACCENT_BLUE,
+                highlightthickness=1,
+            )
+
+        def _section(title: str) -> tk.Frame:
+            box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+            box.pack(fill="x", pady=(0, 8))
+            inner_b = tk.Frame(box, bg=BG_MAIN)
+            inner_b.pack(fill="x", padx=12, pady=8)
+            tk.Label(inner_b, text=title, font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_MAIN).pack(anchor="w", pady=(0, 4))
+            return inner_b
+
+        # 1. Global Panic Brake
+        s1 = _section("1. Global Panic Brake (เบรกฉุกเฉินกัน Ban Wave ยกเครื่อง)")
+        self._make_check(s1, "เปิดเบรกฉุกเฉินทั้งระบบเมื่อพบอาการผิดปกติรัวๆ", v_panic).pack(anchor="w")
+        r1 = tk.Frame(s1, bg=BG_MAIN)
+        r1.pack(fill="x", pady=(4, 0))
+        tk.Label(r1, text="หยุดทันทีเมื่อโดนแบนใหม่ ≥", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r1, v_panic_ban, 4).pack(side="left", padx=4)
+        tk.Label(r1, text="ไอดี/ชม.  |  พักทั้งระบบเมื่อเจอ 529/429 ≥", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r1, v_panic_529, 4).pack(side="left", padx=4)
+        tk.Label(r1, text="ครั้ง/10 นาที", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+
+        # 2. Randomize Launch Order
+        s2 = _section("2. สุ่มลำดับการเปิดไอดี (Randomize Launch Order)")
+        self._make_check(
+            s2,
+            "สุ่มสลับลำดับการเปิดไอดีทุกรอบ (โหมดตัวหลัก Follow ยังคงเปิดตัวหลักก่อนเสมอ)",
+            v_rand_order,
+        ).pack(anchor="w")
+
+        # 3. Human Break / Sleep Schedule
+        s3 = _section("3. ตารางพักเบรกเหมือนคนเล่นจริง (Human Break / Sleep)")
+        self._make_check(s3, "ปิดเกมพักเครื่องเป็นช่วงๆ อัตโนมัติ (สุ่มเวลาพัก ±15%)", v_break).pack(anchor="w")
+        r3 = tk.Frame(s3, bg=BG_MAIN)
+        r3.pack(fill="x", pady=(4, 0))
+        tk.Label(r3, text="ฟาร์มต่อเนื่อง (ชม.):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r3, v_break_work, 5).pack(side="left", padx=(4, 12))
+        tk.Label(r3, text="แล้วปิดเกมพัก (นาที):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r3, v_break_rest, 5).pack(side="left", padx=4)
+
+        # 4. Batch / Shift Rotation
+        s4 = _section("4. สลับกะอัตโนมัติ (Batch / Shift Rotation สำหรับ 15–20+ ไอดี)")
+        self._make_check(s4, "แบ่งไอดีรันเป็นกะ (เช่น 20 ไอดี ออนไลน์พร้อมกันทีละ 10 ไอดีแล้วสลับ)", v_shift).pack(anchor="w")
+        r4 = tk.Frame(s4, bg=BG_MAIN)
+        r4.pack(fill="x", pady=(4, 0))
+        tk.Label(r4, text="ออนไลน์พร้อมกันสูงสุด (ไอดี):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r4, v_shift_max, 5).pack(side="left", padx=(4, 12))
+        tk.Label(r4, text="สลับกะทุก (ชม.):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r4, v_shift_hrs, 5).pack(side="left", padx=4)
+
+        # 5. Advanced Tuning & Curved Mouse
+        s5 = _section("5. ปรับค่าสุ่มเวลา คูลดาวน์ & เมาส์โค้งเสมือนคนจริงใน Macro")
+        r5a = tk.Frame(s5, bg=BG_MAIN)
+        r5a.pack(fill="x", pady=(0, 4))
+        tk.Label(r5a, text="สุ่มเวลา Jitter (±%):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r5a, v_jitter, 4).pack(side="left", padx=(4, 10))
+        tk.Label(r5a, text="คูลดาวน์รายไอดี (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r5a, v_cd, 5).pack(side="left", padx=4)
+
+        r5b = tk.Frame(s5, bg=BG_MAIN)
+        r5b.pack(fill="x", pady=(0, 4))
+        tk.Label(r5b, text="Rejoin สูงสุด/15 นาที:", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r5b, v_burst_max, 4).pack(side="left", padx=(4, 10))
+        tk.Label(r5b, text="เกินแล้วพักไอดีนั้น (นาที):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        _entry_box(r5b, v_burst_min, 4).pack(side="left", padx=4)
+
+        self._make_check(s5, "เลื่อนเมาส์แบบโค้ง (Bezier Curve) แทนการวาร์ปเมาส์ใน Macro คลิกจริง", v_curved).pack(anchor="w")
+
+        foot = tk.Frame(body, bg=BG_CARD)
+        foot.pack(fill="x", pady=(6, 0))
+
+        def _save_anti_ban() -> None:
+            try:
+                self.var_safe_anti_ban.set(v_safe.get())
+                self.config.safe_anti_ban_mode = v_safe.get()
+                self.config.panic_brake_enabled = v_panic.get()
+                self.config.panic_ban_threshold = max(1, min(10, int(v_panic_ban.get().strip() or "2")))
+                self.config.panic_error529_threshold = max(2, min(20, int(v_panic_529.get().strip() or "3")))
+                self.config.randomize_launch_order = v_rand_order.get()
+                self.config.human_break_enabled = v_break.get()
+                self.config.human_break_work_hours = max(0.5, min(24.0, float(v_break_work.get().strip() or "6.0")))
+                self.config.human_break_rest_minutes = max(5, min(240, int(v_break_rest.get().strip() or "30")))
+                self.config.shift_rotation_enabled = v_shift.get()
+                self.config.shift_max_concurrent = max(1, min(50, int(v_shift_max.get().strip() or "10")))
+                self.config.shift_duration_hours = max(0.5, min(24.0, float(v_shift_hrs.get().strip() or "4.0")))
+                self.config.anti_ban_jitter_pct = max(5, min(40, int(v_jitter.get().strip() or "20")))
+                self.config.anti_ban_rejoin_cooldown_sec = max(15, min(300, int(v_cd.get().strip() or "45")))
+                self.config.anti_ban_burst_max = max(2, min(10, int(v_burst_max.get().strip() or "3")))
+                self.config.anti_ban_burst_pause_min = max(2, min(60, int(v_burst_min.get().strip() or "10")))
+                self.config.macro_curved_mouse = v_curved.get()
+            except ValueError:
+                messagebox.showwarning("ค่าไม่ถูกต้อง", "กรุณากรอกตัวเลขให้ถูกต้องในทุกช่องครับ", parent=dlg)
+                return
+            self._save_current_config()
+            self.log(
+                f"🛡 บันทึกการตั้งค่ากันแบนขั้นสุดแล้ว (Jitter ±{self.config.anti_ban_jitter_pct}% | "
+                f"PanicBrake: {'เปิด' if self.config.panic_brake_enabled else 'ปิด'} | "
+                f"สุ่มลำดับ: {'เปิด' if self.config.randomize_launch_order else 'ปิด'} | "
+                f"พักเบรก: {'เปิด' if self.config.human_break_enabled else 'ปิด'} | "
+                f"สลับกะ: {'เปิด' if self.config.shift_rotation_enabled else 'ปิด'})",
+                "success",
+            )
+            dlg.destroy()
+
+        self._make_btn(foot, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=12, pady=6).pack(side="right")
+        self._make_btn(foot, "💾 บันทึกการตั้งค่า", _save_anti_ban, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=14, pady=6).pack(side="right", padx=(0, 8))
+
+        self._fit_popup_to_screen(dlg, body, min_w=540, min_h=460, pref_w=620, pref_h=620)
 
     def open_macro_dialog(self) -> None:
         """Popup to capture click points from Roblox windows, add key presses, and configure Macro mode."""
@@ -3952,6 +4210,24 @@ class RobloxRejoinerApp:
                     username=username,
                     category="error",
                 )
+            # Global Panic Brake (System 1): stop everything if >= N new bans within 1 hour
+            if self.config.safe_anti_ban_mode and self.config.panic_brake_enabled:
+                now_b = time.monotonic()
+                self._recent_ban_events = [t for t in self._recent_ban_events if now_b - t <= 3600.0]
+                self._recent_ban_events.append(now_b)
+                if len(self._recent_ban_events) >= max(1, int(self.config.panic_ban_threshold)):
+                    self.stop_event.set()
+                    msg_pb = (
+                        f"🚨 PANIC BRAKE ทำงาน! พบไอดีโดนแบน {len(self._recent_ban_events)} ไอดีภายใน 1 ชม. "
+                        "— หยุดเปิด/Rejoin ทั้งหมดทันทีเพื่อป้องกันโดน Ban Wave ยกเครื่อง"
+                    )
+                    self.log(msg_pb, "error")
+                    self._set_run_banner(
+                        "🚨 PANIC BRAKE: หยุดฉุกเฉินกันแบนยกเครื่อง",
+                        f"โดนแบน {len(self._recent_ban_events)} ไอดีใน 1 ชม. — กรุณาตรวจสอบก่อนรันต่อ",
+                        ACCENT_RED_HOVER,
+                    )
+                    self.telegram.notify("🚨", "PANIC BRAKE หยุดฉุกเฉิน!", msg_pb, username=username, category="error")
 
     def _preflight_check_banned_accounts(
         self, usernames: List[str], log_summary: bool = True
@@ -6514,14 +6790,24 @@ class RobloxRejoinerApp:
 
     @staticmethod
     def _order_usernames_main_first(usernames: List[str], cfg: AppConfig) -> List[str]:
-        """Put main_account_username at index 0 when MainJoinOthersFollow mode is active."""
+        """Put main_account_username at index 0 when MainJoinOthersFollow is active, and optionally shuffle rest."""
+        do_shuffle = bool(cfg.safe_anti_ban_mode and cfg.randomize_launch_order)
         if cfg.action != "MainJoinOthersFollow":
-            return list(usernames)
+            out = list(usernames)
+            if do_shuffle:
+                random.shuffle(out)
+            return out
         main_u = (cfg.main_account_username or "").strip().lower()
         if not main_u:
-            return list(usernames)
+            out = list(usernames)
+            if do_shuffle:
+                random.shuffle(out)
+            return out
         ordered = [u for u in usernames if u.lower() == main_u]
-        ordered.extend(u for u in usernames if u.lower() != main_u)
+        others = [u for u in usernames if u.lower() != main_u]
+        if do_shuffle:
+            random.shuffle(others)
+        ordered.extend(others)
         return ordered
 
     def _launch_and_track_account(
@@ -7645,7 +7931,8 @@ class RobloxRejoinerApp:
 
             # Phase B: Wait any remaining delay_between_accounts (with human jitter if safe mode) before launching the next account
             if idx < total and cfg.delay_between_accounts > 0:
-                target_delay = self._jittered_seconds(cfg.delay_between_accounts, 0.20, cfg.safe_anti_ban_mode)
+                jpct = max(0.05, min(0.40, float(cfg.anti_ban_jitter_pct) / 100.0))
+                target_delay = self._jittered_seconds(cfg.delay_between_accounts, jpct, cfg.safe_anti_ban_mode)
                 elapsed = time.monotonic() - t_start
                 rem_total = target_delay - elapsed
                 if rem_total > 0:
@@ -7720,26 +8007,157 @@ class RobloxRejoinerApp:
         return not self.stop_event.is_set()
 
     def _run_watchdog(self, cfg: AppConfig) -> None:
-        usernames = [
+        """Outer Watchdog coordinator supporting Batch/Shift Rotation (4) and Human Break/Sleep Schedule (3)."""
+        all_valid = [
             u
             for u in self._order_usernames_main_first(cfg.selected_usernames, cfg)
             if not self._is_account_banned_for_session(u)
         ]
-        if not usernames:
-            self.log("⛔ ไม่มีไอดีที่ใช้งานได้สำหรับเฝ้าระวัง (ทุกไอดีโดนแบนในเซสชันนี้)", "warn")
+        if not all_valid:
+            self.log("⛔ ไม่มีไอดีที่ใช้งานได้สำหรับเฝ้าระวัง (ทุกไอดีโดนแบนหรือถูกเอาติ๊กออกแล้ว)", "warn")
             self._set_run_banner(
                 "⛔ ข้ามทุกไอดีที่โดนแบนแล้ว",
-                "ทุกไอดีที่เลือกโดนแบนในเซสชันนี้ — ปิดเปิดโปรแกรมใหม่เพื่อรีเซ็ต",
+                "ติ๊กเลือกไอดีใหม่เพื่อลองเข้าเกม หรือเพิ่มไอดีอื่น",
                 ACCENT_RED_HOVER,
             )
             return
+
+        use_shift = bool(
+            cfg.safe_anti_ban_mode
+            and cfg.shift_rotation_enabled
+            and len(all_valid) > max(1, int(cfg.shift_max_concurrent))
+        )
+        batch_size = max(1, int(cfg.shift_max_concurrent))
+        shifts: List[List[str]] = (
+            [all_valid[i : i + batch_size] for i in range(0, len(all_valid), batch_size)]
+            if use_shift
+            else [all_valid]
+        )
+        shift_idx = 0
+        work_deadline: Optional[float] = (
+            time.monotonic() + self._jittered_seconds(cfg.human_break_work_hours * 3600.0, 0.10, cfg.safe_anti_ban_mode)
+            if (cfg.safe_anti_ban_mode and cfg.human_break_enabled)
+            else None
+        )
+
+        if use_shift:
+            self.log(
+                f"🔁 เปิดโหมดสลับกะอัตโนมัติ: {len(all_valid)} ไอดี → แบ่ง {len(shifts)} กะ (กะละไม่เกิน {batch_size} ไอดี | สลับทุก ~{cfg.shift_duration_hours} ชม.)",
+                "info",
+            )
+        if work_deadline is not None:
+            self.log(
+                f"😴 เปิดตารางพักเบรกเสมือนคนเล่นจริง: ฟาร์ม ~{cfg.human_break_work_hours} ชม. แล้วปิดเกมพัก ~{cfg.human_break_rest_minutes} นาที",
+                "info",
+            )
+
+        while not self.stop_event.is_set():
+            cur_batch = [u for u in shifts[shift_idx] if not self._is_account_banned_for_session(u)]
+            if not cur_batch:
+                if len(shifts) > 1:
+                    shift_idx = (shift_idx + 1) % len(shifts)
+                    if all(all(self._is_account_banned_for_session(u) for u in sh) for sh in shifts):
+                        break
+                    continue
+                break
+
+            shift_label = f" [กะ {shift_idx + 1}/{len(shifts)}]" if len(shifts) > 1 else ""
+            shift_deadline: Optional[float] = (
+                time.monotonic() + self._jittered_seconds(cfg.shift_duration_hours * 3600.0, 0.10, cfg.safe_anti_ban_mode)
+                if len(shifts) > 1
+                else None
+            )
+
+            outcome = self._run_watchdog_session(
+                cfg=cfg,
+                usernames=cur_batch,
+                shift_deadline=shift_deadline,
+                break_deadline=work_deadline,
+                shift_label=shift_label,
+            )
+
+            if self.stop_event.is_set() or outcome == "stopped":
+                break
+
+            if outcome == "human_break":
+                rest_sec = self._jittered_seconds(cfg.human_break_rest_minutes * 60.0, 0.15, cfg.safe_anti_ban_mode)
+                self.log(
+                    f"😴 ครบเวลาฟาร์มแล้ว — ปิดจอ Roblox ทั้งหมดเพื่อพักเบรกเหมือนคนเล่นจริง ({int(rest_sec // 60)} นาที {int(rest_sec % 60)} วิ)",
+                    "warn",
+                )
+                self.telegram.notify(
+                    "😴",
+                    "เริ่มช่วงพักเบรกอัตโนมัติ (Human Break)",
+                    f"ปิดเกมพัก ~{int(rest_sec // 60)} นาที เพื่อป้องกันการออนไลน์ 24 ชม. ต่อเนื่อง",
+                )
+                self.monitor.close_all_games(include_tray=True)
+                rest_end = time.monotonic() + rest_sec
+                while not self.stop_event.is_set():
+                    rem = rest_end - time.monotonic()
+                    if rem <= 0:
+                        break
+                    mins, secs = divmod(int(rem + 0.999), 60)
+                    self._set_run_banner(
+                        "😴 กำลังพักเบรกเสมือนคนเล่นจริง (Human Break)",
+                        f"กลับมาฟาร์มต่ออัตโนมัติในอีก {mins:02d}:{secs:02d} (กด Esc เพื่อหยุด)",
+                        ACCENT_AMBER,
+                    )
+                    self.stop_event.wait(min(1.0, rem))
+                if self.stop_event.is_set():
+                    break
+                self.log("☀️ หมดเวลาพักเบรกแล้ว — กลับมาเริ่มฟาร์มต่ออัตโนมัติ!", "success")
+                work_deadline = time.monotonic() + self._jittered_seconds(
+                    cfg.human_break_work_hours * 3600.0, 0.10, cfg.safe_anti_ban_mode
+                )
+                if len(shifts) > 1:
+                    shift_idx = (shift_idx + 1) % len(shifts)
+                continue
+
+            if outcome == "rotate_shift":
+                next_idx = (shift_idx + 1) % len(shifts)
+                self.log(
+                    f"🔁 ครบเวลากะ {shift_idx + 1}/{len(shifts)} — ปิดจอกะเก่าและสลับไปยังกะ {next_idx + 1}/{len(shifts)} อัตโนมัติ",
+                    "info",
+                )
+                self.telegram.notify(
+                    "🔁",
+                    f"สลับกะอัตโนมัติ → กะ {next_idx + 1}/{len(shifts)}",
+                    f"ปิดจอกะเดิมและเตรียมเปิด {len(shifts[next_idx])} ไอดีของกะใหม่",
+                )
+                self.monitor.close_all_games(include_tray=True)
+                gap_s = random.uniform(15.0, 28.0)
+                self._set_run_banner(
+                    f"🔁 กำลังสลับไปยังกะ {next_idx + 1}/{len(shifts)}",
+                    f"พักก่อนเปิดกะใหม่ {gap_s:.0f} วินาที...",
+                    ACCENT_BLUE_HOVER,
+                )
+                if self.stop_event.wait(gap_s):
+                    break
+                shift_idx = next_idx
+                continue
+
+    def _run_watchdog_session(
+        self,
+        cfg: AppConfig,
+        usernames: List[str],
+        shift_deadline: Optional[float] = None,
+        break_deadline: Optional[float] = None,
+        shift_label: str = "",
+    ) -> str:
+        usernames = [
+            u
+            for u in self._order_usernames_main_first(usernames, cfg)
+            if not self._is_account_banned_for_session(u)
+        ]
+        if not usernames:
+            return "stopped"
         self.log(
-            f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | เช็คหลุด {int(cfg.watchdog_teleport_grace)} วิ)",
+            f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ{shift_label} ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | เช็คหลุด {int(cfg.watchdog_teleport_grace)} วิ)",
             "info",
         )
         self.telegram.notify(
             "🛡",
-            f"เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี)",
+            f"เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ{shift_label} ({len(usernames)} ไอดี)",
             f"เช็คทุก {int(cfg.watchdog_check_interval)} วิ | รายชื่อ: {', '.join(usernames)}",
         )
 
@@ -7815,11 +8233,12 @@ class RobloxRejoinerApp:
                 sub_cfg = AppConfig(**{**cfg.__dict__, "selected_usernames": need_launch})
                 if not self._execute_one_round(sub_cfg):
                     self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
-                    return
+                    return "stopped"
         elif cfg.watchdog_launch_initial:
-            if not self._execute_one_round(cfg):
+            shift_cfg = AppConfig(**{**cfg.__dict__, "selected_usernames": list(usernames)})
+            if not self._execute_one_round(shift_cfg):
                 self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
-                return
+                return "stopped"
         else:
             # Attach already-open Roblox game PIDs (matching exact UserID first, then remaining free windows)
             live_games = self.monitor.list_game_processes_with_userids(refresh_metadata=True)
@@ -7861,7 +8280,7 @@ class RobloxRejoinerApp:
                 if st.pid and self.monitor.is_pid_alive(st.pid):
                     continue
                 if self.stop_event.is_set():
-                    return
+                    return "stopped"
                 self.log(f"[{u}] ยังไม่ได้เปิดเกม -> กำลังเปิดให้...", "warn")
                 try:
                     self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
@@ -8001,13 +8420,13 @@ class RobloxRejoinerApp:
                     self.stop_event.set()
                     break
 
-                # Cooldown guard (avoid rapid spam if internet/Roblox is down; stricter in safe mode)
-                per_acc_cd = 45.0 if cfg.safe_anti_ban_mode else 15.0
+                # Cooldown guard (avoid rapid spam if internet/Roblox is down; configurable in safe mode)
+                per_acc_cd = float(cfg.anti_ban_rejoin_cooldown_sec) if cfg.safe_anti_ban_mode else 15.0
                 now_rj = time.monotonic()
                 if now_rj - st.last_rejoin_at < per_acc_cd:
                     continue
 
-                # Circuit breaker: if one account rejoins >= 3 times within 15 min, pause it 10 min
+                # Circuit breaker: if one account rejoins >= burst_max times within 15 min, pause it burst_pause_min
                 # to prevent Roblox HTTP 429/529 rate-limit flags and chain-ban enforcement
                 if cfg.safe_anti_ban_mode:
                     if st.burst_cooldown_until > now_rj:
@@ -8016,17 +8435,37 @@ class RobloxRejoinerApp:
                         st.status_detail = f"🛡 พักกันแบน (~{rem_min} นาที)"
                         self._update_account_badge(username, "disconnected", st.status_detail)
                         continue
+                    burst_limit = max(2, int(cfg.anti_ban_burst_max))
+                    burst_pause_m = max(2, int(cfg.anti_ban_burst_pause_min))
                     st.rejoin_timestamps = [t for t in st.rejoin_timestamps if now_rj - t <= 900.0]
-                    if len(st.rejoin_timestamps) >= 3:
-                        st.burst_cooldown_until = now_rj + 600.0
+                    if len(st.rejoin_timestamps) >= burst_limit:
+                        st.burst_cooldown_until = now_rj + (burst_pause_m * 60.0)
                         self.log(
-                            f"🛡 [{username}] Rejoin ซ้ำ {len(st.rejoin_timestamps)} ครั้งใน 15 นาที — พักคูลดาวน์ 10 นาทีอัตโนมัติ (กัน Roblox Flag / โดนแบน)",
+                            f"🛡 [{username}] Rejoin ซ้ำ {len(st.rejoin_timestamps)} ครั้งใน 15 นาที — พักคูลดาวน์ {burst_pause_m} นาทีอัตโนมัติ (กัน Roblox Flag / โดนแบน)",
                             "warn",
                         )
-                        st.status_detail = "🛡 พักกันแบน (10 นาที)"
+                        st.status_detail = f"🛡 พักกันแบน ({burst_pause_m} นาที)"
                         self._update_account_badge(username, "disconnected", st.status_detail)
                         continue
                     if "529" in reason or "429" in reason:
+                        self._recent_529_events = [t for t in self._recent_529_events if now_rj - t <= 600.0]
+                        self._recent_529_events.append(now_rj)
+                        if cfg.panic_brake_enabled and len(self._recent_529_events) >= max(2, int(cfg.panic_error529_threshold)):
+                            storm_pause = self._jittered_seconds(600.0, 0.20, True)
+                            self.log(
+                                f"🚨 PANIC BRAKE (529/429 Storm): พบ Error 529/429 รวม {len(self._recent_529_events)} ครั้งใน 10 นาที — พัก Rejoin ทั้งระบบ {int(storm_pause // 60)} นาที",
+                                "error",
+                            )
+                            self.telegram.notify(
+                                "🚨",
+                                "PANIC BRAKE: พัก Rejoin ทั้งระบบชั่วคราว",
+                                f"พบ Error 529/429 รวม {len(self._recent_529_events)} ครั้งใน 10 นาที — พัก ~{int(storm_pause // 60)} นาที",
+                                category="error",
+                            )
+                            self._recent_529_events.clear()
+                            if self.stop_event.wait(storm_pause):
+                                break
+                            continue
                         backoff_s = random.uniform(30.0, 45.0)
                         self.log(
                             f"⏳ [{username}] พบ Error 529/429 — หน่วงรออีก {backoff_s:.0f} วิ ก่อน Rejoin (กันบล็อก IP)",
@@ -8037,7 +8476,8 @@ class RobloxRejoinerApp:
 
                 # Sequential single-account rejoin guard: never fire multiple rejoins at once
                 if cfg.safe_anti_ban_mode and self._last_global_rejoin_at > 0:
-                    global_gap = self._jittered_seconds(max(12.0, cfg.delay_between_accounts), 0.20, True)
+                    jpct_rj = max(0.05, min(0.40, float(cfg.anti_ban_jitter_pct) / 100.0))
+                    global_gap = self._jittered_seconds(max(12.0, cfg.delay_between_accounts), jpct_rj, True)
                     since_last = time.monotonic() - self._last_global_rejoin_at
                     if since_last < global_gap:
                         wait_rem = global_gap - since_last
@@ -8204,12 +8644,18 @@ class RobloxRejoinerApp:
             if just_reset_multi:
                 continue
 
+            now_loop = time.monotonic()
+            if break_deadline is not None and now_loop >= break_deadline:
+                return "human_break"
+            if shift_deadline is not None and now_loop >= shift_deadline:
+                return "rotate_shift"
+
             verify_note = f" | รอยืนยัน Security: {verify_count}" if verify_count else ""
             if cfg.auto_mute_audio:
                 self.monitor.set_all_roblox_mute(True)
             wait_iv = self._jittered_seconds(cfg.watchdog_check_interval, 0.12, cfg.safe_anti_ban_mode)
             self._set_run_banner(
-                f"🛡 กำลังเฝ้าระวัง: ออนไลน์ {online_count}/{len(usernames)} ไอดี{verify_note}",
+                f"🛡 กำลังเฝ้าระวัง{shift_label}: ออนไลน์ {online_count}/{len(usernames)} ไอดี{verify_note}",
                 f"เช็คทุก ~{int(wait_iv)} วิ | Auto-Rejoin ไปแล้ว {total_rejoins} ครั้ง (กด Esc เพื่อหยุด)",
                 ACCENT_AMBER if verify_count else ACCENT_TEAL_HOVER,
             )
@@ -8223,6 +8669,7 @@ class RobloxRejoinerApp:
             )
         self.log(f"หยุดโหมดเฝ้าระวังหลุดอัตโนมัติเรียบร้อยแล้ว (Auto-Rejoin รวม {total_rejoins} ครั้ง)", "warn")
         self.telegram.notify("⏹", "หยุดโหมดเฝ้าระวังหลุดแล้ว", f"Auto-Rejoin รวมทั้งหมด {total_rejoins} ครั้ง")
+        return "stopped"
 
     def _run_worker(self, cfg: AppConfig, mode: str, interval_sec: int) -> None:
         try:
