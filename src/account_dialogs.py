@@ -396,6 +396,7 @@ class AccountHubDialog:
 
         def _submit_auth() -> None:
             m = mode_var.get()
+            user_val = var_user.get().strip()
             email_val = var_email.get().strip()
             pw_val = var_pw.get()
             if m == "register" and pw_val != var_pw2.get():
@@ -409,7 +410,7 @@ class AccountHubDialog:
                     if m == "login":
                         self.client.login_with_email(email_val, pw_val)
                     elif m == "register":
-                        self.client.register_account(var_user.get().strip(), email_val, pw_val)
+                        self.client.register_account(user_val, email_val, pw_val)
                     else:
                         msg = self.client.send_forgot_password(email_val)
                         self.root.after(0, lambda: self._set_banner(f"✅ {msg}", ACCENT_GREEN_HOVER))
@@ -504,8 +505,10 @@ class AccountHubDialog:
 
                 self.root.after(0, _done)
             except AccountAPIError as exc:
-                def _err() -> None:
-                    self._set_banner(f"❌ {exc}", ACCENT_RED_HOVER)
+                err_msg = str(exc)
+
+                def _err(e: str = err_msg) -> None:
+                    self._set_banner(f"❌ {e}", ACCENT_RED_HOVER)
                     self.on_auth_changed()
                     self._render_view()
 
@@ -1174,6 +1177,9 @@ class AccountHubDialog:
                 self._set_banner("❌ กรุณากรอก Cloud Sync Passphrase เพื่อถอดรหัสก่อนกู้คืน", ACCENT_RED_HOVER)
                 return
             bk_id = str(bk.get("id") or "")
+            cur_cfg_snapshot = self.get_config()
+            do_rest_ram = bool(var_rest_ram.get())
+            do_rest_acc = bool(var_rest_acc.get())
             self._set_banner("⏳ กำลังดาวน์โหลด ตรวจสอบ AAD + SHA-256 และถอดรหัส AES-256-GCM...", ACCENT_BLUE_HOVER)
 
             def _w() -> None:
@@ -1181,9 +1187,9 @@ class AccountHubDialog:
                     _env, bundle = self.client.pull_and_decrypt_backup(bk_id, passphrase=pw)
                     restored_cfg, notes = self.client.apply_restored_bundle(
                         bundle,
-                        current_cfg=self.get_config(),
-                        restore_ram_settings=bool(var_rest_ram.get()),
-                        restore_account_data=bool(var_rest_acc.get()),
+                        current_cfg=cur_cfg_snapshot,
+                        restore_ram_settings=do_rest_ram,
+                        restore_account_data=do_rest_acc,
                     )
 
                     def _ok() -> None:

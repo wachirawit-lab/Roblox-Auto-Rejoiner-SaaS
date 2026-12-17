@@ -8,7 +8,6 @@ import os
 import random
 import re
 import shutil
-import socket
 import string
 import struct
 import subprocess
@@ -194,6 +193,58 @@ user32.SystemParametersInfoW.restype = wintypes.BOOL
 
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.GetWindowRect.restype = wintypes.BOOL
+
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetClientRect.restype = wintypes.BOOL
+
+user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+user32.ClientToScreen.restype = wintypes.BOOL
+
+user32.IsWindow.argtypes = [wintypes.HWND]
+user32.IsWindow.restype = wintypes.BOOL
+
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+user32.GetCursorPos.restype = wintypes.BOOL
+
+user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+user32.SetCursorPos.restype = wintypes.BOOL
+
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+
+user32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.COLORREF, wintypes.BYTE, wintypes.DWORD]
+user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+
+user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+user32.MapVirtualKeyW.restype = wintypes.UINT
+
+user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+user32.mouse_event.restype = None
+
+kernel32.GetProcessTimes.argtypes = [
+    wintypes.HANDLE,
+    ctypes.POINTER(wintypes.FILETIME),
+    ctypes.POINTER(wintypes.FILETIME),
+    ctypes.POINTER(wintypes.FILETIME),
+    ctypes.POINTER(wintypes.FILETIME),
+]
+kernel32.GetProcessTimes.restype = wintypes.BOOL
+
+psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
+psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+
+iphlpapi.GetExtendedUdpTable.argtypes = [
+    ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_uint32),
+    wintypes.BOOL,
+    wintypes.ULONG,
+    ctypes.c_int,
+    wintypes.ULONG,
+]
+iphlpapi.GetExtendedUdpTable.restype = wintypes.DWORD
 
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
@@ -472,6 +523,16 @@ class RobloxMonitor:
         ole32 = ctypes.windll.ole32
         ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
         ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoCreateInstance.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        ole32.CoCreateInstance.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoUninitialize.restype = None
         hr_init = ole32.CoInitializeEx(None, 0x0)  # COINIT_MULTITHREADED
         did_init = hr_init in (0, 1)  # S_OK or S_FALSE
 
@@ -678,8 +739,25 @@ class RobloxMonitor:
         except Exception:
             pass
 
+    def _is_roblox_hwnd(self, hwnd: int) -> bool:
+        """Verify `hwnd` still exists and actually belongs to a live Roblox game process (guards HWND reuse)."""
+        try:
+            if not hwnd or not user32.IsWindow(hwnd):
+                return False
+            w_pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(w_pid))
+            pid = int(w_pid.value or 0)
+            if pid <= 0:
+                return False
+            exe_p = self._get_process_exe_path(pid)
+            return bool(exe_p and exe_p.name.lower() in ROBLOX_GAME_EXES)
+        except Exception:
+            return False
+
     def _uncloak_hwnd(self, hwnd: int) -> bool:
         saved = self._cloaked_windows.pop(hwnd, None)
+        if not self._is_roblox_hwnd(hwnd):
+            return False
         try:
             user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
             user32.GetWindowLongW.restype = ctypes.c_long
@@ -751,6 +829,9 @@ class RobloxMonitor:
         count = 0
         seen: Set[int] = set()
         for hwnd in list(self._cloaked_windows.keys()):
+            if not self._is_roblox_hwnd(hwnd):
+                self._cloaked_windows.pop(hwnd, None)
+                continue
             seen.add(hwnd)
             if self._uncloak_hwnd(hwnd):
                 count += 1
@@ -1675,7 +1756,6 @@ class RobloxMonitor:
         saw_failed = False
         saw_banned = False
         failed_reason_line = ""
-        banned_reason_line = ""
         for line in lines:
             if any(p.search(line) for p in CONNECTED_PATTERNS):
                 state.awaiting_verification = False
@@ -1709,7 +1789,6 @@ class RobloxMonitor:
                 state.status_detail = "กำลังเข้าเกมหลังยืนยัน..."
             elif any(p.search(line) for p in BANNED_ACCOUNT_PATTERNS):
                 saw_banned = True
-                banned_reason_line = line
                 saw_connected = False
                 saw_failed = False
             elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
@@ -1881,6 +1960,23 @@ class RobloxMonitor:
             k32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
             k32.MapViewOfFile.restype = ctypes.c_void_p
             k32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+            k32.UnmapViewOfFile.restype = wintypes.BOOL
+            k32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+            k32.ProcessIdToSessionId.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+            nt.NtOpenDirectoryObject.argtypes = [ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, ctypes.c_void_p]
+            nt.NtOpenDirectoryObject.restype = ctypes.c_long
+            nt.NtQueryDirectoryObject.argtypes = [
+                wintypes.HANDLE,
+                ctypes.c_void_p,
+                wintypes.ULONG,
+                wintypes.BOOL,
+                wintypes.BOOL,
+                ctypes.POINTER(wintypes.ULONG),
+                ctypes.POINTER(wintypes.ULONG),
+            ]
+            nt.NtQueryDirectoryObject.restype = ctypes.c_long
 
             sid = wintypes.DWORD(0)
             k32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid))
@@ -3217,3 +3313,74 @@ class RobloxMonitor:
             if click_mode == "real_click" and has_orig:
                 user32.SetCursorPos(orig_pt.x, orig_pt.y)
         return executed_windows
+
+    def is_window_clickable_onscreen(self, pid: int) -> bool:
+        """Return True only if PID owns a visible, non-minimized, on-screen Roblox window (>=120x120)."""
+        hwnds = self.find_windows_for_pid(pid, visible_only=True)
+        if not hwnds:
+            return False
+        hwnd = hwnds[0]
+        if user32.IsIconic(hwnd):
+            return False
+        rc = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return False
+        if rc.left <= -16000 or rc.top <= -16000:
+            return False
+        crc = wintypes.RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(crc)):
+            return False
+        return (crc.right - crc.left) >= 120 and (crc.bottom - crc.top) >= 120
+
+    def send_random_human_click_to_pid(self, pid: int, restore_cursor: bool = True) -> Tuple[bool, str]:
+        """
+        Click a random safe spot (18%-82% X, 22%-78% Y — avoiding close X / topbar menu)
+        on a visible Roblox window using a curved Bezier cursor path, then restore cursor.
+        """
+        hwnds = self.find_windows_for_pid(pid, visible_only=True)
+        if not hwnds:
+            return False, "ไม่พบหน้าต่างที่แสดงอยู่"
+        hwnd = hwnds[0]
+        if user32.IsIconic(hwnd):
+            return False, "หน้าต่างพับลง Taskbar อยู่"
+        rc = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return False, "อ่านขอบหน้าต่างไม่ได้"
+        if rc.left <= -16000 or rc.top <= -16000:
+            return False, "หน้าต่างถูกซ่อนอยู่นอกหน้าจอ"
+        crc = wintypes.RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(crc)):
+            return False, "อ่านพื้นที่ Client ไม่ได้"
+        cw = crc.right - crc.left
+        ch = crc.bottom - crc.top
+        if cw < 120 or ch < 120:
+            return False, "หน้าต่างเล็กเกินไป"
+
+        rx = random.uniform(0.18, 0.82)
+        ry = random.uniform(0.22, 0.78)
+        tl = wintypes.POINT(0, 0)
+        user32.ClientToScreen(hwnd, ctypes.byref(tl))
+        sx = tl.x + int(rx * cw)
+        sy = tl.y + int(ry * ch)
+
+        MOUSEEVENTF_LEFTDOWN = 0x0002
+        MOUSEEVENTF_LEFTUP = 0x0004
+        orig_pt = wintypes.POINT()
+        has_orig = bool(user32.GetCursorPos(ctypes.byref(orig_pt))) if restore_cursor else False
+        try:
+            self._bring_hwnd_to_front_in_place(hwnd)
+            time.sleep(random.uniform(0.06, 0.12))
+            self._move_cursor_human_curve(sx, sy)
+            time.sleep(random.uniform(0.05, 0.11))
+            user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            time.sleep(random.uniform(0.045, 0.095))
+            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            if random.random() < 0.30:
+                time.sleep(random.uniform(0.06, 0.14))
+                user32.SetCursorPos(sx + random.randint(-12, 12), sy + random.randint(-8, 8))
+            return True, f"({int(rx * 100)}%, {int(ry * 100)}%)"
+        except Exception as exc:
+            return False, str(exc)
+        finally:
+            if restore_cursor and has_orig:
+                user32.SetCursorPos(orig_pt.x, orig_pt.y)

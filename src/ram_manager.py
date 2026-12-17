@@ -145,6 +145,22 @@ def get_pe_file_version(exe_path: Path) -> str:
         return ""
     try:
         version_dll = ctypes.WinDLL("version", use_last_error=True)
+        version_dll.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+        version_dll.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+        version_dll.GetFileVersionInfoW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+        ]
+        version_dll.GetFileVersionInfoW.restype = wintypes.BOOL
+        version_dll.VerQueryValueW.argtypes = [
+            ctypes.c_void_p,
+            wintypes.LPCWSTR,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.UINT),
+        ]
+        version_dll.VerQueryValueW.restype = wintypes.BOOL
         dummy = wintypes.DWORD(0)
         size = version_dll.GetFileVersionInfoSizeW(str(exe_path), ctypes.byref(dummy))
         if not size:

@@ -10,13 +10,12 @@ import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Set
 
 from account_client import AccountClient
 from account_dialogs import AccountHubDialog
 from config import (
     APP_VERSION,
-    CONFIG_PATH,
     AppConfig,
     auto_detect_ram_folder,
     get_bundled_ram_dir,
@@ -144,7 +143,10 @@ class RobloxRejoinerApp:
         self._dismissed_security_pids: set[int] = set()
         self._relogin_popup: Optional[tk.Toplevel] = None
         self._ram_dialog_lock = threading.Lock()
+        self._physical_mouse_lock = threading.Lock()
         self._session_banned_accounts: Dict[str, str] = {}
+        self._retesting_banned_accounts: set[str] = set()
+        self._suppress_selection_trace = False
         self._login_prompted_once: set[str] = set()
         self._sec_scan_busy = False
         self._idle_sync_busy = False
@@ -159,8 +161,12 @@ class RobloxRejoinerApp:
         self._next_macro_delay = 30.0
         self._last_global_rejoin_at = 0.0
         self._anti_afk_macro_busy = False
+        self._ram_click_busy = False
         self._per_pid_next_afk_at: Dict[int, float] = {}
         self._last_any_afk_sent_at: float = 0.0
+        self._per_pid_next_rand_click_at: Dict[int, float] = {}
+        self._last_any_rand_click_at: float = 0.0
+        self._last_rand_click_pid: int = 0
         self._recent_ban_events: List[float] = []
         self._recent_529_events: List[float] = []
 
@@ -305,11 +311,15 @@ class RobloxRejoinerApp:
             user32 = ctypes.WinDLL("user32", use_last_error=True)
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            user32.OpenClipboard.restype = ctypes.c_int
+            user32.CloseClipboard.argtypes = []
+            user32.CloseClipboard.restype = ctypes.c_int
             user32.GetClipboardData.argtypes = [ctypes.c_uint]
             user32.GetClipboardData.restype = ctypes.c_void_p
             kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
             kernel32.GlobalLock.restype = ctypes.c_void_p
             kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalUnlock.restype = ctypes.c_int
             if user32.OpenClipboard(None):
                 try:
                     handle = user32.GetClipboardData(CF_UNICODETEXT)
@@ -1423,6 +1433,34 @@ class RobloxRejoinerApp:
         ent_macro_sec.pack(side="left")
         ent_macro_sec.bind("<FocusOut>", lambda _e: self._save_current_config())
 
+        rclick_row = tk.Frame(inner, bg=BG_CARD)
+        rclick_row.pack(fill="x", pady=(2, 4))
+        self.var_rand_click_enabled = tk.BooleanVar(value=False)
+        self._make_check(
+            rclick_row,
+            "🖱 สุ่มคลิกหน้าจอสลับทีละไอดี (เวลาไม่ซ้ำกัน)",
+            self.var_rand_click_enabled,
+            command=self._on_rand_click_toggle,
+        ).pack(side="left")
+        tk.Label(rclick_row, text="เฉลี่ยทุก (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(8, 4))
+        self.var_rand_click_sec = tk.StringVar(value="120")
+        ent_rclick_sec = tk.Entry(
+            rclick_row,
+            textvariable=self.var_rand_click_sec,
+            width=6,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            justify="center",
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_rclick_sec.pack(side="left")
+        ent_rclick_sec.bind("<FocusOut>", lambda _e: self._save_current_config())
+
         macro_btns = tk.Frame(inner, bg=BG_CARD)
         macro_btns.pack(fill="x", pady=(0, 4))
         self.btn_macro_setup = self._make_btn(
@@ -1435,25 +1473,35 @@ class RobloxRejoinerApp:
             padx=8,
             pady=4,
         )
-        self.btn_macro_setup.pack(side="left", padx=(0, 6))
+        self.btn_macro_setup.pack(side="left", padx=(0, 5))
         self._make_btn(
             macro_btns,
-            "▶ ทดสอบ Anti-AFK",
+            "▶ Anti-AFK",
             self.test_anti_afk_now,
             bg=BG_INPUT,
             hover=ACCENT_TEAL,
             font=("Segoe UI", 8),
-            padx=8,
+            padx=7,
             pady=4,
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 5))
         self._make_btn(
             macro_btns,
-            "▶ ทดสอบ Macro",
+            "▶ Macro",
             self.test_macro_now,
             bg=BG_INPUT,
             hover=ACCENT_GREEN,
             font=("Segoe UI", 8),
-            padx=8,
+            padx=7,
+            pady=4,
+        ).pack(side="left", padx=(0, 5))
+        self._make_btn(
+            macro_btns,
+            "🖱 ทดสอบสุ่มคลิก",
+            self.test_random_click_now,
+            bg=BG_INPUT,
+            hover=ACCENT_AMBER,
+            font=("Segoe UI", 8),
+            padx=7,
             pady=4,
         ).pack(side="left")
 
@@ -1745,6 +1793,8 @@ class RobloxRejoinerApp:
         self.var_anti_afk_sec.set(str(int(self.config.anti_afk_interval_sec)))
         self.var_macro_enabled.set(self.config.macro_enabled)
         self.var_macro_sec.set(str(int(self.config.macro_interval_sec)))
+        self.var_rand_click_enabled.set(self.config.random_screen_click_enabled)
+        self.var_rand_click_sec.set(str(int(self.config.random_screen_click_interval_sec)))
         self._refresh_macro_btn_label()
         self.telegram.configure(
             self.config.telegram_enabled,
@@ -1799,12 +1849,20 @@ class RobloxRejoinerApp:
             macro_sec = max(2, min(3600, int(self.var_macro_sec.get().strip() or "30")))
         except ValueError:
             macro_sec = 30
+        try:
+            rand_click_sec = max(15, min(3600, int(self.var_rand_click_sec.get().strip() or "120")))
+        except ValueError:
+            rand_click_sec = 120
 
-        selected = [
-            acc.username
-            for acc in self.accounts
-            if self.account_vars.get(acc.username) and self.account_vars[acc.username].get()
-        ]
+        if self.accounts:
+            selected = [
+                acc.username
+                for acc in self.accounts
+                if self.account_vars.get(acc.username) and self.account_vars[acc.username].get()
+            ]
+        else:
+            # Preserve saved selection when RAM is not yet connected so saving/closing never wipes it
+            selected = list(self.config.selected_usernames)
         return AppConfig(
             ram_folder=self.var_ram_folder.get().strip(),
             auto_launch_ram=self.var_auto_launch_ram.get(),
@@ -1864,6 +1922,8 @@ class RobloxRejoinerApp:
             macro_click_mode=self.config.macro_click_mode,
             macro_curved_mouse=self.config.macro_curved_mouse,
             macro_points=list(self.config.macro_points),
+            random_screen_click_enabled=self.var_rand_click_enabled.get(),
+            random_screen_click_interval_sec=rand_click_sec,
             banned_usernames=dict(self.config.banned_usernames),
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
@@ -2804,26 +2864,93 @@ class RobloxRejoinerApp:
 
         threading.Thread(target=_w, daemon=True).start()
 
+    def _on_rand_click_toggle(self) -> None:
+        self._save_current_config()
+        if self.var_rand_click_enabled.get() and (self.var_stealth_hide.get() or self.var_auto_minimize.get()):
+            self.log(
+                "💡 หมายเหตุ: 'สุ่มคลิกหน้าจอ' ใช้เมาส์คลิกบนหน้าต่างจริง — จอที่ถูกซ่อนหรือพับลง Taskbar จะถูกข้าม (Anti-AFK กดปุ่มเบื้องหลังยังทำงานได้ปกติแม้ซ่อนจอ)",
+                "warn",
+            )
+
     def test_macro_now(self) -> None:
         pts = list(self.config.macro_points)
         if not pts:
             messagebox.showinfo("ยังไม่มีจุด Macro", "กรุณากด '🎯 ตั้งค่าจุด Macro' เพื่อจับจุดคลิกหรือเพิ่มปุ่มก่อนครับ")
             self.open_macro_dialog()
             return
+        cmode = self.config.macro_click_mode
+        if cmode == "real_click" and (self._ram_click_busy or self._security_popups):
+            self.log("⏳ กำลังคลิก RAM หรือติดหน้าต่าง Security อยู่ กรุณารอสักครู่แล้วลองใหม่", "warn")
+            return
+        safe_jitter = bool(self.var_safe_anti_ban.get())
+        curved = bool(self.config.macro_curved_mouse)
 
         def _w() -> None:
             skip = self._get_security_protected_pids()
-            n = self.monitor.run_macro_points_on_windows(
-                pts,
-                exclude_pids=skip,
-                click_mode=self.config.macro_click_mode,
-                human_jitter=self.var_safe_anti_ban.get(),
-                curved_mouse=self.config.macro_curved_mouse,
-            )
+            if cmode == "real_click":
+                if not self._physical_mouse_lock.acquire(blocking=False):
+                    self.log("⏳ เมาส์กำลังถูกใช้งานโดยระบบอื่นอยู่ กรุณาลองใหม่อีกครั้ง", "warn")
+                    return
+                try:
+                    n = self.monitor.run_macro_points_on_windows(
+                        pts,
+                        exclude_pids=skip,
+                        click_mode=cmode,
+                        human_jitter=safe_jitter,
+                        curved_mouse=curved,
+                    )
+                finally:
+                    self._physical_mouse_lock.release()
+            else:
+                n = self.monitor.run_macro_points_on_windows(
+                    pts,
+                    exclude_pids=skip,
+                    click_mode=cmode,
+                    human_jitter=safe_jitter,
+                    curved_mouse=curved,
+                )
             if n > 0:
                 self.log(f"🎯 Macro: ส่ง {len(pts)} คำสั่งไปยัง {n} จอ Roblox เรียบร้อย", "success")
             else:
-                self.log("⚠ Macro: ยังไม่พบหน้าต่าง Roblox ที่ออนไลน์อยู่", "warn")
+                self.log("⚠ Macro: ยังไม่พบหน้าต่าง Roblox ที่แสดงอยู่บนหน้าจอ", "warn")
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def test_random_click_now(self) -> None:
+        if self._ram_click_busy or self._security_popups:
+            self.log("⏳ กำลังคลิก RAM หรือติดหน้าต่าง Security อยู่ กรุณารอสักครู่แล้วลองใหม่", "warn")
+            return
+        restore_cur = bool(self.var_restore_cursor.get())
+
+        def _w() -> None:
+            if not self._physical_mouse_lock.acquire(blocking=False):
+                self.log("⏳ เมาส์กำลังถูกใช้งานอยู่ กรุณารอสักครู่แล้วลองใหม่", "warn")
+                return
+            try:
+                skip = self._get_security_protected_pids()
+                all_procs = [
+                    p
+                    for p in self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
+                    if p.hwnd and p.pid not in skip
+                ]
+                if not all_procs:
+                    self.log("⚠ สุ่มคลิกหน้าจอ: ยังไม่พบหน้าต่าง Roblox ที่ออนไลน์อยู่", "warn")
+                    return
+                clickable = [p for p in all_procs if self.monitor.is_window_clickable_onscreen(p.pid)]
+                if not clickable:
+                    self.log("⚠ สุ่มคลิกหน้าจอไม่ได้: ทุกหน้าต่าง Roblox ถูกซ่อนหรือพับลง Taskbar อยู่ (ต้องเปิดแสดงบนหน้าจอ)", "warn")
+                    return
+                candidates = [p for p in clickable if p.pid != self._last_rand_click_pid] or clickable
+                picked = random.choice(candidates)
+                ok, detail = self.monitor.send_random_human_click_to_pid(picked.pid, restore_cursor=restore_cur)
+                if ok:
+                    self._last_rand_click_pid = picked.pid
+                    uname_lbl = self._find_username_for_pid(picked.pid)
+                    self.log(f"🖱 ทดสอบสุ่มคลิก [{uname_lbl}] (PID {picked.pid}) ที่ตำแหน่ง {detail} สำเร็จ", "success")
+                else:
+                    self.log(f"⚠ สุ่มคลิก PID {picked.pid} ไม่ได้ ({detail}) — ต้องเปิดหน้าต่างไว้บนจอ (ไม่พับ/ไม่ซ่อน)", "warn")
+            finally:
+                self._physical_mouse_lock.release()
 
         threading.Thread(target=_w, daemon=True).start()
 
@@ -2836,12 +2963,13 @@ class RobloxRejoinerApp:
         return random.uniform(low, high)
 
     def _schedule_anti_afk_and_macro(self) -> None:
-        """Background timer: staggered per-PID Anti-AFK (1 window at a time) and jittered Macro."""
+        """Background timer: staggered per-PID Anti-AFK, staggered per-PID Random Screen Click, and Macro."""
         try:
             afk_on = self.var_anti_afk_enabled.get()
             mac_on = self.var_macro_enabled.get() and bool(self.config.macro_points)
+            rclick_on = self.var_rand_click_enabled.get()
             safe_mode = self.var_safe_anti_ban.get()
-            if (afk_on or mac_on) and not self._anti_afk_macro_busy:
+            if (afk_on or mac_on or rclick_on) and not self._anti_afk_macro_busy:
                 now = time.monotonic()
                 try:
                     afk_iv = max(15, min(1140, int(self.var_anti_afk_sec.get().strip() or "600")))
@@ -2851,6 +2979,10 @@ class RobloxRejoinerApp:
                     mac_iv = max(2, min(3600, int(self.var_macro_sec.get().strip() or "30")))
                 except ValueError:
                     mac_iv = 30
+                try:
+                    rc_iv = max(15, min(3600, int(self.var_rand_click_sec.get().strip() or "120")))
+                except ValueError:
+                    rc_iv = 120
 
                 jitter_pct = max(0.05, min(0.40, float(self.config.anti_ban_jitter_pct) / 100.0))
                 if not safe_mode:
@@ -2858,34 +2990,43 @@ class RobloxRejoinerApp:
                 elif self._next_macro_delay <= 0:
                     self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), True)
 
-                do_mac = mac_on and (now - self._last_macro_at >= self._next_macro_delay)
-                # Minimum gap between ANY two windows doing Anti-AFK so multiple windows NEVER fire together
+                cmode = self.config.macro_click_mode
+                # Never steal mouse while RAM automation or Security popup is active!
+                mouse_busy = self._ram_click_busy or bool(self._security_popups)
+                do_mac = mac_on and (now - self._last_macro_at >= self._next_macro_delay) and not (cmode == "real_click" and mouse_busy)
+
                 min_stagger_gap = min(20.0, max(5.0, afk_iv / 15.0)) if safe_mode else 2.0
                 can_check_afk = afk_on and (now - self._last_any_afk_sent_at >= min_stagger_gap)
 
-                if can_check_afk or do_mac:
+                # Staggered Random Screen Click: switch between accounts, unique randomized delays per account
+                min_rc_gap = min(35.0, max(12.0, rc_iv * 0.25))
+                can_check_rc = rclick_on and not mouse_busy and (now - self._last_any_rand_click_at >= min_rc_gap)
+
+                if can_check_afk or do_mac or can_check_rc:
                     self._anti_afk_macro_busy = True
                     pts_copy = list(self.config.macro_points)
-                    cmode = self.config.macro_click_mode
                     curved = self.config.macro_curved_mouse
+                    restore_cur = self.var_restore_cursor.get()
 
                     def _bg() -> None:
                         try:
                             skip = self._get_security_protected_pids()
+                            procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
+                            live_pids = {p.pid for p in procs if p.hwnd}
+                            now_bg = time.monotonic()
+
                             if can_check_afk:
-                                procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
-                                live_pids = {p.pid for p in procs if p.hwnd}
-                                # Prune closed PIDs
+                                max_afk_cap = now_bg + (afk_iv * (1.0 + jitter_pct))
                                 for old_pid in list(self._per_pid_next_afk_at.keys()):
                                     if old_pid not in live_pids:
                                         self._per_pid_next_afk_at.pop(old_pid, None)
-                                # Assign staggered random initial schedule for newly seen PIDs
-                                now_bg = time.monotonic()
                                 for pid in sorted(live_pids):
                                     if pid not in self._per_pid_next_afk_at:
                                         init_delay = random.uniform(max(10.0, afk_iv * 0.25), afk_iv * 1.15)
                                         self._per_pid_next_afk_at[pid] = now_bg + init_delay
-                                # Pick AT MOST 1 due PID per tick so windows never move simultaneously
+                                    elif self._per_pid_next_afk_at[pid] > max_afk_cap:
+                                        # Clamp down if user lowered afk_iv in UI (Fix #9)
+                                        self._per_pid_next_afk_at[pid] = max_afk_cap
                                 due = [
                                     (t_due, pid)
                                     for pid, t_due in self._per_pid_next_afk_at.items()
@@ -2903,27 +3044,104 @@ class RobloxRejoinerApp:
                                             f"🕹 Anti-AFK [{uname_lbl}] (PID {target_pid}) — รอบถัดไปของจอนี้ ~{int(next_gap)} วิ",
                                             "info",
                                         )
-                                        # Push any other already-due PIDs slightly apart so they stagger naturally
                                         for _, other_pid in due[1:]:
                                             self._per_pid_next_afk_at[other_pid] = max(
                                                 self._per_pid_next_afk_at.get(other_pid, now_bg),
                                                 self._last_any_afk_sent_at + random.uniform(min_stagger_gap, min_stagger_gap * 2.5),
                                             )
-                            if do_mac:
-                                self._last_macro_at = time.monotonic()
-                                self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
-                                n_mac = self.monitor.run_macro_points_on_windows(
-                                    pts_copy,
-                                    exclude_pids=skip,
-                                    click_mode=cmode,
-                                    human_jitter=safe_mode,
-                                    curved_mouse=curved,
-                                )
-                                if n_mac > 0:
-                                    self.log(
-                                        f"🎯 Macro อัตโนมัติ (รอบถัดไป ~{int(self._next_macro_delay)} วิ): ทำงาน {len(pts_copy)} จุดใน {n_mac} จอ",
-                                        "info",
+
+                            did_physical_rc = False
+                            if can_check_rc and not self._ram_click_busy and not self._security_popups:
+                                max_rc_cap = now_bg + (rc_iv * 1.45)
+                                for old_pid in list(self._per_pid_next_rand_click_at.keys()):
+                                    if old_pid not in live_pids:
+                                        self._per_pid_next_rand_click_at.pop(old_pid, None)
+                                for pid in sorted(live_pids):
+                                    if pid not in self._per_pid_next_rand_click_at:
+                                        # Wide random initial stagger so every window gets an independent human rhythm
+                                        self._per_pid_next_rand_click_at[pid] = now_bg + random.uniform(
+                                            min(25.0, rc_iv * 0.25), rc_iv * 1.35
+                                        )
+                                    elif self._per_pid_next_rand_click_at[pid] > max_rc_cap:
+                                        self._per_pid_next_rand_click_at[pid] = max_rc_cap
+
+                                clickable_pids = {
+                                    pid for pid in live_pids if pid not in skip and self.monitor.is_window_clickable_onscreen(pid)
+                                }
+                                rc_due = [
+                                    (t_due, pid)
+                                    for pid, t_due in self._per_pid_next_rand_click_at.items()
+                                    if pid in clickable_pids and now_bg >= t_due
+                                ]
+                                if rc_due and self._physical_mouse_lock.acquire(blocking=False):
+                                    try:
+                                        if not self._ram_click_busy and not self._security_popups:
+                                            # Prefer switching to a DIFFERENT account than last clicked
+                                            non_repeat = [x for x in rc_due if x[1] != self._last_rand_click_pid]
+                                            pool = non_repeat if non_repeat else rc_due
+                                            pool.sort(key=lambda item: item[0])
+                                            _, rc_pid = pool[0]
+                                            ok_rc, pos_info = self.monitor.send_random_human_click_to_pid(
+                                                rc_pid, restore_cursor=restore_cur
+                                            )
+                                            now_rc_done = time.monotonic()
+                                            # Unique non-repeating random delay per account (±45% human variance)
+                                            next_rc_gap = random.uniform(max(12.0, rc_iv * 0.55), max(20.0, rc_iv * 1.45))
+                                            self._per_pid_next_rand_click_at[rc_pid] = now_rc_done + next_rc_gap
+                                            if ok_rc:
+                                                did_physical_rc = True
+                                                self._last_any_rand_click_at = now_rc_done
+                                                self._last_rand_click_pid = rc_pid
+                                                uname_rc = self._find_username_for_pid(rc_pid)
+                                                self.log(
+                                                    f"🖱 สุ่มคลิก [{uname_rc}] (PID {rc_pid}) ที่ {pos_info} — คลิกจอนี้อีก ~{int(next_rc_gap)} วิ",
+                                                    "info",
+                                                )
+                                                for _, other_pid in rc_due:
+                                                    if other_pid != rc_pid:
+                                                        self._per_pid_next_rand_click_at[other_pid] = max(
+                                                            self._per_pid_next_rand_click_at.get(other_pid, now_rc_done),
+                                                            now_rc_done + random.uniform(min_rc_gap, min_rc_gap * 2.2),
+                                                        )
+                                    finally:
+                                        self._physical_mouse_lock.release()
+
+                            if do_mac and not (cmode == "real_click" and (did_physical_rc or self._ram_click_busy or self._security_popups)):
+                                if cmode == "real_click":
+                                    if self._physical_mouse_lock.acquire(blocking=False):
+                                        try:
+                                            if not self._ram_click_busy and not self._security_popups:
+                                                self._last_macro_at = time.monotonic()
+                                                self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
+                                                n_mac = self.monitor.run_macro_points_on_windows(
+                                                    pts_copy,
+                                                    exclude_pids=skip,
+                                                    click_mode=cmode,
+                                                    human_jitter=safe_mode,
+                                                    curved_mouse=curved,
+                                                )
+                                                if n_mac > 0:
+                                                    self.log(
+                                                        f"🎯 Macro อัตโนมัติ (รอบถัดไป ~{int(self._next_macro_delay)} วิ): ทำงาน {len(pts_copy)} จุดใน {n_mac} จอ",
+                                                        "info",
+                                                    )
+                                        finally:
+                                            self._physical_mouse_lock.release()
+                                else:
+                                    self._last_macro_at = time.monotonic()
+                                    self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
+                                    n_mac = self.monitor.run_macro_points_on_windows(
+                                        pts_copy,
+                                        exclude_pids=skip,
+                                        click_mode=cmode,
+                                        human_jitter=safe_mode,
+                                        curved_mouse=curved,
                                     )
+                                    if n_mac > 0:
+                                        self.log(
+                                            f"🎯 Macro อัตโนมัติ (รอบถัดไป ~{int(self._next_macro_delay)} วิ): ทำงาน {len(pts_copy)} จุดใน {n_mac} จอ",
+                                            "info",
+                                        )
                         finally:
                             self._anti_afk_macro_busy = False
 
@@ -3115,26 +3333,36 @@ class RobloxRejoinerApp:
 
         def _save_anti_ban() -> None:
             try:
-                self.var_safe_anti_ban.set(v_safe.get())
-                self.config.safe_anti_ban_mode = v_safe.get()
-                self.config.panic_brake_enabled = v_panic.get()
-                self.config.panic_ban_threshold = max(1, min(10, int(v_panic_ban.get().strip() or "2")))
-                self.config.panic_error529_threshold = max(2, min(20, int(v_panic_529.get().strip() or "3")))
-                self.config.randomize_launch_order = v_rand_order.get()
-                self.config.human_break_enabled = v_break.get()
-                self.config.human_break_work_hours = max(0.5, min(24.0, float(v_break_work.get().strip() or "6.0")))
-                self.config.human_break_rest_minutes = max(5, min(240, int(v_break_rest.get().strip() or "30")))
-                self.config.shift_rotation_enabled = v_shift.get()
-                self.config.shift_max_concurrent = max(1, min(50, int(v_shift_max.get().strip() or "10")))
-                self.config.shift_duration_hours = max(0.5, min(24.0, float(v_shift_hrs.get().strip() or "4.0")))
-                self.config.anti_ban_jitter_pct = max(5, min(40, int(v_jitter.get().strip() or "20")))
-                self.config.anti_ban_rejoin_cooldown_sec = max(15, min(300, int(v_cd.get().strip() or "45")))
-                self.config.anti_ban_burst_max = max(2, min(10, int(v_burst_max.get().strip() or "3")))
-                self.config.anti_ban_burst_pause_min = max(2, min(60, int(v_burst_min.get().strip() or "10")))
-                self.config.macro_curved_mouse = v_curved.get()
+                parsed_panic_ban = max(1, min(10, int(v_panic_ban.get().strip() or "2")))
+                parsed_panic_529 = max(2, min(20, int(v_panic_529.get().strip() or "3")))
+                parsed_break_work = max(0.5, min(24.0, float(v_break_work.get().strip() or "6.0")))
+                parsed_break_rest = max(5, min(240, int(v_break_rest.get().strip() or "30")))
+                parsed_shift_max = max(1, min(50, int(v_shift_max.get().strip() or "10")))
+                parsed_shift_hrs = max(0.5, min(24.0, float(v_shift_hrs.get().strip() or "4.0")))
+                parsed_jitter = max(5, min(40, int(v_jitter.get().strip() or "20")))
+                parsed_cd = max(15, min(300, int(v_cd.get().strip() or "45")))
+                parsed_burst_max = max(2, min(10, int(v_burst_max.get().strip() or "3")))
+                parsed_burst_min = max(2, min(60, int(v_burst_min.get().strip() or "10")))
             except ValueError:
                 messagebox.showwarning("ค่าไม่ถูกต้อง", "กรุณากรอกตัวเลขให้ถูกต้องในทุกช่องครับ", parent=dlg)
                 return
+            self.var_safe_anti_ban.set(v_safe.get())
+            self.config.safe_anti_ban_mode = v_safe.get()
+            self.config.panic_brake_enabled = v_panic.get()
+            self.config.panic_ban_threshold = parsed_panic_ban
+            self.config.panic_error529_threshold = parsed_panic_529
+            self.config.randomize_launch_order = v_rand_order.get()
+            self.config.human_break_enabled = v_break.get()
+            self.config.human_break_work_hours = parsed_break_work
+            self.config.human_break_rest_minutes = parsed_break_rest
+            self.config.shift_rotation_enabled = v_shift.get()
+            self.config.shift_max_concurrent = parsed_shift_max
+            self.config.shift_duration_hours = parsed_shift_hrs
+            self.config.anti_ban_jitter_pct = parsed_jitter
+            self.config.anti_ban_rejoin_cooldown_sec = parsed_cd
+            self.config.anti_ban_burst_max = parsed_burst_max
+            self.config.anti_ban_burst_pause_min = parsed_burst_min
+            self.config.macro_curved_mouse = v_curved.get()
             self._save_current_config()
             self.log(
                 f"🛡 บันทึกการตั้งค่ากันแบนขั้นสุดแล้ว (Jitter ±{self.config.anti_ban_jitter_pct}% | "
@@ -3631,6 +3859,9 @@ class RobloxRejoinerApp:
 
     def _apply_restored_cloud_config(self, restored_cfg: AppConfig, notes: List[str]) -> None:
         self.config = restored_cfg
+        self._retesting_banned_accounts.clear()
+        # Clear existing checkbox vars so refresh_accounts applies restored_cfg.selected_usernames
+        self.account_vars = {}
         self.license_client = LicenseClient(self.config.license_api_url)
         self.account_client.set_api_base_url(self.config.license_api_url)
         save_config(self.config)
@@ -3646,6 +3877,9 @@ class RobloxRejoinerApp:
             self.log(f"☁️ {n}", "success")
         if self.controller.get_status().connected:
             self.refresh_accounts()
+        else:
+            self._auto_launch_ram_if_needed()
+            self.root.after(1800, lambda: self.refresh_accounts(initial=True, retry_left=4))
 
     def _get_live_config_for_sync(self) -> AppConfig:
         try:
@@ -4169,15 +4403,15 @@ class RobloxRejoinerApp:
         _check_latest()
 
     def _is_account_banned_for_session(self, username: str) -> bool:
-        return bool(
-            username
-            and (username in self._session_banned_accounts or username in self.config.banned_usernames)
-        )
+        if not username or username in self._retesting_banned_accounts:
+            return False
+        return bool(username in self._session_banned_accounts or username in self.config.banned_usernames)
 
     def _clear_account_banned(self, username: str) -> None:
         """Clear persistent & session ban status once the user re-checks and successfully enters the game."""
         if not username:
             return
+        self._retesting_banned_accounts.discard(username)
         self._session_banned_accounts.pop(username, None)
         st = self.tracked_states.get(username)
         if st:
@@ -4188,7 +4422,7 @@ class RobloxRejoinerApp:
             self.log(f"🔓 [{username}] เข้าเกมได้สำเร็จ — ปลดสถานะโดนแบนเรียบร้อย", "success")
 
     def _mark_account_banned_for_session(
-        self, username: str, reason: str = "", notify: bool = True
+        self, username: str, reason: str = "", notify: bool = True, trigger_panic: bool = True
     ) -> None:
         clean_reason = " ".join((reason or "").split())[:120] or "Account Banned / Terminated"
         if not username:
@@ -4197,7 +4431,10 @@ class RobloxRejoinerApp:
                 "error",
             )
             return
-        already_marked = self._is_account_banned_for_session(username)
+        was_persisted_before = username in self.config.banned_usernames
+        was_retesting = username in self._retesting_banned_accounts
+        self._retesting_banned_accounts.discard(username)
+        already_marked = (username in self._session_banned_accounts or was_persisted_before) and not was_retesting
         self._session_banned_accounts[username] = clean_reason
         self.config.banned_usernames[username] = clean_reason
         if username in self.config.selected_usernames:
@@ -4240,21 +4477,29 @@ class RobloxRejoinerApp:
                     username=username,
                     category="error",
                 )
-            # Global Panic Brake (System 1): stop everything if >= N new bans within 1 hour
-            if self.config.safe_anti_ban_mode and self.config.panic_brake_enabled:
+            # Global Panic Brake (System 1): count ONLY newly discovered live bans during active run (never preflight scans)
+            if (
+                trigger_panic
+                and self.is_running
+                and not was_persisted_before
+                and self.config.safe_anti_ban_mode
+                and self.config.panic_brake_enabled
+            ):
                 now_b = time.monotonic()
                 self._recent_ban_events = [t for t in self._recent_ban_events if now_b - t <= 3600.0]
                 self._recent_ban_events.append(now_b)
                 if len(self._recent_ban_events) >= max(1, int(self.config.panic_ban_threshold)):
+                    ban_cnt = len(self._recent_ban_events)
+                    self._recent_ban_events.clear()
                     self.stop_event.set()
                     msg_pb = (
-                        f"🚨 PANIC BRAKE ทำงาน! พบไอดีโดนแบน {len(self._recent_ban_events)} ไอดีภายใน 1 ชม. "
+                        f"🚨 PANIC BRAKE ทำงาน! พบไอดีโดนแบนใหม่ {ban_cnt} ไอดีภายใน 1 ชม. "
                         "— หยุดเปิด/Rejoin ทั้งหมดทันทีเพื่อป้องกันโดน Ban Wave ยกเครื่อง"
                     )
                     self.log(msg_pb, "error")
                     self._set_run_banner(
                         "🚨 PANIC BRAKE: หยุดฉุกเฉินกันแบนยกเครื่อง",
-                        f"โดนแบน {len(self._recent_ban_events)} ไอดีใน 1 ชม. — กรุณาตรวจสอบก่อนรันต่อ",
+                        f"โดนแบนใหม่ {ban_cnt} ไอดีใน 1 ชม. — กรุณาตรวจสอบก่อนรันต่อ",
                         ACCENT_RED_HOVER,
                     )
                     self.telegram.notify("🚨", "PANIC BRAKE หยุดฉุกเฉิน!", msg_pb, username=username, category="error")
@@ -4275,12 +4520,12 @@ class RobloxRejoinerApp:
             except Exception:
                 banned_map = {}
             for u, why in banned_map.items():
-                self._mark_account_banned_for_session(u, why)
+                self._mark_account_banned_for_session(u, why, trigger_panic=False)
         active = [u for u in cleaned if not self._is_account_banned_for_session(u)]
         skipped_cnt = len(cleaned) - len(active)
         if log_summary and skipped_cnt > 0:
             self.log(
-                f"⛔ ข้ามบัญชีที่โดนแบนอัตโนมัติ {skipped_cnt} ไอดี (เหลือทำงาน {len(active)} ไอดี) จนกว่าจะเปิดโปรแกรมใหม่",
+                f"⛔ ข้ามบัญชีที่โดนแบนอัตโนมัติ {skipped_cnt} ไอดี (เหลือทำงาน {len(active)} ไอดี) จนกว่าจะติ๊กเลือกใหม่และเข้าเกมได้",
                 "warn",
             )
         return active
@@ -6305,17 +6550,24 @@ class RobloxRejoinerApp:
 
         self.accounts = accounts
         self.account_vars = {}
-        for acc in accounts:
-            var = tk.BooleanVar(value=(acc.username in checked_set))
-            var.trace_add("write", lambda *_a: self._on_selection_changed())
-            self.account_vars[acc.username] = var
-            st = self.tracked_states.setdefault(acc.username, AccountMonitorState(username=acc.username))
-            if not st.userid and acc.username in self.config.username_userids:
-                st.userid = self.config.username_userids[acc.username]
-            if acc.username in self._session_banned_accounts:
-                st.banned_in_session = True
-                st.status = "banned"
-                st.status_detail = "⛔ โดนแบน (ข้ามจนเปิดใหม่)"
+        self._suppress_selection_trace = True
+        try:
+            for acc in accounts:
+                is_banned_now = (
+                    acc.username in self._session_banned_accounts or acc.username in self.config.banned_usernames
+                ) and acc.username not in self._retesting_banned_accounts
+                var = tk.BooleanVar(value=(acc.username in checked_set) and not is_banned_now)
+                var.trace_add("write", lambda *_a: self._on_selection_changed())
+                self.account_vars[acc.username] = var
+                st = self.tracked_states.setdefault(acc.username, AccountMonitorState(username=acc.username))
+                if not st.userid and acc.username in self.config.username_userids:
+                    st.userid = self.config.username_userids[acc.username]
+                if is_banned_now:
+                    st.banned_in_session = True
+                    st.status = "banned"
+                    st.status_detail = "⛔ โดนแบน (เอาติ๊กออก — ติ๊กเลือกใหม่เพื่อลองเข้า)"
+        finally:
+            self._suppress_selection_trace = False
 
         self._render_account_list()
         self._update_selected_counter()
@@ -6377,9 +6629,16 @@ class RobloxRejoinerApp:
             return
 
         for idx, acc in enumerate(self.accounts):
-            is_persist_banned = acc.username in self.config.banned_usernames
+            is_persist_banned = (
+                acc.username in self.config.banned_usernames
+                and acc.username not in self._retesting_banned_accounts
+            )
             if is_persist_banned and acc.username in self.account_vars:
-                self.account_vars[acc.username].set(False)
+                self._suppress_selection_trace = True
+                try:
+                    self.account_vars[acc.username].set(False)
+                finally:
+                    self._suppress_selection_trace = False
             row_bg = "#1D2027" if idx % 2 == 0 else "#181A1F"
             row = tk.Frame(self.acc_list_frame, bg=row_bg)
             row.pack(fill="x", padx=4, pady=2)
@@ -6391,17 +6650,26 @@ class RobloxRejoinerApp:
 
             def _on_acc_chk_click(u: str = acc.username) -> None:
                 v = self.account_vars.get(u)
-                if v is not None and v.get() and self._is_account_banned_for_session(u):
-                    # Temporarily allow re-testing this account; permanent ban clears only after entering game
+                if v is not None and v.get() and (u in self._session_banned_accounts or u in self.config.banned_usernames):
+                    # Temporarily allow re-testing in memory; persistent ban in config.json clears ONLY after entering game
+                    self._retesting_banned_accounts.add(u)
                     self._session_banned_accounts.pop(u, None)
-                    self.config.banned_usernames.pop(u, None)
                     st_u = self.tracked_states.get(u)
                     if st_u:
                         st_u.banned_in_session = False
                         st_u.status = "idle"
                         st_u.status_detail = "รอทดสอบเข้าเกม (เคยโดนแบน)"
                     self._update_account_badge(u, "idle", "รอทดสอบเข้าเกม (เคยโดนแบน)")
-                    self.log(f"🔄 [{u}] ติ๊กเลือกใหม่แล้ว — พร้อมให้ลองเข้าเกม (หากเข้าไม่ได้จะติดสถานะโดนแบนอีก)", "info")
+                    self.log(f"🔄 [{u}] ติ๊กเลือกใหม่แล้ว — พร้อมให้ลองเข้าเกม (ปลดสถานะแบนถาวรเมื่อเข้าเกมได้จริง)", "info")
+                elif v is not None and not v.get() and u in self._retesting_banned_accounts:
+                    self._retesting_banned_accounts.discard(u)
+                    if u in self.config.banned_usernames:
+                        st_u = self.tracked_states.get(u)
+                        if st_u:
+                            st_u.banned_in_session = True
+                            st_u.status = "banned"
+                            st_u.status_detail = "⛔ โดนแบน (เอาติ๊กออก — ติ๊กเลือกใหม่เพื่อลองเข้า)"
+                        self._update_account_badge(u, "banned", "⛔ โดนแบน (เอาติ๊กออก — ติ๊กเลือกใหม่เพื่อลองเข้า)")
                 self._on_selection_changed()
 
             chk = tk.Checkbutton(
@@ -6484,6 +6752,8 @@ class RobloxRejoinerApp:
                 w_bind.bind("<Button-3>", _popup_acc_menu)
 
     def _on_selection_changed(self) -> None:
+        if self._suppress_selection_trace:
+            return
         self._update_selected_counter()
         self._save_current_config()
 
@@ -6493,12 +6763,33 @@ class RobloxRejoinerApp:
         self.lbl_selected_count.configure(text=f"เลือกแล้ว {selected} / {total} ไอดี")
 
     def select_all_accounts(self) -> None:
-        for var in self.account_vars.values():
-            var.set(True)
+        skipped_ban = 0
+        self._suppress_selection_trace = True
+        try:
+            for u, var in self.account_vars.items():
+                if self._is_account_banned_for_session(u):
+                    var.set(False)
+                    skipped_ban += 1
+                else:
+                    var.set(True)
+        finally:
+            self._suppress_selection_trace = False
+        self._on_selection_changed()
+        if skipped_ban > 0:
+            self.log(f"⛔ ข้าม {skipped_ban} ไอดีที่โดนแบนระหว่างเลือกทั้งหมด (หากต้องการลองใหม่ให้ติ๊กทีละไอดี)", "info")
 
     def clear_all_accounts(self) -> None:
-        for var in self.account_vars.values():
-            var.set(False)
+        self._suppress_selection_trace = True
+        try:
+            for u, var in self.account_vars.items():
+                var.set(False)
+                if u in self._retesting_banned_accounts:
+                    self._retesting_banned_accounts.discard(u)
+                    if u in self.config.banned_usernames:
+                        self._update_account_badge(u, "banned", "⛔ โดนแบน (เอาติ๊กออก — ติ๊กเลือกใหม่เพื่อลองเข้า)")
+        finally:
+            self._suppress_selection_trace = False
+        self._on_selection_changed()
 
     # ── Core Per-Account Rejoin Helper ──────────────────────────────────────────
 
@@ -6808,33 +7099,43 @@ class RobloxRejoinerApp:
                 continue
             self.monitor.close_pid(stray_pid)
 
+    def _get_effective_main_account(self, usernames: List[str], cfg: AppConfig) -> str:
+        """Resolve a deterministic non-banned main account shared by launch ordering and action selection."""
+        configured = (cfg.main_account_username or "").strip()
+        if configured and not self._is_account_banned_for_session(configured):
+            for u in list(usernames) + list(cfg.selected_usernames):
+                if u.lower() == configured.lower():
+                    return u
+            return configured
+        for u in cfg.selected_usernames:
+            if not self._is_account_banned_for_session(u):
+                return u
+        for u in usernames:
+            if not self._is_account_banned_for_session(u):
+                return u
+        return usernames[0] if usernames else (cfg.selected_usernames[0] if cfg.selected_usernames else "")
+
     def _resolve_action_for_account(self, username: str, cfg: AppConfig) -> tuple[str, str]:
         """
         Return (ram_button_action, follow_target_username) for a given account.
         In 'MainJoinOthersFollow' mode: main account uses 'Join Server', all others 'Follow' main.
         """
         if cfg.action == "MainJoinOthersFollow":
-            active_selected = [u for u in cfg.selected_usernames if not self._is_account_banned_for_session(u)]
-            main_u = (cfg.main_account_username or "").strip()
-            if not main_u or self._is_account_banned_for_session(main_u):
-                main_u = active_selected[0] if active_selected else (
-                    cfg.selected_usernames[0] if cfg.selected_usernames else ""
-                )
+            main_u = self._get_effective_main_account(cfg.selected_usernames, cfg)
             if not main_u or username.lower() == main_u.lower():
                 return "Join Server", ""
             return "Follow", main_u
         return cfg.action, ""
 
-    @staticmethod
-    def _order_usernames_main_first(usernames: List[str], cfg: AppConfig) -> List[str]:
-        """Put main_account_username at index 0 when MainJoinOthersFollow is active, and optionally shuffle rest."""
+    def _order_usernames_main_first(self, usernames: List[str], cfg: AppConfig) -> List[str]:
+        """Put effective main account at index 0 when MainJoinOthersFollow is active, and optionally shuffle rest."""
         do_shuffle = bool(cfg.safe_anti_ban_mode and cfg.randomize_launch_order)
         if cfg.action != "MainJoinOthersFollow":
             out = list(usernames)
             if do_shuffle:
                 random.shuffle(out)
             return out
-        main_u = (cfg.main_account_username or "").strip().lower()
+        main_u = self._get_effective_main_account(usernames, cfg).lower()
         if not main_u:
             out = list(usernames)
             if do_shuffle:
@@ -6908,16 +7209,33 @@ class RobloxRejoinerApp:
                         ws_launched = ws_ok
 
         if not ws_launched:
-            self.controller.rejoin_account(
-                username=username,
-                action=effective_action,
-                click_mode=eff_click_mode,
-                select_to_click_delay=cfg.select_to_click_delay,
-                restore_cursor=cfg.restore_cursor,
-                follow_target=follow_target,
-                place_id=cfg.ram_place_id,
-                job_id=cfg.ram_job_id,
-            )
+            self._ram_click_busy = True
+            try:
+                if eff_click_mode == "real_click":
+                    with self._physical_mouse_lock:
+                        self.controller.rejoin_account(
+                            username=username,
+                            action=effective_action,
+                            click_mode=eff_click_mode,
+                            select_to_click_delay=cfg.select_to_click_delay,
+                            restore_cursor=cfg.restore_cursor,
+                            follow_target=follow_target,
+                            place_id=cfg.ram_place_id,
+                            job_id=cfg.ram_job_id,
+                        )
+                else:
+                    self.controller.rejoin_account(
+                        username=username,
+                        action=effective_action,
+                        click_mode=eff_click_mode,
+                        select_to_click_delay=cfg.select_to_click_delay,
+                        restore_cursor=cfg.restore_cursor,
+                        follow_target=follow_target,
+                        place_id=cfg.ram_place_id,
+                        job_id=cfg.ram_job_id,
+                    )
+            finally:
+                self._ram_click_busy = False
 
         time.sleep(0.25)
         immediate_auth_err, immediate_ban_err = self._check_ram_error_dialogs()
@@ -7115,12 +7433,12 @@ class RobloxRejoinerApp:
             return
         if self._is_account_banned_for_session(username):
             self.log(
-                f"⛔ ข้าม '{username}': บัญชีโดนแบนในเซสชันนี้ (หากต้องการลองใหม่ให้ปิดแล้วเปิดโปรแกรมใหม่)",
+                f"⛔ ข้าม '{username}': บัญชีติดสถานะโดนแบน (หากต้องการลองเข้าใหม่ ให้ติ๊กเลือกช่องหน้าชื่อไอดีนี้ก่อน)",
                 "warn",
             )
             self._set_run_banner(
                 f"⛔ ข้าม: {username}",
-                "บัญชีโดนแบนในเซสชันนี้ — ปิดเปิดโปรแกรมใหม่เพื่อรีเซ็ตสถานะ",
+                "บัญชีติดสถานะโดนแบน — ติ๊กเลือกช่องหน้าชื่อไอดีนี้ใหม่หากต้องการลองเข้าเกม",
                 ACCENT_RED_HOVER,
             )
             return
@@ -7146,7 +7464,7 @@ class RobloxRejoinerApp:
                 if not self._preflight_check_banned_accounts([username], log_summary=False):
                     self._set_run_banner(
                         f"⛔ ข้าม: {username}",
-                        "ตรวจพบว่าบัญชีนี้โดนแบน — ข้ามอัตโนมัติจนกว่าจะเปิดโปรแกรมใหม่",
+                        "ตรวจพบว่าบัญชีนี้โดนแบน — เอาติ๊กออกและติดสถานะโดนแบนอัตโนมัติ",
                         ACCENT_RED_HOVER,
                     )
                     return
@@ -7287,7 +7605,7 @@ class RobloxRejoinerApp:
             time.sleep(2.5)
             try:
                 if (
-                    self.var_stealth_hide.get()
+                    self.config.stealth_hide_windows
                     and pid not in self._security_popups
                     and self.monitor.is_pid_alive(pid)
                 ):
@@ -7297,6 +7615,16 @@ class RobloxRejoinerApp:
                 pass
 
         threading.Thread(target=_w, daemon=True).start()
+
+    def _close_all_security_popups(self) -> None:
+        def _do() -> None:
+            for pid in list(self._security_popups.keys()):
+                popup = self._security_popups.pop(pid, None)
+                if popup and popup.winfo_exists():
+                    popup.destroy()
+            self._dismissed_security_pids.clear()
+
+        self.root.after(0, _do)
 
     def _close_security_popup_for_pid(self, pid: Optional[int]) -> None:
         if not pid:
@@ -8118,11 +8446,27 @@ class RobloxRejoinerApp:
             and len(all_valid) > max(1, int(cfg.shift_max_concurrent))
         )
         batch_size = max(1, int(cfg.shift_max_concurrent))
-        shifts: List[List[str]] = (
-            [all_valid[i : i + batch_size] for i in range(0, len(all_valid), batch_size)]
-            if use_shift
-            else [all_valid]
-        )
+        if use_shift:
+            # Keep main_account_username present in EVERY shift if MainJoinOthersFollow mode is used (Fix #3)
+            main_u_low = (cfg.main_account_username or "").strip().lower()
+            has_shared_main = (
+                cfg.action == "MainJoinOthersFollow"
+                and main_u_low
+                and any(u.lower() == main_u_low for u in all_valid)
+                and batch_size >= 2
+            )
+            if has_shared_main:
+                main_exact = next(u for u in all_valid if u.lower() == main_u_low)
+                alts = [u for u in all_valid if u.lower() != main_u_low]
+                alt_per_shift = max(1, batch_size - 1)
+                shifts = [
+                    [main_exact] + alts[i : i + alt_per_shift]
+                    for i in range(0, len(alts), alt_per_shift)
+                ]
+            else:
+                shifts = [all_valid[i : i + batch_size] for i in range(0, len(all_valid), batch_size)]
+        else:
+            shifts = [all_valid]
         shift_idx = 0
         work_deadline: Optional[float] = (
             time.monotonic() + self._jittered_seconds(cfg.human_break_work_hours * 3600.0, 0.10, cfg.safe_anti_ban_mode)
@@ -8181,6 +8525,16 @@ class RobloxRejoinerApp:
                     f"ปิดเกมพัก ~{int(rest_sec // 60)} นาที เพื่อป้องกันการออนไลน์ 24 ชม. ต่อเนื่อง",
                 )
                 self.monitor.close_all_games(include_tray=True)
+                self._close_all_security_popups()
+                for u_rst in cur_batch:
+                    st_r = self.tracked_states.get(u_rst)
+                    if st_r and not self._is_account_banned_for_session(u_rst):
+                        st_r.pid = None
+                        st_r.log_path = None
+                        st_r.awaiting_verification = False
+                        st_r.status = "idle"
+                        st_r.status_detail = "😴 พักเบรก"
+                        self._update_account_badge(u_rst, "idle", "😴 พักเบรก")
                 rest_end = time.monotonic() + rest_sec
                 while not self.stop_event.is_set():
                     rem = rest_end - time.monotonic()
@@ -8215,6 +8569,16 @@ class RobloxRejoinerApp:
                     f"ปิดจอกะเดิมและเตรียมเปิด {len(shifts[next_idx])} ไอดีของกะใหม่",
                 )
                 self.monitor.close_all_games(include_tray=True)
+                self._close_all_security_popups()
+                for u_rst in cur_batch:
+                    st_r = self.tracked_states.get(u_rst)
+                    if st_r and not self._is_account_banned_for_session(u_rst):
+                        st_r.pid = None
+                        st_r.log_path = None
+                        st_r.awaiting_verification = False
+                        st_r.status = "idle"
+                        st_r.status_detail = "🔁 รอกะถัดไป"
+                        self._update_account_badge(u_rst, "idle", "🔁 รอกะถัดไป")
                 gap_s = random.uniform(15.0, 28.0)
                 self._set_run_banner(
                     f"🔁 กำลังสลับไปยังกะ {next_idx + 1}/{len(shifts)}",
@@ -8320,12 +8684,26 @@ class RobloxRejoinerApp:
                     need_launch.append(u)
 
             if need_launch:
-                sub_cfg = AppConfig(**{**cfg.__dict__, "selected_usernames": need_launch})
+                eff_main = self._get_effective_main_account(usernames, cfg)
+                sub_cfg = AppConfig(
+                    **{
+                        **cfg.__dict__,
+                        "selected_usernames": need_launch,
+                        "main_account_username": eff_main if cfg.action == "MainJoinOthersFollow" else cfg.main_account_username,
+                    }
+                )
                 if not self._execute_one_round(sub_cfg):
                     self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
                     return "stopped"
         elif cfg.watchdog_launch_initial:
-            shift_cfg = AppConfig(**{**cfg.__dict__, "selected_usernames": list(usernames)})
+            eff_main = self._get_effective_main_account(usernames, cfg)
+            shift_cfg = AppConfig(
+                **{
+                    **cfg.__dict__,
+                    "selected_usernames": list(usernames),
+                    "main_account_username": eff_main if cfg.action == "MainJoinOthersFollow" else cfg.main_account_username,
+                }
+            )
             if not self._execute_one_round(shift_cfg):
                 self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
                 return "stopped"
@@ -8815,13 +9193,16 @@ class RobloxRejoinerApp:
                 return
 
             # Timed auto-loop mode
+            jpct_loop = max(0.05, min(0.40, float(cfg.anti_ban_jitter_pct) / 100.0))
+            jitter_note = f" | สุ่มเวลา ±{int(jpct_loop * 100)}%" if cfg.safe_anti_ban_mode else ""
             self.log(
-                f"เริ่มโหมดวนลูปตั้งเวลา (ทุกๆ {cfg.loop_minutes} นาที {cfg.loop_seconds} วินาที)",
+                f"เริ่มโหมดวนลูปตั้งเวลา (ทุกๆ {cfg.loop_minutes} นาที {cfg.loop_seconds} วินาที{jitter_note})",
                 "info",
             )
             if not cfg.run_immediately_on_loop:
+                first_wait = int(round(self._jittered_seconds(float(interval_sec), jpct_loop, cfg.safe_anti_ban_mode)))
                 if not self._sleep_interruptible(
-                    interval_sec,
+                    max(1, first_wait),
                     title="สถานะ: รอเริ่มรอบแรก (Auto Loop)",
                     countdown_prefix="เริ่มรอบแรกในอีก:",
                 ):
@@ -8831,8 +9212,9 @@ class RobloxRejoinerApp:
             while not self.stop_event.is_set():
                 if not self._execute_one_round(cfg):
                     break
+                loop_wait = int(round(self._jittered_seconds(float(interval_sec), jpct_loop, cfg.safe_anti_ban_mode)))
                 if not self._sleep_interruptible(
-                    interval_sec,
+                    max(1, loop_wait),
                     title=f"สถานะ: รอเริ่มรอบถัดไป (เสร็จแล้ว {self.round_count} รอบ)",
                     countdown_prefix="รอบถัดไปในอีก:",
                 ):
@@ -8893,8 +9275,11 @@ class RobloxRejoinerApp:
             self.root.after(6000, self._stealth_sweep)
 
     def _on_stealth_toggle(self) -> None:
+        should_hide = bool(self.var_stealth_hide.get())
+        self._save_current_config()
+
         def _worker() -> None:
-            if self.var_stealth_hide.get():
+            if should_hide:
                 skip = self._get_security_protected_pids()
                 n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
                 self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ", "info")
@@ -8903,7 +9288,6 @@ class RobloxRejoinerApp:
                 self.log(f"👁 แสดงจอ Roblox กลับมาแล้ว {n} จอ", "info")
 
         threading.Thread(target=_worker, daemon=True).start()
-        self._save_current_config()
 
     def _on_close(self) -> None:
         try:

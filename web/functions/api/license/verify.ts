@@ -1,4 +1,5 @@
 import { hmacSha256Hex } from "../_shared/crypto";
+import { getSyncedLatestRelease } from "../_shared/releaseSync";
 import { SupabaseAdmin } from "../_shared/supabaseAdmin";
 import { errorResponse, getCfg, jsonResponse, normalizeRelease, type Env } from "../_shared/types";
 
@@ -10,14 +11,6 @@ interface LicenseRow {
   expires_at: string;
   status: string;
   is_trial: boolean;
-}
-
-interface ReleaseRow {
-  version: string;
-  download_url: string;
-  sha256: string;
-  changelog: string;
-  is_mandatory: boolean;
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -100,10 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       app_version: appVersion || null,
     });
 
-    const releases = await db.select<ReleaseRow>(
-      "app_releases",
-      "select=version,download_url,sha256,changelog,is_mandatory&order=published_at.desc&limit=1"
-    );
+    const latestRelease = await getSyncedLatestRelease(db, env, request.url);
 
     const serverTime = Math.floor(now / 1000);
     const sigPayload = `${lic.license_key}|${boundHwid}|${lic.expires_at}|${serverTime}`;
@@ -118,7 +108,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       days_left: Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24))),
       server_time: serverTime,
       signature,
-      latest_release: normalizeRelease(releases[0], origin),
+      latest_release: normalizeRelease(latestRelease, origin),
     });
   } catch (err) {
     return errorResponse(`เกิดข้อผิดพลาดในการตรวจสอบ License: ${(err as Error).message}`, 500);

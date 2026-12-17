@@ -8,7 +8,7 @@ import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 
 DEFAULT_RAM_DIR = Path(r"D:\Roblox.Account.Manager")

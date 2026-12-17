@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
+
+
+_CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.4.0"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -155,6 +159,8 @@ class AppConfig:
     macro_click_mode: str = "real_click"   # "real_click" or "background"
     macro_curved_mouse: bool = True        # human-like Bezier curved mouse movement in Macro
     macro_points: List[dict] = field(default_factory=list)
+    random_screen_click_enabled: bool = False
+    random_screen_click_interval_sec: int = 120
     banned_usernames: Dict[str, str] = field(default_factory=dict)
 
     # SaaS License / Auto-Updater
@@ -280,6 +286,10 @@ def load_config() -> AppConfig:
             cfg.shift_duration_hours = max(0.5, min(24.0, float(raw["shift_duration_hours"])))
         if isinstance(raw.get("macro_curved_mouse"), bool):
             cfg.macro_curved_mouse = raw["macro_curved_mouse"]
+        if isinstance(raw.get("random_screen_click_enabled"), bool):
+            cfg.random_screen_click_enabled = raw["random_screen_click_enabled"]
+        if isinstance(raw.get("random_screen_click_interval_sec"), (int, float)):
+            cfg.random_screen_click_interval_sec = max(15, min(3600, int(raw["random_screen_click_interval_sec"])))
         if isinstance(raw.get("banned_usernames"), dict):
             cfg.banned_usernames = {
                 str(k): str(v)[:120] for k, v in raw["banned_usernames"].items() if k
@@ -374,11 +384,15 @@ def load_config() -> AppConfig:
 
 
 def save_config(cfg: AppConfig) -> None:
-    try:
-        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(
-            json.dumps(asdict(cfg), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
+    payload = json.dumps(asdict(cfg), ensure_ascii=False, indent=2)
+    with _CONFIG_LOCK:
+        try:
+            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = CONFIG_PATH.with_name(f"{CONFIG_PATH.name}.{threading.get_ident()}.tmp")
+            tmp_path.write_text(payload, encoding="utf-8")
+            os.replace(tmp_path, CONFIG_PATH)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)  # type: ignore[possibly-undefined]
+            except Exception:
+                pass

@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
-import os
 import platform
 import secrets
 import shutil
@@ -634,6 +633,29 @@ class AccountClient:
             if restore_account_data:
                 files_to_write.extend(["AccountData.json", "AccountControlData.json"])
 
+            has_valid_ram_payload = any(
+                fname in ALLOWED_RAM_SYNC_FILES
+                and isinstance(ram_files.get(fname), str)
+                and ram_files.get(fname, "").strip()
+                for fname in files_to_write
+            )
+            ram_closed_for_restore = False
+            ram_still_open_with_games = False
+            if has_valid_ram_payload:
+                try:
+                    from roblox_monitor import RobloxProcessMonitor
+
+                    mon = RobloxProcessMonitor()
+                    if mon.is_ram_running():
+                        if mon.count_game_clients() == 0:
+                            mon.close_ram_processes()
+                            time.sleep(0.6)
+                            ram_closed_for_restore = True
+                        else:
+                            ram_still_open_with_games = True
+                except Exception:
+                    pass
+
             restored_names: List[str] = []
             has_dpapi_acct = False
             for fname in files_to_write:
@@ -656,6 +678,10 @@ class AccountClient:
 
             if restored_names:
                 notes.append(f"กู้คืนไฟล์ RAM ({', '.join(restored_names)}) ลงใน {target_dir} สำเร็จ")
+                if ram_closed_for_restore:
+                    notes.append("ปิด RAM เดิมก่อนเขียนไฟล์ให้แล้ว (ระบบจะเปิด RAM ใหม่พร้อมค่าที่กู้คืนให้อัตโนมัติ)")
+                elif ram_still_open_with_games:
+                    notes.append("มีหน้าต่างเกม Roblox เปิดอยู่ — แนะนำให้รีสตาร์ท RAM 1 ครั้งหลังปิดเกมเพื่อโหลดไฟล์ที่กู้คืน")
             if has_dpapi_acct:
                 notes.append(
                     "หมายเหตุ AccountData.json: ไฟล์จาก RAM เข้ารหัสด้วย Windows DPAPI ของเครื่องเดิม "

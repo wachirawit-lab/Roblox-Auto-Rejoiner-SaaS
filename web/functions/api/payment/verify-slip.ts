@@ -162,23 +162,56 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return errorResponse("สลิปนี้ถูกใช้งานไปแล้ว ไม่สามารถใช้ซ้ำได้", 409);
     }
 
-    // 6. Create new License Key OR extend the selected existing License Key
-    const { license: activeLicense, action } = await grantOrExtendLicense(
-      db,
-      user.id,
-      payment.plans.duration_days,
-      payment.license_id
-    );
+    // 6. Atomically claim payment + UNIQUE slip_trans_ref FIRST to prevent double-grant race conditions
+    let claimedRows: { id: string }[] = [];
+    try {
+      claimedRows = await db.update<{ id: string }>(
+        "payments",
+        `id=eq.${encodeURIComponent(payment.id)}&status=neq.paid`,
+        {
+          status: "paid",
+          slip_trans_ref: transRef,
+          slip_sender_name: senderName,
+          reject_reason: "",
+          raw_verify_response: slipJson,
+          verified_at: new Date().toISOString(),
+        }
+      );
+    } catch (claimErr) {
+      const em = String((claimErr as Error).message || "");
+      if (em.includes("23505") || em.toLowerCase().includes("duplicate") || em.toLowerCase().includes("unique")) {
+        return errorResponse("สลิปนี้ถูกใช้งานไปแล้ว ไม่สามารถใช้ซ้ำได้", 409);
+      }
+      throw claimErr;
+    }
+    if (!claimedRows.length) {
+      return errorResponse("รายการนี้ชำระเงินสำเร็จไปแล้ว", 409);
+    }
 
-    // 7. Mark payment as paid (UNIQUE constraint on slip_trans_ref enforces atomicity)
+    // 7. Create new License Key OR extend the selected existing License Key (roll back claim if grant fails)
+    let activeLicense: { id: string; license_key: string; expires_at: string };
+    let action: "new" | "renew";
+    try {
+      const granted = await grantOrExtendLicense(
+        db,
+        user.id,
+        payment.plans.duration_days,
+        payment.license_id
+      );
+      activeLicense = granted.license;
+      action = granted.action;
+    } catch (grantErr) {
+      await db
+        .update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
+          status: "pending",
+          slip_trans_ref: null,
+        })
+        .catch(() => undefined);
+      throw grantErr;
+    }
+
     await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
-      status: "paid",
       license_id: activeLicense.id,
-      slip_trans_ref: transRef,
-      slip_sender_name: senderName,
-      reject_reason: "",
-      raw_verify_response: slipJson,
-      verified_at: new Date().toISOString(),
     });
 
     const msg =
