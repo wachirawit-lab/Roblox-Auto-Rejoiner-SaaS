@@ -1,6 +1,15 @@
 import { BookOpen, CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
 
-export type RouteName = "home" | "guide" | "login" | "register" | "dashboard" | "topup" | "admin";
+export type RouteName =
+  | "home"
+  | "guide"
+  | "login"
+  | "register"
+  | "forgot-password"
+  | "reset-password"
+  | "dashboard"
+  | "topup"
+  | "admin";
 
 interface NavbarProps {
   route: RouteName;

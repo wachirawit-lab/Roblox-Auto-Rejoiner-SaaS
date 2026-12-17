@@ -14,6 +14,8 @@ function routeFromPath(): RouteName {
   if (p === "/guide") return "guide";
   if (p === "/login") return "login";
   if (p === "/register") return "register";
+  if (p === "/forgot-password") return "forgot-password";
+  if (p === "/reset-password") return "reset-password";
   if (p === "/dashboard") return "dashboard";
   if (p === "/topup") return "topup";
   if (p === "/admin") return "admin";
@@ -56,8 +58,11 @@ export function App() {
       setReady(true);
       if (ok) {
         refreshSession();
-        const { data: sub } = supabase.auth.onAuthStateChange(() => {
+        const { data: sub } = supabase.auth.onAuthStateChange((event) => {
           refreshSession();
+          if (event === "PASSWORD_RECOVERY") {
+            navigate("reset-password");
+          }
         });
         unsub = () => sub.subscription.unsubscribe();
       }
@@ -105,6 +110,12 @@ export function App() {
           {route === "guide" && <GuidePage navigate={navigate} isLoggedIn={Boolean(userEmail)} />}
           {route === "login" && <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />}
           {route === "register" && <AuthPage mode="register" navigate={navigate} onSuccess={refreshSession} />}
+          {route === "forgot-password" && (
+            <AuthPage mode="forgot-password" navigate={navigate} onSuccess={refreshSession} />
+          )}
+          {route === "reset-password" && (
+            <AuthPage mode="reset-password" navigate={navigate} onSuccess={refreshSession} />
+          )}
           {route === "dashboard" &&
             (userEmail ? (
               <DashboardPage navigate={navigate} />

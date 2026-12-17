@@ -32,12 +32,22 @@ export async function requireAuth(
 
   // Auto-create profile row if trigger hasn't populated it yet
   if (!profiles.length) {
-    profiles = await db.insert<AuthUser>("profiles", {
-      id: authInfo.id,
-      email: authInfo.email,
-      display_name: authInfo.email.split("@")[0],
-      role: expectedRole,
-    });
+    const baseName = authInfo.email.split("@")[0].trim() || "user";
+    try {
+      profiles = await db.insert<AuthUser>("profiles", {
+        id: authInfo.id,
+        email: authInfo.email,
+        display_name: baseName,
+        role: expectedRole,
+      });
+    } catch {
+      profiles = await db.insert<AuthUser>("profiles", {
+        id: authInfo.id,
+        email: authInfo.email,
+        display_name: `${baseName}_${authInfo.id.slice(0, 6)}`,
+        role: expectedRole,
+      });
+    }
   }
 
   const profile = profiles[0];

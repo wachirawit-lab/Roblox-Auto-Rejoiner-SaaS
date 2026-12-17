@@ -105,20 +105,37 @@ security definer set search_path = public
 as $$
 declare
     assigned_role text := 'user';
+    candidate_name text;
 begin
     -- Fixed admin strictly for wachirawit.kru@gmail.com only
     if lower(coalesce(new.email, '')) = 'wachirawit.kru@gmail.com' then
         assigned_role := 'admin';
     end if;
 
-    insert into public.profiles (id, email, display_name, role)
-    values (
-        new.id,
-        new.email,
-        coalesce(new.raw_user_meta_data ->> 'display_name', split_part(new.email, '@', 1)),
-        assigned_role
-    )
-    on conflict (id) do nothing;
+    candidate_name := nullif(
+        trim(
+            coalesce(
+                new.raw_user_meta_data ->> 'display_name',
+                new.raw_user_meta_data ->> 'full_name',
+                new.raw_user_meta_data ->> 'name',
+                split_part(coalesce(new.email, ''), '@', 1)
+            )
+        ),
+        ''
+    );
+    if candidate_name is null then
+        candidate_name := 'user_' || left(new.id::text, 6);
+    end if;
+
+    begin
+        insert into public.profiles (id, email, display_name, role)
+        values (new.id, new.email, candidate_name, assigned_role)
+        on conflict (id) do nothing;
+    exception when unique_violation then
+        insert into public.profiles (id, email, display_name, role)
+        values (new.id, new.email, candidate_name || '_' || left(new.id::text, 6), assigned_role)
+        on conflict (id) do nothing;
+    end;
     return new;
 end;
 $$;
