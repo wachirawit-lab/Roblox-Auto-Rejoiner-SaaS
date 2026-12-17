@@ -73,7 +73,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
       items: [
         "เข้าสู่ระบบได้ทั้งบนเว็บไซต์และกดปุ่ม '👤 เข้าสู่ระบบ' ในตัวโปรแกรมโดยตรง (รองรับอีเมล/รหัสผ่าน, สมัครสมาชิกฟรี, ลืมรหัสผ่าน และเข้าสู่ระบบด้วย Gmail)",
         "กดปุ่ม '💳 เติมวัน / ซื้อคีย์' ในโปรแกรมเพื่อรับฟรี 7 วัน, รีเซ็ต HWID ย้ายเครื่อง หรือสร้าง QR PromptPay + แนบสลิปตรวจอัตโนมัติในโปรแกรมทันที",
-        "กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองตั้งค่า Auto Rejoiner + RAMSettings.ini (+ AccountData.json แบบ Opt-in) โดยเข้ารหัส Zero-Knowledge AES-256-GCM จากเครื่องคุณก่อนส่งขึ้น Cloud",
+        "กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองตั้งค่า Auto Rejoiner + RAMSettings.ini (+ AccountData.json แบบ Opt-in) โดยเข้ารหัส AES-256-GCM จากเครื่องคุณก่อนส่งขึ้น Cloud",
         "สามารถกดปุ่ม 'อัปเดต' ในโปรแกรมเพื่อเช็กและติดตั้ง Auto Rejoiner เวอร์ชันใหม่ได้อัตโนมัติใน 1 คลิก",
       ],
     },

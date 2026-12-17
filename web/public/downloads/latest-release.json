@@ -1,8 +1,8 @@
 {
-  "version": "1.4.4",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.4.exe",
-  "sha256": "b0ba5ea0c846a38ee4ccd99e37745445f1050be405e2ee8f21428ad820bf45cb",
-  "changelog": "เพิ่มระบบ Live Farm Monitor Dashboard (/monitor) ดูสถานะฟาร์มทุกเครื่องแบบเรียลไทม์บนหน้าเว็บ (ออนไลน์ / หลุด / ติด Verify / โดนแบน / สถิติ Uptime / Rejoin / RAM) โดยไม่ใช้ Executor ปลอดภัย 100% และเชื่อมต่อตรงผ่าน Supabase RLS + Realtime (ไม่กินโควตา Cloudflare 100k req/วัน)",
+  "version": "1.4.5",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.5.exe",
+  "sha256": "5b4c4b96d8c429d14dde5edd3fb01b788318816f0596dbc9f773cbe9b9323d58",
+  "changelog": "ปรับข้อความระบบความปลอดภัยบนหน้าเว็บและในโปรแกรมให้อ่านเข้าใจง่ายขึ้น (เปลี่ยนคำว่า Zero-Knowledge เป็น เข้ารหัส E2EE / เข้ารหัสความปลอดภัยสูง)",
   "is_mandatory": false,
-  "published_at": "2026-12-17T19:23:55Z"
+  "published_at": "2026-12-17T19:28:22Z"
 }

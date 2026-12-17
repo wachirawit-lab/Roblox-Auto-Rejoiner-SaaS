@@ -226,7 +226,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
                 เปิดหลายจอ จัดเรียงอัตโนมัติ เฝ้าระวังหลุด &amp; คุม RAM ครบจบในโปรแกรมเดียว
               </h2>
               <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                ลดภาระเครื่องสุดขีด ด้วยระบบซ่อนหน้าต่าง RAM เบื้องหลัง, ปิดเสียงเกมทุกจออัตโนมัติ, ข้ามไอดีโดนแบนอัจฉริยะ และย้ายการตั้งค่าข้ามเครื่องได้แบบ Zero-Knowledge
+                ลดภาระเครื่องสุดขีด ด้วยระบบซ่อนหน้าต่าง RAM เบื้องหลัง, ปิดเสียงเกมทุกจออัตโนมัติ, ข้ามไอดีโดนแบนอัจฉริยะ และย้ายการตั้งค่าข้ามเครื่องแบบเข้ารหัสข้อมูล 100%
               </p>
             </div>
             <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
@@ -257,7 +257,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
               <p className="mt-0.5 text-slate-400">ข้ามไอดีแบน + แจ้งเตือน Human Verify ผ่าน Telegram</p>
             </div>
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
-              <p className="font-bold text-cyan-300">🔐 Zero-Knowledge 100%</p>
+              <p className="font-bold text-cyan-300">🔐 เข้ารหัส 100%</p>
               <p className="mt-0.5 text-slate-400">เข้ารหัสจากเครื่องคุณ แม้แต่ Admin ก็ดูไม่ได้</p>
             </div>
           </div>
@@ -375,21 +375,21 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
         </div>
       </section>
 
-      {/* Zero-Knowledge 100% Security Section */}
+      {/* End-to-End Encryption 100% Security Section */}
       <section className="mt-14 overflow-hidden rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-[#0f1f1c] via-[#121923] to-[#11151f] p-6 shadow-2xl shadow-emerald-950/20 sm:p-8">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-1 text-xs font-bold text-emerald-300">
               <ShieldCheck className="h-4 w-4" />
-              ZERO-KNOWLEDGE SECURITY GUARANTEE • ปลอดภัย 100%
+              END-TO-END ENCRYPTION GUARANTEE • เข้ารหัสปลอดภัย 100%
             </div>
             <h2 className="mt-3 text-2xl font-extrabold leading-tight text-white sm:text-3xl">
-              ข้อมูลของคุณถูกป้องกันระดับ Zero-Knowledge{" "}
+              ข้อมูลของคุณถูกเข้ารหัสความปลอดภัยสูง{" "}
               <span className="text-emerald-400">แม้แต่ Admin เองก็ไม่สามารถเข้าถึงข้อมูลได้</span>
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-slate-300">
               เราออกแบบระบบ Cloud Sync และการจัดเก็บข้อมูลทั้งหมดโดยยึดหลัก{" "}
-              <strong className="text-white">Zero-Knowledge End-to-End Encryption (E2EE)</strong>{" "}
+              <strong className="text-white">การเข้ารหัสข้อมูลแบบ End-to-End Encryption (E2EE)</strong>{" "}
               ข้อมูลบัญชี การตั้งค่า RAM และรหัสลับของคุณจะถูกเข้ารหัสบนเครื่องของคุณเอง 100% ก่อนส่งออกจากเครื่อง
               เซิร์ฟเวอร์เก็บเพียงข้อมูลที่ถูกเข้ารหัสแล้ว (Ciphertext) ที่ไม่มีใครเปิดอ่านได้
             </p>

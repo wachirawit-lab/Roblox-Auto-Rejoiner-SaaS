@@ -154,7 +154,7 @@ class AccountHubDialog:
         top_line.pack(fill="x", padx=14, pady=(10, 6))
         tk.Label(
             top_line,
-            text="🛡 ศูนย์สมาชิก, เติมวัน PromptPay & Cloud Sync (Zero-Knowledge E2EE)",
+            text="🛡 ศูนย์สมาชิก, เติมวัน PromptPay & Cloud Sync (เข้ารหัส E2EE)",
             font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
@@ -1153,14 +1153,14 @@ class AccountHubDialog:
             btn_up.pack(anchor="w", pady=(10, 4))
             upload_btn_holder.append(btn_up)
 
-    # ── Tab 3: Zero-Knowledge E2EE Cloud Sync ─────────────────────────────────
+    # ── Tab 3: End-to-End Encrypted Cloud Sync ────────────────────────────────
 
     def _render_cloud_tab(self) -> None:
         sec_box = tk.Frame(self.body, bg="#13252C", highlightbackground="#0EA5E9", highlightthickness=1)
         sec_box.pack(fill="x", padx=6, pady=(4, 10))
         tk.Label(
             sec_box,
-            text="🔐 Zero-Knowledge End-to-End Encryption (กัน Hack & กันคนนอกอ่าน 100%)",
+            text="🔐 เข้ารหัสข้อมูล End-to-End Encryption (กัน Hack & กันคนนอกอ่าน 100%)",
             font=(UI_FONT, 10, "bold"),
             fg="#7DD3FC",
             bg="#13252C",

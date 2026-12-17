@@ -512,7 +512,7 @@ class AccountClient:
         except Exception as exc:
             raise AccountAPIError(f"ส่งสลิปตรวจสอบไม่สำเร็จ: {exc}") from exc
 
-    # ── Zero-Knowledge E2EE Cloud Sync ───────────────────────────────────────
+    # ── Encrypted E2EE Cloud Sync ────────────────────────────────────────────
 
     def list_cloud_backups(self, slot_name: str = "default") -> List[Dict[str, Any]]:
         q = urllib.parse.urlencode({"slot": slot_name})

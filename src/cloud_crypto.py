@@ -1,4 +1,4 @@
-"""Zero-Knowledge End-to-End Encryption (AES-256-GCM + PBKDF2-HMAC-SHA256) and Windows DPAPI Session Vault."""
+"""End-to-End Encryption (AES-256-GCM + PBKDF2-HMAC-SHA256) and Windows DPAPI Session Vault."""
 
 from __future__ import annotations
 

@@ -323,12 +323,12 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
         </div>
       </div>
 
-      {/* Zero-Knowledge E2EE Cloud Backups */}
+      {/* Encrypted Cloud Backups (E2EE) */}
       <div className="rounded-2xl border border-slate-800 bg-[#151922] p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Cloud className="h-5 w-5 text-cyan-400" />
-            <h2 className="text-base font-bold text-white">สำรองการตั้งค่าบน Cloud (Zero-Knowledge E2EE)</h2>
+            <h2 className="text-base font-bold text-white">สำรองการตั้งค่าบน Cloud (เข้ารหัส E2EE)</h2>
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" /> เข้ารหัส AES-256-GCM จากเครื่องคุณเท่านั้น

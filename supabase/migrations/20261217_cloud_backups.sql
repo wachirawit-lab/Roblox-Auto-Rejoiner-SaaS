@@ -1,4 +1,4 @@
--- Idempotent Migration: Zero-Knowledge E2EE Cloud Backups table & RLS
+-- Idempotent Migration: End-to-End Encrypted Cloud Backups table & RLS
 create table if not exists public.cloud_backups (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null references public.profiles(id) on delete cascade,
