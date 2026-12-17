@@ -1119,6 +1119,14 @@ class RobloxRejoinerApp:
         self.var_auto_minimize = tk.BooleanVar(value=False)
         self._make_check(inner, "พับจอ Roblox ลง Taskbar อัตโนมัติหลังเปิดเกม (ลดโหลดการ์ดจอสูงสุด)", self.var_auto_minimize).pack(anchor="w", pady=(1, 1))
 
+        self.var_stealth_hide = tk.BooleanVar(value=False)
+        self._make_check(
+            inner,
+            "🫥 ซ่อนจอ Roblox แบบไม่เห็นบนหน้าจอ/Taskbar/Alt-Tab (ยังรันอยู่ — หน้าต่าง Security จะแสดงให้เอง)",
+            self.var_stealth_hide,
+            command=self._on_stealth_toggle,
+        ).pack(anchor="w", pady=(1, 1))
+
         self.var_auto_mute = tk.BooleanVar(value=False)
         self._make_check(inner, "ปิดเสียงทุกหน้าต่าง Roblox อัตโนมัติ (ทั้งเพลง + เสียงเอฟเฟกต์)", self.var_auto_mute).pack(anchor="w", pady=(1, 2))
 
@@ -1566,6 +1574,7 @@ class RobloxRejoinerApp:
         self.var_auto_trim_ram.set(self.config.auto_trim_ram)
         self.var_auto_resize.set(self.config.auto_resize_windows)
         self.var_auto_minimize.set(self.config.auto_minimize_windows)
+        self.var_stealth_hide.set(self.config.stealth_hide_windows)
         self.var_auto_mute.set(self.config.auto_mute_audio)
         preset = f"{self.config.window_width}x{self.config.window_height}"
         if preset not in ("480x360", "640x480", "800x600"):
@@ -1657,6 +1666,7 @@ class RobloxRejoinerApp:
             windows_per_row=per_row,
             auto_trim_ram=self.var_auto_trim_ram.get(),
             auto_minimize_windows=self.var_auto_minimize.get(),
+            stealth_hide_windows=self.var_stealth_hide.get(),
             auto_mute_audio=self.var_auto_mute.get(),
             telegram_enabled=self.var_tg_enabled.get(),
             telegram_notify_mode=self.var_tg_mode.get(),
@@ -3487,6 +3497,7 @@ class RobloxRejoinerApp:
                 if popup and popup.winfo_exists():
                     popup.destroy()
                 self._dismissed_security_pids.discard(pid)
+                self._recloak_pid_later(pid)
                 uname = self._find_username_for_pid(pid)
                 if self.monitor.is_pid_alive(pid):
                     st = self.tracked_states.get(uname)
@@ -6331,6 +6342,26 @@ class RobloxRejoinerApp:
         self.skip_verify_event.set()
         self.log("ผู้ใช้กด 'ทำต่อเลย' — ดำเนินการต่อ...", "info")
 
+    def _recloak_pid_later(self, pid: int) -> None:
+        """After Security verification finishes, hide that window again if stealth mode is on."""
+        if not pid:
+            return
+
+        def _w() -> None:
+            time.sleep(2.5)
+            try:
+                if (
+                    self.var_stealth_hide.get()
+                    and pid not in self._security_popups
+                    and self.monitor.is_pid_alive(pid)
+                ):
+                    for h in self.monitor.find_windows_for_pid(pid, visible_only=False):
+                        self.monitor._cloak_hwnd(h)
+            except Exception:
+                pass
+
+        threading.Thread(target=_w, daemon=True).start()
+
     def _close_security_popup_for_pid(self, pid: Optional[int]) -> None:
         if not pid:
             return
@@ -6339,6 +6370,7 @@ class RobloxRejoinerApp:
             if popup and popup.winfo_exists():
                 popup.destroy()
             self._dismissed_security_pids.discard(pid)
+            self._recloak_pid_later(pid)
         self.root.after(0, _do)
 
     def _wait_for_human_verification(
@@ -7054,6 +7086,12 @@ class RobloxRejoinerApp:
             if min_cnt > 0:
                 self.log(f"🗕 พับจอ Roblox ลง Taskbar อัตโนมัติแล้ว {min_cnt} จอ", "info")
 
+        if cfg.stealth_hide_windows and not self.stop_event.is_set():
+            skip = set(self._security_popups.keys())
+            hid = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
+            if hid > 0:
+                self.log(f"🫥 ซ่อนจอ Roblox แบบไม่เห็นแล้ว {hid} จอ (ยังรันอยู่เบื้องหลัง)", "info")
+
         if cfg.auto_trim_ram and not self.stop_event.is_set():
             trimmed = self.monitor.trim_roblox_memory(set_low_priority=True)
             if trimmed > 0:
@@ -7591,7 +7629,24 @@ class RobloxRejoinerApp:
         finally:
             self._set_controls_running(False)
 
+    def _on_stealth_toggle(self) -> None:
+        def _worker() -> None:
+            if self.var_stealth_hide.get():
+                skip = set(self._security_popups.keys())
+                n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
+                self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ", "info")
+            else:
+                n = self.monitor.uncloak_all_roblox_windows()
+                self.log(f"👁 แสดงจอ Roblox กลับมาแล้ว {n} จอ", "info")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self._save_current_config()
+
     def _on_close(self) -> None:
+        try:
+            self.monitor.uncloak_all_roblox_windows()
+        except Exception:
+            pass
         self.stop_event.set()
         self._save_current_config()
         self.telegram.close()

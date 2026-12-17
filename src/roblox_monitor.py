@@ -30,6 +30,12 @@ PROCESS_QUERY_INFORMATION = 0x0400
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 STILL_ACTIVE = 259
+GWL_EXSTYLE_CLOAK = -20
+WS_EX_LAYERED_CLOAK = 0x00080000
+WS_EX_TRANSPARENT_CLOAK = 0x00000020
+WS_EX_TOOLWINDOW_CLOAK = 0x00000080
+WS_EX_APPWINDOW_CLOAK = 0x00040000
+LWA_ALPHA_CLOAK = 0x00000002
 SW_SHOW = 5
 SW_SHOWMINNOACTIVE = 7
 SW_RESTORE = 9
@@ -355,6 +361,7 @@ class RobloxMonitor:
 
     def __init__(self) -> None:
         self._tray_cache: Dict[int, bool] = {}
+        self._cloaked_windows: Dict[int, int] = {}
         self._log_cache: Dict[int, Path] = {}
         self._crash_handler_cache: Dict[int, int] = {}
         self._pid_userid_cache: Dict[int, str] = {}
@@ -607,6 +614,68 @@ class RobloxMonitor:
                 kernel32.CloseHandle(hproc)
         return trimmed
 
+    def _cloak_hwnd(self, hwnd: int) -> bool:
+        """Make a window fully transparent, click-through and hidden from Taskbar/Alt-Tab (still running)."""
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        user32.SetWindowLongW.restype = ctypes.c_long
+        user32.SetLayeredWindowAttributes.argtypes = [
+            wintypes.HWND, wintypes.DWORD, ctypes.c_ubyte, wintypes.DWORD
+        ]
+        user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+        cur = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK)) & 0xFFFFFFFF
+        if hwnd not in self._cloaked_windows:
+            self._cloaked_windows[hwnd] = cur
+        elif (cur & WS_EX_LAYERED_CLOAK) and (cur & WS_EX_TRANSPARENT_CLOAK):
+            return False  # already cloaked
+        new_ex = (cur & ~WS_EX_APPWINDOW_CLOAK) | WS_EX_LAYERED_CLOAK | WS_EX_TOOLWINDOW_CLOAK | WS_EX_TRANSPARENT_CLOAK
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, ctypes.c_long(new_ex - (1 << 32) if new_ex >= (1 << 31) else new_ex).value)
+        user32.SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA_CLOAK)
+        user32.SetWindowPos(
+            hwnd, None, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x0020,  # FRAMECHANGED
+        )
+        return True
+
+    def _uncloak_hwnd(self, hwnd: int) -> bool:
+        saved = self._cloaked_windows.pop(hwnd, None)
+        if saved is None:
+            return False
+        try:
+            user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA_CLOAK)
+            val = saved - (1 << 32) if saved >= (1 << 31) else saved
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, val)
+            user32.SetWindowPos(
+                hwnd, None, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x0020 | SWP_SHOWWINDOW,
+            )
+        except Exception:
+            return False
+        return True
+
+    def cloak_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
+        """Hide all Roblox game windows invisibly (not on screen/Taskbar) while they keep running."""
+        exclude = exclude_pids or set()
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
+        count = 0
+        for proc in procs:
+            if not proc.hwnd:
+                continue
+            if proc.pid in exclude:
+                self._uncloak_hwnd(proc.hwnd)
+                continue
+            if self._cloak_hwnd(proc.hwnd):
+                count += 1
+        return count
+
+    def uncloak_all_roblox_windows(self) -> int:
+        count = 0
+        for hwnd in list(self._cloaked_windows.keys()):
+            if self._uncloak_hwnd(hwnd):
+                count += 1
+        return count
+
     def minimize_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
         """Minimize Roblox game windows without stealing focus to slash GPU/VRAM load."""
         exclude = exclude_pids or set()
@@ -804,6 +873,8 @@ class RobloxMonitor:
             return False
 
         hwnd = hwnds[0]
+        for h in hwnds:
+            self._uncloak_hwnd(h)
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, SW_RESTORE)
             time.sleep(0.15)

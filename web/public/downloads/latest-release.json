@@ -1,8 +1,8 @@
 {
-  "version": "1.2.1",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.1.exe",
-  "sha256": "3bfb793a9d8b4e3de37f08de81da40e6c848e0187f7e9aba97f7e68587c6436b",
-  "changelog": "1) ให้ขึ้นหน้าเตือน Login ใหม่ใน RAM เพียงครั้งเดียวต่อไอดี/เซสชัน หากผู้ใช้ข้ามหรือ Login แล้วยังเข้าเกมไม่สำเร็จ จะถือว่าบัญชีโดนแบน/ระงับและข้ามให้อัตโนมัติทันทีโดยไม่เด้งถามซ้ำอีก 2) ป้องกันและแก้ปัญหาเปิด Roblox ไม่ขึ้นตอนซ่อน RAM (Roblox SingleInstanceGuard Error 1400 / ROBLOX_singletonEvent ค้างจาก Tray): ห้ามปิดโปรเซส Tray เจ้าของ .shm ขณะจออื่นเปิดอยู่ และตรวจจับแครชตอนเปิดเพื่อรีเซ็ต Multi-Roblox ให้อัตโนมัติ",
+  "version": "1.2.2",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.2.exe",
+  "sha256": "7ad1579b46ee04a7f0f53bad5509d933b438d55005f59ecfb29601167f570694",
+  "changelog": "1) เพิ่มโหมดซ่อนจอ Roblox แบบไม่เห็นบนหน้าจอ/Taskbar/Alt-Tab (ยังรันอยู่เบื้องหลัง) และแสดงจอ Human Verification ให้อัตโนมัติ แล้วซ่อนกลับหลังยืนยันเสร็จ 2) แก้ route Cloud Sync บนเว็บ",
   "is_mandatory": false,
-  "published_at": "2026-12-17T09:44:16Z"
+  "published_at": "2026-12-17T10:51:58Z"
 }
