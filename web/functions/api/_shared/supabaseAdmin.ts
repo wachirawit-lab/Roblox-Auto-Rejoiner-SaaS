@@ -68,6 +68,36 @@ export class SupabaseAdmin {
     return { id: raw.id, email: raw.email || email };
   }
 
+  async generateRecoveryLink(
+    email: string,
+    redirectTo: string
+  ): Promise<{ hashedToken: string; actionLink: string }> {
+    const res = await fetch(`${this.baseUrl}/auth/v1/admin/generate_link`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify({
+        type: "recovery",
+        email,
+        options: { redirect_to: redirectTo },
+      }),
+    });
+    const raw = (await res.json().catch(() => ({}))) as {
+      msg?: string;
+      message?: string;
+      error?: string;
+      action_link?: string;
+      hashed_token?: string;
+      properties?: { action_link?: string; hashed_token?: string };
+    };
+    const hashedToken = raw.properties?.hashed_token || raw.hashed_token || "";
+    const actionLink = raw.properties?.action_link || raw.action_link || "";
+    if (!res.ok || !hashedToken) {
+      const errMsg = raw.msg || raw.message || raw.error || `HTTP ${res.status}`;
+      throw new Error(errMsg);
+    }
+    return { hashedToken, actionLink };
+  }
+
   async select<T = Record<string, unknown>>(table: string, query: string): Promise<T[]> {
     const res = await fetch(`${this.baseUrl}/rest/v1/${table}?${query}`, {
       headers: this.headers(),

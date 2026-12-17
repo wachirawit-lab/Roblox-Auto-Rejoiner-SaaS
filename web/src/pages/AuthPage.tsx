@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, CheckCircle2, KeyRound, Mail } from "lucide-react";
-import { supabase } from "../lib/supabase";
+import { getPublicOrigin, supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
 
 interface AuthPageProps {
@@ -107,6 +107,27 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
     setCheckingRecovery(true);
 
     async function checkSession() {
+      const tokenHash = searchParams.get("token_hash");
+      const otpType = (searchParams.get("type") || "recovery") as "recovery" | "email" | "signup" | "magiclink";
+
+      if (tokenHash) {
+        const { data: verifyData, error: verifyErr } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: otpType,
+        });
+        window.history.replaceState({}, "", window.location.pathname);
+        if (!cancelled) {
+          if (verifyErr) {
+            setError(translateAuthError(verifyErr.message));
+            setHasRecoverySession(false);
+          } else {
+            setHasRecoverySession(Boolean(verifyData.session));
+          }
+          setCheckingRecovery(false);
+        }
+        return;
+      }
+
       const { data } = await supabase.auth.getSession();
       if (!cancelled) {
         setHasRecoverySession(Boolean(data.session));
@@ -114,8 +135,9 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
       }
     }
 
-    // Small delay if PKCE ?code= exchange is still finishing
-    const timer = setTimeout(checkSession, 250);
+    // Check immediately for ?token_hash= or wait briefly if PKCE ?code= exchange is still finishing
+    const delayMs = searchParams.get("token_hash") ? 0 : 250;
+    const timer = setTimeout(checkSession, delayMs);
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
       if (event === "PASSWORD_RECOVERY" || session) {
@@ -134,12 +156,19 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
   async function handleGoogleAuth() {
     setError("");
     setInfoMessage("");
+    const publicOrigin = getPublicOrigin();
+    if (!publicOrigin) {
+      setError(
+        "ห้ามใช้ localhost หรือ 127.0.0.1 ในลิงก์เข้าสู่ระบบ กรุณาเปิดผ่าน URL เว็บไซต์จริงหรือตั้งค่า SITE_URL ใน Cloudflare"
+      );
+      return;
+    }
     setGoogleLoading(true);
     try {
       const { error: oauthErr } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/dashboard`,
+          redirectTo: `${publicOrigin}/dashboard`,
         },
       });
       if (oauthErr) throw oauthErr;
@@ -158,12 +187,43 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
       const cleanEmail = email.trim().toLowerCase();
 
       if (mode === "forgot-password") {
+        const apiRes = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        const apiData = (await apiRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          mode?: "website_email" | "supabase_recover";
+          site_origin?: string;
+          message?: string;
+          error?: string;
+        };
+        if (!apiRes.ok || !apiData.ok) {
+          throw new Error(apiData.error || "ไม่สามารถส่งลิงก์ตั้งรหัสผ่านใหม่ได้");
+        }
+
+        if (apiData.mode === "website_email") {
+          setInfoMessage(
+            apiData.message ||
+              `ส่งอีเมลพร้อมลิงก์ตั้งรหัสผ่านใหม่จากเว็บไซต์ไปที่ ${cleanEmail} แล้ว กรุณาตรวจสอบกล่องข้อความ (รวมถึง Spam / จดหมายขยะ)`
+          );
+          return;
+        }
+
+        const publicOrigin = apiData.site_origin || getPublicOrigin();
+        if (!publicOrigin) {
+          throw new Error(
+            "ห้ามใช้ localhost หรือ 127.0.0.1 ในลิงก์ยืนยัน กรุณาเปิดผ่าน URL เว็บไซต์จริงหรือตั้งค่า SITE_URL ใน Cloudflare"
+          );
+        }
+
         const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-          redirectTo: `${window.location.origin}/reset-password`,
+          redirectTo: `${publicOrigin}/reset-password`,
         });
         if (resetErr) throw resetErr;
         setInfoMessage(
-          `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${cleanEmail} แล้ว กรุณาตรวจสอบกล่องข้อความ (รวมถึงโฟลเดอร์ Spam / จดหมายขยะ) แล้วคลิกลิงก์ในอีเมลเพื่อตั้งรหัสผ่านใหม่`
+          `ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${cleanEmail} (${publicOrigin}/reset-password) แล้ว กรุณาตรวจสอบกล่องข้อความ (รวมถึง Spam / จดหมายขยะ)`
         );
         return;
       }
