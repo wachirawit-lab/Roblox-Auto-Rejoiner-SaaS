@@ -1,8 +1,8 @@
 {
-  "version": "1.1.2",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.2.exe",
-  "sha256": "f8e4cae7af205ebe3d50aced236781543cf47ff5b74e6c79e22503e2bc3b08bf",
-  "changelog": "1) โหลด 20 อันดับเกม Roblox ที่มีคนเล่นมากที่สุดอัปเดตสดใน Dropdown อัตโนมัติ (+ ปุ่ม 🔥 Top 20) 2) เพิ่มปุ่ม '+ เพิ่มเกม' เพื่อเพิ่ม/ลบ List เกมและ Place ID เอง (พร้อมปุ่มดึงชื่อเกมจาก Place ID/ลิงก์) และจำเกมที่เลือกไว้ถาวร 3) อัปเดตคู่มือในโปรแกรมและหน้าเว็บไซต์ให้ตรงกับ v1.1.2 ครบทุกฟีเจอร์",
+  "version": "1.1.3",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.3.exe",
+  "sha256": "cdbc50e31c250fe27abe1bf463c32ea0f1df610cc4949ac7a73e0b8bddc37fb2",
+  "changelog": "1) ตรวจจับและข้าม Login ID ที่โดนแบนอัตโนมัติในเซสชันนี้จนกว่าจะเปิดโปรแกรมใหม่ (เช็คจาก Roblox Users API, กล่องแจ้งเตือน RAM และ Roblox Log แบบเรียลไทม์) 2) หาก RAM แจ้ง Invalid Authentication Ticket เพราะบัญชีโดนแบน จะข้ามให้ทันทีโดยไม่เด้ง Popup Login ซ้ำ และสลับตัวหลักอัตโนมัติถ้าตัวหลักโดนแบนในโหมด Follow",
   "is_mandatory": false,
-  "published_at": "2026-12-17T08:21:27Z"
+  "published_at": "2026-12-17T08:39:30Z"
 }

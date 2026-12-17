@@ -263,6 +263,15 @@ SINGLETON_KICK_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Log patterns indicating the Roblox account itself is banned / moderated / deleted
+BANNED_ACCOUNT_PATTERNS = [
+    re.compile(r"account\s+has\s+been\s+(?:deleted|banned|terminated|moderated|suspended)", re.IGNORECASE),
+    re.compile(r"(?:you\s+have\s+been|permanently)\s+banned", re.IGNORECASE),
+    re.compile(r'"isBanned"\s*:\s*true', re.IGNORECASE),
+    re.compile(r"moderated\s+account|account\s+deleted", re.IGNORECASE),
+    re.compile(r"(?:403|unauthorized).*(?:banned|terminated|moderated)", re.IGNORECASE),
+]
+
 # Log patterns indicating immediate disconnect/error dialog (not a normal in-game teleport)
 FATAL_DISCONNECT_PATTERNS = [
     re.compile(r"ErrorPrompt", re.IGNORECASE),
@@ -335,7 +344,8 @@ class AccountMonitorState:
     needs_security_rejoin: bool = False
     closed_by_singleton_conflict: bool = False
     auth_expired: bool = False
-    status: str = "idle"           # idle, joining, online, checking, verify, disconnected
+    banned_in_session: bool = False
+    status: str = "idle"           # idle, joining, online, checking, verify, disconnected, banned
     status_detail: str = "พร้อม"
     rejoin_count: int = 0
 
@@ -1489,7 +1499,9 @@ class RobloxMonitor:
         lines = self._read_new_log_lines(state)
         saw_connected = False
         saw_failed = False
+        saw_banned = False
         failed_reason_line = ""
+        banned_reason_line = ""
         for line in lines:
             if any(p.search(line) for p in CONNECTED_PATTERNS):
                 state.awaiting_verification = False
@@ -1501,6 +1513,7 @@ class RobloxMonitor:
                 state.status_detail = f"ออนไลน์ (PID {state.pid})"
                 saw_connected = True
                 saw_failed = False
+                saw_banned = False
                 failed_reason_line = ""
             elif any(p.search(line) for p in SECURITY_CHALLENGE_PATTERNS):
                 state.awaiting_verification = True
@@ -1512,6 +1525,7 @@ class RobloxMonitor:
                 state.status_detail = "รอกดยืนยัน Security"
                 saw_connected = False
                 saw_failed = False
+                saw_banned = False
                 failed_reason_line = ""
             elif any(p.search(line) for p in CHALLENGE_COMPLETED_PATTERNS):
                 state.awaiting_verification = False
@@ -1519,9 +1533,22 @@ class RobloxMonitor:
                     state.challenge_completed_at = time.monotonic()
                 state.status = "joining"
                 state.status_detail = "กำลังเข้าเกมหลังยืนยัน..."
+            elif any(p.search(line) for p in BANNED_ACCOUNT_PATTERNS):
+                saw_banned = True
+                banned_reason_line = line
+                saw_connected = False
+                saw_failed = False
             elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
                 saw_failed = True
                 failed_reason_line = line
+
+        if saw_banned:
+            state.awaiting_verification = False
+            state.verification_notified = False
+            state.banned_in_session = True
+            state.status = "banned"
+            state.status_detail = "⛔ โดนแบน (ข้ามอัตโนมัติ)"
+            return "banned"
 
         if saw_connected:
             return "online"
@@ -1539,6 +1566,14 @@ class RobloxMonitor:
 
         # Cross-check against full log tail so nothing is ever missed even if log_offset moved
         if state.log_path:
+            is_ban, _ban_why = self.is_log_banned(state.log_path)
+            if is_ban:
+                state.awaiting_verification = False
+                state.verification_notified = False
+                state.banned_in_session = True
+                state.status = "banned"
+                state.status_detail = "⛔ โดนแบน (ข้ามอัตโนมัติ)"
+                return "banned"
             if self.is_log_connected(state.log_path):
                 state.awaiting_verification = False
                 state.verification_notified = False
@@ -1742,11 +1777,17 @@ class RobloxMonitor:
             state.status_detail = "รอดึง PID..."
             return False, ""
 
-        # 2. Process exited / crashed (read final log lines first to check for Multi-Roblox conflict!)
+        # 2. Process exited / crashed (read final log lines first to check for Multi-Roblox conflict / Ban!)
         if not self.is_pid_alive(state.pid):
             state.awaiting_verification = False
             state.verification_notified = False
             final_lines = self._read_new_log_lines(state)
+            for ln in final_lines:
+                if any(p.search(ln) for p in BANNED_ACCOUNT_PATTERNS):
+                    state.banned_in_session = True
+                    state.status = "banned"
+                    state.status_detail = "⛔ โดนแบน (ข้ามอัตโนมัติ)"
+                    return True, f"ตรวจพบบัญชีโดนแบนใน Log ก่อนปิด ({ln.strip()[-100:]})"
             if any(SINGLETON_KICK_PATTERN.search(ln) for ln in final_lines):
                 state.closed_by_singleton_conflict = True
                 state.status = "disconnected"
@@ -1762,6 +1803,7 @@ class RobloxMonitor:
         # 3. Inspect paired Roblox log file incrementally
         lines = self._read_new_log_lines(state)
         fatal_reason = ""
+        banned_reason = ""
         for line in lines:
             # Learn numeric userid as soon as it appears in the log
             if not state.userid:
@@ -1800,6 +1842,11 @@ class RobloxMonitor:
                     return True, "กด Security ช้าหรือติด Error (เช่น 529) — จะปิดและเปิดใหม่"
                 continue
 
+            # Ban / termination trace takes highest priority
+            if any(p.search(line) for p in BANNED_ACCOUNT_PATTERNS):
+                banned_reason = f"ตรวจพบบัญชีโดนแบนใน Log ({line.strip()[-100:]})"
+                continue
+
             # Immediate fatal disconnect / kick / error prompt (deferred until end of chunk so post-teleport reconnects aren't killed)
             matched_fatal = False
             for pat in FATAL_DISCONNECT_PATTERNS:
@@ -1818,6 +1865,14 @@ class RobloxMonitor:
                 if state.pending_disconnect_at is None and (now - state.launched_at >= 10.0):
                     state.pending_disconnect_at = now
                     state.pending_reason = "Client:Disconnect / NetworkClient:Remove"
+
+        if banned_reason:
+            state.banned_in_session = True
+            state.awaiting_verification = False
+            state.verification_notified = False
+            state.status = "banned"
+            state.status_detail = "⛔ โดนแบน (ข้ามอัตโนมัติ)"
+            return True, banned_reason
 
         if fatal_reason:
             state.status = "disconnected"
@@ -1984,6 +2039,96 @@ class RobloxMonitor:
             except Exception:
                 continue
         return result
+
+    @staticmethod
+    def is_log_banned(log_path: Optional[Path]) -> Tuple[bool, str]:
+        """Check if a live Roblox log indicates the account itself is banned or terminated."""
+        text = RobloxMonitor._read_filtered_log_tail(log_path)
+        if not text:
+            return False, ""
+        for line in reversed(text.splitlines()):
+            for pat in BANNED_ACCOUNT_PATTERNS:
+                if pat.search(line):
+                    return True, line.strip()[-90:]
+        return False, ""
+
+    @staticmethod
+    def detect_banned_usernames(
+        usernames: List[str],
+        known_userids: Optional[Dict[str, str]] = None,
+        timeout: float = 6.0,
+    ) -> Dict[str, str]:
+        """
+        Detect banned Roblox accounts via Roblox's official Users API:
+        1) Compare POST /v1/usernames/users with excludeBannedUsers=false vs true
+           (fast batch check up to 100 usernames per request).
+        2) Check GET /v1/users/{id} ('isBanned': true) for any known_userids still unresolved.
+        Returns {username: reason_text} for genuinely banned accounts only.
+        """
+        cleaned = [u.strip() for u in usernames if u and u.strip()]
+        if not cleaned:
+            return {}
+
+        banned: Dict[str, str] = {}
+        lower_map = {u.lower(): u for u in cleaned}
+
+        def _post_usernames(batch: List[str], exclude_banned: bool) -> Dict[str, str]:
+            payload = json.dumps(
+                {"usernames": batch, "excludeBannedUsers": exclude_banned}
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                "https://users.roblox.com/v1/usernames/users",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "Mozilla/5.0",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            found: Dict[str, str] = {}
+            for item in data.get("data") or []:
+                req_name = str(item.get("requestedUsername") or "").strip().lower()
+                uid = item.get("id")
+                if req_name and uid is not None:
+                    found[req_name] = str(uid)
+            return found
+
+        for i in range(0, len(cleaned), 100):
+            batch = cleaned[i : i + 100]
+            try:
+                all_found = _post_usernames(batch, exclude_banned=False)
+                active_found = _post_usernames(batch, exclude_banned=True)
+            except Exception:
+                continue
+
+            for low_u, uid in all_found.items():
+                if low_u not in active_found and low_u in lower_map:
+                    banned[lower_map[low_u]] = f"Roblox API แจ้งบัญชีโดนแบน (UserID {uid})"
+
+        # Double-check any account whose UserID is cached locally if not caught by batch
+        if known_userids:
+            for uname in cleaned:
+                if uname in banned:
+                    continue
+                uid = (known_userids.get(uname) or "").strip()
+                if not uid or not uid.isdigit():
+                    continue
+                try:
+                    req = urllib.request.Request(
+                        f"https://users.roblox.com/v1/users/{uid}",
+                        headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        uinfo = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                    if uinfo.get("isBanned") is True:
+                        banned[uname] = f"Roblox API แจ้งบัญชีโดนแบน (UserID {uid})"
+                except Exception:
+                    continue
+
+        return banned
 
     @staticmethod
     def is_log_disconnected(log_path: Optional[Path]) -> Tuple[bool, str]:

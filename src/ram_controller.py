@@ -448,12 +448,12 @@ class RAMController:
                 return hwnd
         return None
 
-    def dismiss_auth_ticket_dialogs(self) -> List[str]:
+    def dismiss_ram_error_dialogs(self) -> Tuple[List[str], List[str]]:
         """
-        Detect and click OK on stacked Roblox Account Manager error popups such as:
-        'ERROR: Invalid Authentication Ticket, re-add the account or try again
-         (Failed to get Authentication Ticket, Roblox has probably signed you out)'.
-        Returns the list of dismissed error texts.
+        Detect and click OK on stacked Roblox Account Manager error popups:
+        1) Auth-expired dialogs ('Invalid Authentication Ticket / signed you out')
+        2) Banned / Deleted / Moderated account dialogs.
+        Returns (auth_expired_msgs, banned_msgs).
         """
         ram_pid = 0
         main_hwnd = self.find_main_window()
@@ -462,16 +462,29 @@ class RAMController:
             user32.GetWindowThreadProcessId(main_hwnd, ctypes.byref(pid_w))
             ram_pid = int(pid_w.value or 0)
 
-        keywords = (
+        auth_keywords = (
             "invalid authentication ticket",
             "failed to get authentication ticket",
             "re-add the account",
             "signed you out",
         )
-        dismissed: List[str] = []
+        ban_keywords = (
+            "account has been deleted",
+            "account deleted",
+            "has been banned",
+            "is banned",
+            "permanently banned",
+            "account terminated",
+            "has been terminated",
+            "account moderated",
+            "has been moderated",
+            "account suspended",
+        )
+        auth_msgs: List[str] = []
+        ban_msgs: List[str] = []
 
         for _pass in range(6):
-            matches: List[Tuple[int, str, Optional[int]]] = []
+            matches: List[Tuple[int, str, Optional[int], bool, bool]] = []
 
             def callback(h: int, _lp: int) -> bool:
                 if not user32.IsWindowVisible(h):
@@ -503,23 +516,32 @@ class RAMController:
 
                 joined = " | ".join(texts).strip()
                 low = joined.lower()
-                if any(k in low for k in keywords):
-                    matches.append((int(h), joined, ok_btn or fallback_btn))
+                is_ban = any(k in low for k in ban_keywords)
+                is_auth = any(k in low for k in auth_keywords)
+                if is_ban or is_auth:
+                    matches.append((int(h), joined, ok_btn or fallback_btn, is_ban, is_auth))
                 return True
 
             user32.EnumWindows(ENUM_WND_PROC(callback), 0)
             if not matches:
                 break
 
-            for dlg_hwnd, msg_text, btn_hwnd in matches:
-                dismissed.append(msg_text)
+            for dlg_hwnd, msg_text, btn_hwnd, is_ban, _is_auth in matches:
+                if is_ban:
+                    ban_msgs.append(msg_text)
+                else:
+                    auth_msgs.append(msg_text)
                 if btn_hwnd:
                     self._click_button_msg(btn_hwnd)
                 else:
                     user32.PostMessageW(dlg_hwnd, WM_CLOSE, 0, 0)
             time.sleep(0.10)
 
-        return dismissed
+        return auth_msgs, ban_msgs
+
+    def dismiss_auth_ticket_dialogs(self) -> List[str]:
+        auth_msgs, _ban_msgs = self.dismiss_ram_error_dialogs()
+        return auth_msgs
 
     def open_ram_relogin_prompt(
         self, username: str = "", click_add_account: bool = True

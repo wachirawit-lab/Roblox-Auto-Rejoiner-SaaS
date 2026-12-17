@@ -73,6 +73,7 @@ STATUS_COLORS = {
     "checking": ACCENT_AMBER,
     "verify": "#FF9F43",
     "disconnected": ACCENT_RED_HOVER,
+    "banned": ACCENT_RED_HOVER,
 }
 
 
@@ -88,6 +89,17 @@ class _RAMAuthExpiredError(RAMError):
         self.raw_message = raw_message
         super().__init__(
             f"บัญชี '{username}' หลุดล็อกอินใน RAM (Invalid Authentication Ticket) — ต้อง Login ใหม่"
+        )
+
+
+class _RAMBannedError(RAMError):
+    """Raised when RAM or Roblox shows the account itself is banned or terminated."""
+
+    def __init__(self, username: str, raw_message: str = "") -> None:
+        self.username = username
+        self.raw_message = raw_message
+        super().__init__(
+            f"บัญชี '{username}' โดนแบน/ระงับ — ข้ามอัตโนมัติในเซสชันนี้ (จนกว่าจะเปิดโปรแกรมใหม่)"
         )
 
 
@@ -120,6 +132,7 @@ class RobloxRejoinerApp:
         self._dismissed_security_pids: set[int] = set()
         self._relogin_popup: Optional[tk.Toplevel] = None
         self._ram_dialog_lock = threading.Lock()
+        self._session_banned_accounts: Dict[str, str] = {}
         self._sec_scan_busy = False
         self._idle_sync_busy = False
         self._license_verify_busy = False
@@ -3210,15 +3223,89 @@ class RobloxRejoinerApp:
 
         _check_latest()
 
-    def _check_ram_auth_dialogs(self) -> List[str]:
+    def _is_account_banned_for_session(self, username: str) -> bool:
+        return bool(username and username in self._session_banned_accounts)
+
+    def _mark_account_banned_for_session(
+        self, username: str, reason: str = "", notify: bool = True
+    ) -> None:
+        clean_reason = " ".join((reason or "").split())[:120] or "Account Banned / Terminated"
+        if not username:
+            self.log(
+                f"⛔ ตรวจพบแจ้งเตือนบัญชีโดนแบนใน RAM ({clean_reason})",
+                "error",
+            )
+            return
+        already_marked = username in self._session_banned_accounts
+        self._session_banned_accounts[username] = clean_reason
+        st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+        if st.pid and self.monitor.is_pid_alive(st.pid):
+            try:
+                self.monitor.close_pid(st.pid)
+            except Exception:
+                pass
+        st.pid = None
+        st.log_path = None
+        st.awaiting_verification = False
+        st.verification_notified = False
+        st.auth_expired = False
+        st.banned_in_session = True
+        st.status = "banned"
+        st.status_detail = "⛔ โดนแบน (ข้ามจนเปิดใหม่)"
+        self._update_account_badge(username, "banned", st.status_detail)
+        if not already_marked:
+            self.log(
+                f"⛔ [{username}] ตรวจพบบัญชีโดนแบน ({clean_reason}) — ข้ามการ Login/เปิดจออัตโนมัติ จนกว่าจะปิดเปิดโปรแกรมใหม่",
+                "error",
+            )
+            if notify:
+                self.telegram.notify(
+                    "⛔",
+                    "พบบัญชีโดนแบน — ข้ามอัตโนมัติจนกว่าจะเปิดโปรแกรมใหม่",
+                    clean_reason,
+                    username=username,
+                    category="error",
+                )
+
+    def _preflight_check_banned_accounts(
+        self, usernames: List[str], log_summary: bool = True
+    ) -> List[str]:
+        cleaned = [u for u in usernames if u]
+        pending = [u for u in cleaned if not self._is_account_banned_for_session(u)]
+        if pending:
+            known_uids = dict(self.config.username_userids)
+            for u in pending:
+                st = self.tracked_states.get(u)
+                if st and st.userid and u not in known_uids:
+                    known_uids[u] = st.userid
+            try:
+                banned_map = self.monitor.detect_banned_usernames(pending, known_userids=known_uids)
+            except Exception:
+                banned_map = {}
+            for u, why in banned_map.items():
+                self._mark_account_banned_for_session(u, why)
+        active = [u for u in cleaned if not self._is_account_banned_for_session(u)]
+        skipped_cnt = len(cleaned) - len(active)
+        if log_summary and skipped_cnt > 0:
+            self.log(
+                f"⛔ ข้ามบัญชีที่โดนแบนอัตโนมัติ {skipped_cnt} ไอดี (เหลือทำงาน {len(active)} ไอดี) จนกว่าจะเปิดโปรแกรมใหม่",
+                "warn",
+            )
+        return active
+
+    def _check_ram_error_dialogs(self) -> tuple[List[str], List[str]]:
         if not self._ram_dialog_lock.acquire(blocking=False):
-            return []
+            return [], []
         try:
-            return self.controller.dismiss_auth_ticket_dialogs()
+            return self.controller.dismiss_ram_error_dialogs()
         except Exception:
-            return []
+            return [], []
         finally:
             self._ram_dialog_lock.release()
+
+    def _check_ram_auth_dialogs(self) -> List[str]:
+        auth_msgs, _ban_msgs = self._check_ram_error_dialogs()
+        return auth_msgs
 
     def _schedule_security_scan(self) -> None:
         """Continuously detect any Roblox Security prompt across ALL live Roblox windows."""
@@ -3227,19 +3314,22 @@ class RobloxRejoinerApp:
 
             def _scan() -> None:
                 idle_auth_msgs: List[str] = []
+                idle_ban_msgs: List[str] = []
                 idle_auth_user = ""
                 try:
                     found = self.monitor.scan_active_security_prompts()
                     if not self.is_running:
-                        idle_auth_msgs = self._check_ram_auth_dialogs()
-                        if idle_auth_msgs:
+                        idle_auth_msgs, idle_ban_msgs = self._check_ram_error_dialogs()
+                        if idle_auth_msgs or idle_ban_msgs:
                             sel = self.controller.get_selected_usernames()
                             idle_auth_user = sel[0] if sel else ""
                 except Exception:
                     found = []
                 finally:
                     self._sec_scan_busy = False
-                if idle_auth_msgs:
+                if idle_ban_msgs:
+                    self._mark_account_banned_for_session(idle_auth_user, idle_ban_msgs[0])
+                elif idle_auth_msgs:
                     st = self.tracked_states.get(idle_auth_user) if idle_auth_user else None
                     self._handle_ram_auth_expired(
                         idle_auth_user,
@@ -3553,7 +3643,20 @@ class RobloxRejoinerApp:
         3) Focus RAM, select account, and click 'Add Account' so user can re-login.
         4) Show Always-on-Top guide popup (and optionally wait until user finishes login).
         """
-        self._check_ram_auth_dialogs()
+        self._check_ram_error_dialogs()
+        if username:
+            if self._is_account_banned_for_session(username):
+                return "skip"
+            known_uids = dict(self.config.username_userids)
+            if state is not None and state.userid:
+                known_uids[username] = state.userid
+            try:
+                banned_hit = self.monitor.detect_banned_usernames([username], known_userids=known_uids)
+            except Exception:
+                banned_hit = {}
+            if username in banned_hit:
+                self._mark_account_banned_for_session(username, banned_hit[username])
+                return "skip"
         label = username or "RAM"
         if state is not None:
             state.auth_expired = True
@@ -4874,7 +4977,8 @@ class RobloxRejoinerApp:
                 "4. จัดการไอดี Roblox & แก้ไขเมื่อหลุดล็อกอิน (Invalid Authentication Ticket)",
                 "• กดปุ่ม '+ เพิ่มไอดี' ด้านบนรายชื่อ เพื่อเปิดหน้าเพิ่มบัญชี Roblox จากใน Auto Rejoiner ได้ทันที\n"
                 "• ที่แถวของแต่ละไอดี มีปุ่ม '🌐' (เปิด Browser ของไอดีนั้น) และ '▶ Rejoin' — รวมถึงสามารถ คลิกขวา ที่ชื่อไอดีเพื่อเลือก Rejoin / เปิด Browser / Login ใหม่ / ลบไอดีออกจาก RAM ได้เลย\n"
-                "• หาก RAM เด้งแจ้งเตือน 'Invalid Authentication Ticket / Roblox signed you out' ระบบจะกดปิดกล่องเตือนให้อัตโนมัติ, ดึงหน้าต่าง RAM + กด Add Account เปิดหน้า Login ใหม่, และเด้งปุ่ม 'Login เสร็จแล้ว → Rejoin' ให้กดต่อทันที",
+                "• ข้าม ID ที่โดนแบนอัตโนมัติ: หากตรวจพบว่าบัญชีใดโดนแบน (จาก Roblox API / RAM / Log) ระบบจะขึ้นสถานะ '⛔ โดนแบน (ข้ามจนเปิดใหม่)' และข้ามการ Login/เปิดจอบัญชีนั้นให้อัตโนมัติ จนกว่าจะปิดแล้วเปิดโปรแกรมใหม่\n"
+                "• หาก RAM เด้งแจ้งเตือน 'Invalid Authentication Ticket / Roblox signed you out' (และไม่ได้โดนแบน) ระบบจะกดปิดกล่องเตือนให้อัตโนมัติ, ดึงหน้าต่าง RAM + กด Add Account เปิดหน้า Login ใหม่, และเด้งปุ่ม 'Login เสร็จแล้ว → Rejoin' ให้กดต่อทันที",
             ),
             (
                 "5. โหมด 100 จอ, คำนวณจอสูงสุด, Pagefile และปิดเสียงทุกจอ",
@@ -5149,6 +5253,10 @@ class RobloxRejoinerApp:
             st = self.tracked_states.setdefault(acc.username, AccountMonitorState(username=acc.username))
             if not st.userid and acc.username in self.config.username_userids:
                 st.userid = self.config.username_userids[acc.username]
+            if acc.username in self._session_banned_accounts:
+                st.banned_in_session = True
+                st.status = "banned"
+                st.status_detail = "⛔ โดนแบน (ข้ามจนเปิดใหม่)"
 
         self._render_account_list()
         self._update_selected_counter()
@@ -5172,6 +5280,12 @@ class RobloxRejoinerApp:
                 self.log("🔗 เติม Place ID / Job ID (VIP Server) ที่บันทึกไว้ลงใน RAM อัตโนมัติแล้ว", "info")
         # Immediately detect status of any Roblox windows that are already running
         self._detect_running_statuses_async(log_summary=True)
+        # Background check for permanently banned accounts so UI badges update immediately
+        if all_names:
+            threading.Thread(
+                target=lambda names=list(all_names): self._preflight_check_banned_accounts(names, log_summary=False),
+                daemon=True,
+            ).start()
 
     def _render_account_list(self, error_msg: str = "") -> None:
         for child in self.acc_list_frame.winfo_children():
@@ -5610,9 +5724,12 @@ class RobloxRejoinerApp:
         In 'MainJoinOthersFollow' mode: main account uses 'Join Server', all others 'Follow' main.
         """
         if cfg.action == "MainJoinOthersFollow":
+            active_selected = [u for u in cfg.selected_usernames if not self._is_account_banned_for_session(u)]
             main_u = (cfg.main_account_username or "").strip()
-            if not main_u and cfg.selected_usernames:
-                main_u = cfg.selected_usernames[0]
+            if not main_u or self._is_account_banned_for_session(main_u):
+                main_u = active_selected[0] if active_selected else (
+                    cfg.selected_usernames[0] if cfg.selected_usernames else ""
+                )
             if not main_u or username.lower() == main_u.lower():
                 return "Join Server", ""
             return "Follow", main_u
@@ -5638,6 +5755,8 @@ class RobloxRejoinerApp:
         close_own_old: bool = True,
     ) -> AccountMonitorState:
         """Close old window (if configured), click RAM to join, and bind new PID + log file."""
+        if self._is_account_banned_for_session(username):
+            raise _RAMBannedError(username, self._session_banned_accounts.get(username, ""))
         effective_action, follow_target = self._resolve_action_for_account(username, cfg)
         action_label = f"Follow → {follow_target}" if (effective_action == "Follow" and follow_target) else effective_action
 
@@ -5652,7 +5771,7 @@ class RobloxRejoinerApp:
         if close_own_old:
             self._close_old_for_account(username, cfg)
 
-        self._check_ram_auth_dialogs()
+        self._check_ram_error_dialogs()
         before_pids = self.monitor.get_all_roblox_pids()
         eff_click_mode = "background" if self.config.ram_hidden_mode else cfg.click_mode
 
@@ -5693,7 +5812,9 @@ class RobloxRejoinerApp:
             )
 
         time.sleep(0.25)
-        immediate_auth_err = self._check_ram_auth_dialogs()
+        immediate_auth_err, immediate_ban_err = self._check_ram_error_dialogs()
+        if immediate_ban_err:
+            raise _RAMBannedError(username, immediate_ban_err[0])
         if immediate_auth_err:
             raise _RAMAuthExpiredError(username, immediate_auth_err[0])
 
@@ -5720,11 +5841,15 @@ class RobloxRejoinerApp:
                 ACCENT_BLUE_HOVER,
             )
             auth_err_hits: List[str] = []
+            ban_err_hits: List[str] = []
 
             def _abort_on_ram_auth() -> bool:
-                hits = self._check_ram_auth_dialogs()
-                if hits:
-                    auth_err_hits.extend(hits)
+                a_hits, b_hits = self._check_ram_error_dialogs()
+                if b_hits:
+                    ban_err_hits.extend(b_hits)
+                    return True
+                if a_hits:
+                    auth_err_hits.extend(a_hits)
                     return True
                 return False
 
@@ -5736,6 +5861,8 @@ class RobloxRejoinerApp:
                 stop_event=self.stop_event,
                 abort_check=_abort_on_ram_auth,
             )
+            if ban_err_hits:
+                raise _RAMBannedError(username, ban_err_hits[0])
             if auth_err_hits:
                 raise _RAMAuthExpiredError(username, auth_err_hits[0])
             rem_wait = max(0.0, capture_timeout - first_wait)
@@ -5746,6 +5873,8 @@ class RobloxRejoinerApp:
                 new_pids_started = self.monitor.get_all_roblox_pids() - search_before
                 if not new_pids_started:
                     if _abort_on_ram_auth():
+                        if ban_err_hits:
+                            raise _RAMBannedError(username, ban_err_hits[0])
                         raise _RAMAuthExpiredError(username, auth_err_hits[0])
                     self.log(
                         f"🔁 [{username}] ยังไม่พบโปรเซส Roblox เริ่มทำงานภายใน {int(first_wait)} วิ — ส่งคำสั่งกด {action_label} ซ้ำให้อัตโนมัติ",
@@ -5766,6 +5895,8 @@ class RobloxRejoinerApp:
                         self.log(f"[{username}] กด {action_label} ซ้ำไม่สำเร็จ: {retry_exc}", "warn")
                     time.sleep(0.25)
                     if _abort_on_ram_auth():
+                        if ban_err_hits:
+                            raise _RAMBannedError(username, ban_err_hits[0])
                         raise _RAMAuthExpiredError(username, auth_err_hits[0])
                     rem_wait = max(rem_wait, 14.0)
                 if rem_wait > 0 and not self.stop_event.is_set():
@@ -5775,6 +5906,8 @@ class RobloxRejoinerApp:
                         stop_event=self.stop_event,
                         abort_check=_abort_on_ram_auth,
                     )
+                    if ban_err_hits:
+                        raise _RAMBannedError(username, ban_err_hits[0])
                     if auth_err_hits:
                         raise _RAMAuthExpiredError(username, auth_err_hits[0])
             if proc and proc.pid in self._other_tracked_pids(username):
@@ -5868,6 +6001,17 @@ class RobloxRejoinerApp:
     def run_single_account(self, username: str) -> None:
         if self.is_running:
             return
+        if self._is_account_banned_for_session(username):
+            self.log(
+                f"⛔ ข้าม '{username}': บัญชีโดนแบนในเซสชันนี้ (หากต้องการลองใหม่ให้ปิดแล้วเปิดโปรแกรมใหม่)",
+                "warn",
+            )
+            self._set_run_banner(
+                f"⛔ ข้าม: {username}",
+                "บัญชีโดนแบนในเซสชันนี้ — ปิดเปิดโปรแกรมใหม่เพื่อรีเซ็ตสถานะ",
+                ACCENT_RED_HOVER,
+            )
+            return
         if not self._ensure_valid_license_for_run():
             return
         try:
@@ -5885,6 +6029,13 @@ class RobloxRejoinerApp:
 
         def _worker() -> None:
             try:
+                if not self._preflight_check_banned_accounts([username], log_summary=False):
+                    self._set_run_banner(
+                        f"⛔ ข้าม: {username}",
+                        "ตรวจพบว่าบัญชีนี้โดนแบน — ข้ามอัตโนมัติจนกว่าจะเปิดโปรแกรมใหม่",
+                        ACCENT_RED_HOVER,
+                    )
+                    return
                 self._set_run_banner(
                     f"กำลัง Rejoin: {username}",
                     f"ปิดจอเก่า (ถ้าเปิดไว้) แล้วกดปุ่ม '{cfg.action}'...",
@@ -5928,6 +6079,13 @@ class RobloxRejoinerApp:
                         return
                 self.log(f"เลือก '{username}' -> กด '{cfg.action}' สำเร็จ", "success")
                 self._set_run_banner("สถานะ: เสร็จสิ้น", f"Rejoin {username} เรียบร้อยแล้ว", ACCENT_GREEN_HOVER)
+            except _RAMBannedError as exc:
+                self._mark_account_banned_for_session(exc.username, exc.raw_message)
+                self._set_run_banner(
+                    f"⛔ ข้าม: {username}",
+                    "บัญชีโดนแบน — ข้ามอัตโนมัติจนกว่าจะเปิดโปรแกรมใหม่",
+                    ACCENT_RED_HOVER,
+                )
             except _RAMAuthExpiredError as exc:
                 self._handle_ram_auth_expired(
                     exc.username,
@@ -6369,8 +6527,20 @@ class RobloxRejoinerApp:
         return False
 
     def _execute_one_round_inner(self, cfg: AppConfig) -> bool:
-        usernames = self._order_usernames_main_first(cfg.selected_usernames, cfg)
+        usernames = [
+            u
+            for u in self._order_usernames_main_first(cfg.selected_usernames, cfg)
+            if not self._is_account_banned_for_session(u)
+        ]
         total = len(usernames)
+        if total == 0:
+            self.log("⛔ ไม่มีไอดีที่สามารถรันได้ (ทุกไอดีที่เลือกโดนแบนในเซสชันนี้)", "warn")
+            self._set_run_banner(
+                "⛔ ข้ามทุกไอดีที่โดนแบนแล้ว",
+                "ทุกไอดีที่เลือกโดนแบนในเซสชันนี้ — ปิดเปิดโปรแกรมใหม่เพื่อรีเซ็ต",
+                ACCENT_RED_HOVER,
+            )
+            return True
         self.round_count += 1
         mode_desc = (
             f"ตัวหลัก ({cfg.main_account_username or usernames[0]}) Join Server -> ตัวอื่น Follow"
@@ -6410,6 +6580,8 @@ class RobloxRejoinerApp:
         for idx, username in enumerate(usernames, start=1):
             if self.stop_event.is_set():
                 return False
+            if self._is_account_banned_for_session(username):
+                continue
 
             # NEVER launch the next account while ANY existing Roblox window is stuck on Security!
             if not self._wait_for_any_active_security():
@@ -6448,6 +6620,10 @@ class RobloxRejoinerApp:
                         capture_timeout=capture_wait,
                         close_own_old=close_per_account or (retry_attempt > 0),
                     )
+                except _RAMBannedError as exc:
+                    self._mark_account_banned_for_session(username, exc.raw_message)
+                    need_retry = False
+                    break
                 except _RAMAuthExpiredError as exc:
                     st_cur = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
                     choice = self._handle_ram_auth_expired(
@@ -6513,6 +6689,10 @@ class RobloxRejoinerApp:
                                     self._deduplicate_same_userid(username, state, cfg)
 
                         poll = self.monitor.poll_verification_state(state)
+                        if poll == "banned":
+                            self._mark_account_banned_for_session(username, state.status_detail)
+                            need_retry = False
+                            break
                         if poll == "verify":
                             if not self._wait_for_human_verification(username, state, max_wait_seconds=wait_limit):
                                 return False
@@ -6644,10 +6824,15 @@ class RobloxRejoinerApp:
                 if rem_total > 0:
                     end_wait = time.monotonic() + rem_total
                     while not self.stop_event.is_set():
-                        if state and state.pid and self.monitor.poll_verification_state(state) == "verify":
-                            if not self._wait_for_human_verification(username, state, max_wait_seconds=wait_limit):
-                                return False
-                            break
+                        if state and state.pid:
+                            poll_b = self.monitor.poll_verification_state(state)
+                            if poll_b == "banned":
+                                self._mark_account_banned_for_session(username, state.status_detail)
+                                break
+                            if poll_b == "verify":
+                                if not self._wait_for_human_verification(username, state, max_wait_seconds=wait_limit):
+                                    return False
+                                break
                         rem = end_wait - time.monotonic()
                         if rem <= 0:
                             break
@@ -6702,7 +6887,19 @@ class RobloxRejoinerApp:
         return not self.stop_event.is_set()
 
     def _run_watchdog(self, cfg: AppConfig) -> None:
-        usernames = self._order_usernames_main_first(cfg.selected_usernames, cfg)
+        usernames = [
+            u
+            for u in self._order_usernames_main_first(cfg.selected_usernames, cfg)
+            if not self._is_account_banned_for_session(u)
+        ]
+        if not usernames:
+            self.log("⛔ ไม่มีไอดีที่ใช้งานได้สำหรับเฝ้าระวัง (ทุกไอดีโดนแบนในเซสชันนี้)", "warn")
+            self._set_run_banner(
+                "⛔ ข้ามทุกไอดีที่โดนแบนแล้ว",
+                "ทุกไอดีที่เลือกโดนแบนในเซสชันนี้ — ปิดเปิดโปรแกรมใหม่เพื่อรีเซ็ต",
+                ACCENT_RED_HOVER,
+            )
+            return
         self.log(
             f"🛡 เริ่มโหมดเฝ้าระวังหลุดอัตโนมัติ ({len(usernames)} ไอดี | เช็คทุก {int(cfg.watchdog_check_interval)} วิ | เช็คหลุด {int(cfg.watchdog_teleport_grace)} วิ)",
             "info",
@@ -6801,6 +6998,8 @@ class RobloxRejoinerApp:
 
             # Pass 1: Match by exact UserID
             for u in usernames:
+                if self._is_account_banned_for_session(u):
+                    continue
                 st = self.tracked_states.setdefault(u, AccountMonitorState(username=u))
                 if st.pid and self.monitor.is_pid_alive(st.pid):
                     self._update_account_badge(u, "online", f"ออนไลน์ (PID {st.pid})")
@@ -6823,6 +7022,8 @@ class RobloxRejoinerApp:
 
             # Pass 2: Launch any selected accounts that do NOT have a matching live window
             for u in usernames:
+                if self._is_account_banned_for_session(u):
+                    continue
                 st = self.tracked_states.setdefault(u, AccountMonitorState(username=u))
                 if st.pid and self.monitor.is_pid_alive(st.pid):
                     continue
@@ -6831,6 +7032,8 @@ class RobloxRejoinerApp:
                 self.log(f"[{u}] ยังไม่ได้เปิดเกม -> กำลังเปิดให้...", "warn")
                 try:
                     self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
+                except _RAMBannedError as exc:
+                    self._mark_account_banned_for_session(u, exc.raw_message)
                 except _RAMAuthExpiredError as exc:
                     choice = self._handle_ram_auth_expired(
                         u, st, wait_for_user=True, raw_message=exc.raw_message
@@ -6857,6 +7060,14 @@ class RobloxRejoinerApp:
                 if self.stop_event.is_set():
                     break
                 st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+                if self._is_account_banned_for_session(username) or st.banned_in_session:
+                    if not self._is_account_banned_for_session(username):
+                        self._mark_account_banned_for_session(username, st.status_detail)
+                    else:
+                        st.status = "banned"
+                        st.status_detail = "⛔ โดนแบน (ข้ามจนเปิดใหม่)"
+                        self._update_account_badge(username, "banned", st.status_detail)
+                    continue
                 if st.auth_expired:
                     st.status = "disconnected"
                     st.status_detail = "หลุดล็อกอิน — Login ใหม่ใน RAM"
@@ -6880,6 +7091,9 @@ class RobloxRejoinerApp:
                     pid_wait_timeout=cfg.pid_wait_timeout,
                     check_interval=cfg.watchdog_check_interval,
                 )
+                if st.banned_in_session:
+                    self._mark_account_banned_for_session(username, reason)
+                    continue
                 if st.userid:
                     owner = self._find_owner_username_for_userid(st.userid)
                     if owner and owner != username:
@@ -7002,6 +7216,10 @@ class RobloxRejoinerApp:
                                     self._remember_userid(username, uid)
                                     self.monitor.cache_pid_userid(st.pid, uid)
                             poll = self.monitor.poll_verification_state(st)
+                            if poll == "banned":
+                                self._mark_account_banned_for_session(username, st.status_detail)
+                                rejoin_succeeded = False
+                                break
                             if poll == "verify":
                                 if not self._wait_for_human_verification(username, st, max_wait_seconds=rj_wait):
                                     break
@@ -7060,6 +7278,9 @@ class RobloxRejoinerApp:
                         f"PID ใหม่: {st.pid or '-'}",
                         username=username,
                     )
+                except _RAMBannedError as exc:
+                    self._mark_account_banned_for_session(username, exc.raw_message)
+                    st.last_rejoin_at = time.monotonic()
                 except _RAMAuthExpiredError as exc:
                     choice = self._handle_ram_auth_expired(
                         username, st, wait_for_user=True, raw_message=exc.raw_message
@@ -7110,12 +7331,20 @@ class RobloxRejoinerApp:
         try:
             if not self._preflight_multi_roblox():
                 return
+            active_names = self._preflight_check_banned_accounts(cfg.selected_usernames)
+            if not active_names:
+                self._set_run_banner(
+                    "⛔ ข้ามทุกไอดีที่โดนแบนแล้ว",
+                    "ทุกไอดีที่เลือกโดนแบนในเซสชันนี้ — ปิดเปิดโปรแกรมใหม่เพื่อรีเซ็ต",
+                    ACCENT_RED_HOVER,
+                )
+                return
             if mode == "once":
                 completed = self._execute_one_round(cfg)
                 if completed:
                     self._set_run_banner(
                         "สถานะ: รันครบทุกไอดีแล้ว",
-                        f"เสร็จสิ้น {len(cfg.selected_usernames)} ไอดี ({cfg.action})",
+                        f"เสร็จสิ้น {len(active_names)} ไอดี ({cfg.action})",
                         ACCENT_GREEN_HOVER,
                     )
                 else:

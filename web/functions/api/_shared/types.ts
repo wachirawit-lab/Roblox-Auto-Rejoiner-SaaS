@@ -116,7 +116,7 @@ export interface AuthUser {
   is_banned: boolean;
 }
 
-export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.1.2.exe";
+export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.1.3.exe";
 
 export function normalizeRelease<T extends { version?: string; download_url?: string }>(
   rel: T | null | undefined,
