@@ -1,8 +1,8 @@
 {
-  "version": "1.3.3",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.3.exe",
-  "sha256": "377d195fd4284969380757baef92171ac47e6ddcfd42c8800c5e76f66a8588a0",
-  "changelog": "1) แก้ปัญหาปุ่ม ▶ Rejoin รายไอดีในหน้า UI ไปปิดหน้าต่างเกมของไอดีอื่น (เมื่อตั้งค่าปิดทุกจอก่อนเริ่มรอบ) โดยให้ปิดเฉพาะจอเก่าของไอดีที่กด Rejoin ตัวเดียวเท่านั้น",
+  "version": "1.3.4",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.3.4.exe",
+  "sha256": "48fe7bc747d01a9a0688721ddede8ea9251e8349cbaffd25b2ebf2b9b671350e",
+  "changelog": "1) เพิ่ม Rejoin Burst Circuit Breaker: หากไอดีใดหลุดและ Rejoin เกิน 3 ครั้งใน 15 นาที จะพักคูลดาวน์ 10 นาทีอัตโนมัติ (ลดความเสี่ยงโดน Flag / Chain-Ban) 2) เพิ่ม Error 529/429 Rate-Limit Backoff หน่วงรอสุ่ม 30-45 วินาทีก่อน Rejoin ใหม่ 3) เพิ่ม Human-like Anti-AFK Double-Tap สุ่มจังหวะกดเดิน/กระโดดเสมือนคนเล่นจริง",
   "is_mandatory": false,
-  "published_at": "2026-12-17T15:46:43Z"
+  "published_at": "2026-12-17T15:53:31Z"
 }

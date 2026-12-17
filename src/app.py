@@ -8003,8 +8003,37 @@ class RobloxRejoinerApp:
 
                 # Cooldown guard (avoid rapid spam if internet/Roblox is down; stricter in safe mode)
                 per_acc_cd = 45.0 if cfg.safe_anti_ban_mode else 15.0
-                if time.monotonic() - st.last_rejoin_at < per_acc_cd:
+                now_rj = time.monotonic()
+                if now_rj - st.last_rejoin_at < per_acc_cd:
                     continue
+
+                # Circuit breaker: if one account rejoins >= 3 times within 15 min, pause it 10 min
+                # to prevent Roblox HTTP 429/529 rate-limit flags and chain-ban enforcement
+                if cfg.safe_anti_ban_mode:
+                    if st.burst_cooldown_until > now_rj:
+                        rem_min = max(1, int((st.burst_cooldown_until - now_rj) / 60.0 + 0.9))
+                        st.status = "disconnected"
+                        st.status_detail = f"🛡 พักกันแบน (~{rem_min} นาที)"
+                        self._update_account_badge(username, "disconnected", st.status_detail)
+                        continue
+                    st.rejoin_timestamps = [t for t in st.rejoin_timestamps if now_rj - t <= 900.0]
+                    if len(st.rejoin_timestamps) >= 3:
+                        st.burst_cooldown_until = now_rj + 600.0
+                        self.log(
+                            f"🛡 [{username}] Rejoin ซ้ำ {len(st.rejoin_timestamps)} ครั้งใน 15 นาที — พักคูลดาวน์ 10 นาทีอัตโนมัติ (กัน Roblox Flag / โดนแบน)",
+                            "warn",
+                        )
+                        st.status_detail = "🛡 พักกันแบน (10 นาที)"
+                        self._update_account_badge(username, "disconnected", st.status_detail)
+                        continue
+                    if "529" in reason or "429" in reason:
+                        backoff_s = random.uniform(30.0, 45.0)
+                        self.log(
+                            f"⏳ [{username}] พบ Error 529/429 — หน่วงรออีก {backoff_s:.0f} วิ ก่อน Rejoin (กันบล็อก IP)",
+                            "warn",
+                        )
+                        if self.stop_event.wait(backoff_s):
+                            break
 
                 # Sequential single-account rejoin guard: never fire multiple rejoins at once
                 if cfg.safe_anti_ban_mode and self._last_global_rejoin_at > 0:
@@ -8037,6 +8066,7 @@ class RobloxRejoinerApp:
                     if not self._wait_for_any_active_security():
                         break
                     self._close_old_for_account(username, cfg, force_pid=cfg.close_old_before_rejoin)
+                    st.rejoin_timestamps.append(time.monotonic())
                     before_rj_pids = self.monitor.get_all_roblox_pids()
                     self._launch_and_track_account(
                         username=username,

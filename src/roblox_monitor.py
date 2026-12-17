@@ -17,7 +17,7 @@ import time
 import urllib.request
 import winreg
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -355,6 +355,8 @@ class AccountMonitorState:
     status: str = "idle"           # idle, joining, online, checking, verify, disconnected, banned
     status_detail: str = "พร้อม"
     rejoin_count: int = 0
+    rejoin_timestamps: List[float] = field(default_factory=list)
+    burst_cooldown_until: float = 0.0
 
 
 class RobloxMonitor:
@@ -2911,6 +2913,9 @@ class RobloxMonitor:
                 vk = random.choice(afk_vks) if human_jitter else 0x20
                 hold = random.uniform(0.05, 0.13) if human_jitter else 0.07
                 self._post_key_tap(proc.hwnd, vk, hold_sec=hold)
+                if human_jitter and random.random() < 0.30:
+                    time.sleep(random.uniform(0.18, 0.50))
+                    self._post_key_tap(proc.hwnd, 0x20, hold_sec=random.uniform(0.05, 0.11))
                 sent += 1
                 if human_jitter and sent < len(procs):
                     time.sleep(random.uniform(0.15, 0.45))

@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 
 
 def sanitize_place_id(raw: str) -> str:
