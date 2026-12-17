@@ -1,8 +1,8 @@
 {
-  "version": "1.1.4",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.4.exe",
-  "sha256": "36d6b89635ccbba93e4944c53ccfbdd92b772808e987b0052a72b14d416d2081",
-  "changelog": "1) แก้ปัญหาซ่อนหน้าต่าง RAM แล้วเปิด Roblox / ดึง PID ไม่ได้ถาวร — เปลี่ยนจาก SW_HIDE ที่ทำให้ปุ่ม Join Server/Follow ใน WinForms กดไม่ติด มาใช้ WS_EX_LAYERED (Alpha=0) + ToolWindow + SW_SHOWNOACTIVATE แทน 2) กู้คืนสถานะคลิกได้อัตโนมัติทันทีแม้ RAM ถูกซ่อนอยู่เดิม และขยายคำตรวจจับแจ้งเตือนบัญชีโดนแบนให้ครบขึ้น",
+  "version": "1.2.0",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.0.exe",
+  "sha256": "f623dc50b6e9cc6b6048235b3c62e3f8c00fe45069b406b0d4a2dc6a68ba21fe",
+  "changelog": "1) ระบบเข้าสู่ระบบสมาชิกในโปรแกรมโดยตรง (อีเมล/รหัสผ่าน, สมัครใหม่, ลืมรหัสผ่าน และเข้าสู่ระบบด้วย Gmail) พร้อมเก็บ Session ด้วย Windows DPAPI Vault 2) ระบบเติมวันใช้งาน & ซื้อคีย์ PromptPay QR + แนบสลิป SlipOK ตรวจอัตโนมัติในตัวโปรแกรม (+ กดรับ Trial 7 วัน และรีเซ็ต HWID ย้ายเครื่อง) 3) ระบบ Cloud Sync แบบ Zero-Knowledge E2EE (AES-256-GCM + PBKDF2 600,000 รอบ + AAD Binding + SHA-256) สำรอง/กู้คืนการตั้งค่า Auto Rejoiner, RAMSettings.ini และ AccountData.json (Opt-in) ย้อนหลังได้ 5 เวอร์ชัน",
   "is_mandatory": false,
-  "published_at": "2026-12-17T08:56:28Z"
+  "published_at": "2026-12-17T09:19:06Z"
 }

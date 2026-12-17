@@ -11,6 +11,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Dict, List, Optional
 
+from account_client import AccountClient
+from account_dialogs import AccountHubDialog
 from config import (
     APP_VERSION,
     CONFIG_PATH,
@@ -110,7 +112,10 @@ class RobloxRejoinerApp:
         self.monitor = RobloxMonitor()
         self.config: AppConfig = load_config()
         self.license_client = LicenseClient(self.config.license_api_url)
+        self.account_client = AccountClient(self.config.license_api_url)
         self.license_info: Optional[LicenseVerifyResult] = None
+        self._account_hub_dlg: Optional[AccountHubDialog] = None
+        self._cloud_passphrase_cache: List[str] = [""]
         self.telegram = TelegramNotifier(
             enabled=self.config.telegram_enabled,
             bot_token=self.config.telegram_bot_token,
@@ -150,6 +155,7 @@ class RobloxRejoinerApp:
 
         self._update_ram_path_indicator()
         self._refresh_license_banner()
+        self._update_account_buttons()
         self._auto_launch_ram_if_needed()
         self.refresh_accounts(initial=True, retry_left=5)
         for warn_msg in self.monitor.check_ram_multi_warnings(self.config.ram_folder):
@@ -205,6 +211,18 @@ class RobloxRejoinerApp:
         settings_menu.add_command(
             label="ติดตั้ง / อัปเดต RAM จาก GitHub...",
             command=self.open_ram_updater_dialog,
+        )
+        settings_menu.add_command(
+            label="👤 เข้าสู่ระบบ / บัญชีสมาชิก / รับ Trial 7 วัน...",
+            command=lambda: self.open_account_hub_dialog("account"),
+        )
+        settings_menu.add_command(
+            label="💳 เติมวันใช้งาน / ซื้อคีย์ (PromptPay ในโปรแกรม)...",
+            command=lambda: self.open_account_hub_dialog("topup"),
+        )
+        settings_menu.add_command(
+            label="☁️ Cloud Sync — สำรอง/กู้คืนการตั้งค่า (E2EE)...",
+            command=lambda: self.open_account_hub_dialog("cloud"),
         )
         settings_menu.add_command(
             label="จัดการ License Key & Server...",
@@ -677,16 +695,41 @@ class RobloxRejoinerApp:
         )
         self.btn_check_update.pack(side="left", padx=(0, 6), pady=6)
 
-        self._make_btn(
+        self.btn_account_login = self._make_btn(
             lic_bar,
-            "เติมวัน / ฟรี 7 วัน",
-            lambda: self.license_client.open_portal("/topup"),
+            "👤 เข้าสู่ระบบ",
+            lambda: self.open_account_hub_dialog("account"),
+            bg="#1E3A5F",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        )
+        self.btn_account_login.pack(side="left", padx=(0, 6), pady=6)
+
+        self.btn_inapp_topup = self._make_btn(
+            lic_bar,
+            "💳 เติมวัน / ซื้อคีย์",
+            lambda: self.open_account_hub_dialog("topup"),
             bg="#1D4E6B",
             hover=ACCENT_BLUE,
             font=("Segoe UI", 8, "bold"),
             padx=8,
             pady=3,
-        ).pack(side="left", padx=(0, 8), pady=6)
+        )
+        self.btn_inapp_topup.pack(side="left", padx=(0, 6), pady=6)
+
+        self.btn_cloud_sync = self._make_btn(
+            lic_bar,
+            "☁️ Cloud Sync",
+            lambda: self.open_account_hub_dialog("cloud"),
+            bg="#0F4C5C",
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        )
+        self.btn_cloud_sync.pack(side="left", padx=(0, 8), pady=6)
 
         self.lbl_license_status = tk.Label(
             lic_bar,
@@ -2728,6 +2771,69 @@ class RobloxRejoinerApp:
             threading.Thread(target=_hb, daemon=True).start()
         self.root.after(30 * 60 * 1000, self._schedule_license_heartbeat)
 
+    def _update_account_buttons(self) -> None:
+        if not hasattr(self, "btn_account_login"):
+            return
+        if self.account_client.is_logged_in:
+            mail = self.account_client.email or "สมาชิก"
+            short = mail if len(mail) <= 22 else f"{mail[:19]}..."
+            self.btn_account_login.configure(text=f"👤 {short}", bg="#174E3E")
+        else:
+            self.btn_account_login.configure(text="👤 เข้าสู่ระบบ", bg="#1E3A5F")
+
+    def _apply_license_key_from_hub(self, key: str) -> None:
+        clean = (key or "").strip().upper()
+        if not clean:
+            return
+        self.config.license_key = clean
+        self.var_license_key.set(clean)
+        save_config(self.config)
+        self._verify_license_async(prompt_if_invalid=False)
+
+    def _apply_restored_cloud_config(self, restored_cfg: AppConfig, notes: List[str]) -> None:
+        self.config = restored_cfg
+        self.license_client = LicenseClient(self.config.license_api_url)
+        self.account_client.set_api_base_url(self.config.license_api_url)
+        save_config(self.config)
+        self._apply_config_to_ui()
+        self._update_ram_path_indicator()
+        self.telegram.configure(
+            self.config.telegram_enabled,
+            self.config.telegram_bot_token,
+            self.config.telegram_chat_id,
+            self.config.telegram_notify_mode,
+        )
+        for n in notes:
+            self.log(f"☁️ {n}", "success")
+        if self.controller.get_status().connected:
+            self.refresh_accounts()
+
+    def _get_live_config_for_sync(self) -> AppConfig:
+        try:
+            cfg = self._read_settings_from_ui()
+            self.config = cfg
+            return cfg
+        except Exception:
+            return self.config
+
+    def open_account_hub_dialog(self, initial_tab: str = "account") -> None:
+        if self._account_hub_dlg and self._account_hub_dlg.dlg.winfo_exists():
+            self._account_hub_dlg.focus_tab(initial_tab)
+            self._account_hub_dlg.dlg.lift()
+            return
+        self._account_hub_dlg = AccountHubDialog(
+            root=self.root,
+            account_client=self.account_client,
+            current_hwid=self.license_client.hwid,
+            get_config=self._get_live_config_for_sync,
+            apply_license_key=self._apply_license_key_from_hub,
+            apply_restored_config=self._apply_restored_cloud_config,
+            on_auth_changed=self._update_account_buttons,
+            log_fn=self.log,
+            initial_tab=initial_tab,
+            passphrase_cache=self._cloud_passphrase_cache,
+        )
+
     def _on_license_revoked(self, reason: str) -> None:
         self.stop_work()
         self._refresh_license_banner()
@@ -2809,6 +2915,7 @@ class RobloxRejoinerApp:
             self.config.license_key = key
             self.var_license_key.set(key)
             self.license_client = LicenseClient(url)
+            self.account_client.set_api_base_url(url)
             save_config(self.config)
 
             if not url:
@@ -2860,6 +2967,15 @@ class RobloxRejoinerApp:
 
         self._make_btn(btn_row, "ยืนยัน & บันทึก Key", _verify_now, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=14, pady=6).pack(side="left")
         if self.license_client.api_base_url:
+            self._make_btn(
+                btn_row,
+                "👤 เข้าสู่ระบบ / เติมวันในโปรแกรม",
+                lambda: (dlg.destroy(), self.open_account_hub_dialog("account")),
+                bg="#1D4E6B",
+                hover=ACCENT_BLUE,
+                padx=12,
+                pady=6,
+            ).pack(side="left", padx=(8, 0))
             self._make_btn(
                 btn_row,
                 "เปิดเว็บเติมวัน",
@@ -4960,10 +5076,10 @@ class RobloxRejoinerApp:
                 "• สามารถติ๊ก 'ซ่อนหน้าต่าง RAM' (หรือกดปุ่ม '👁 ซ่อน RAM / แสดง RAM') เพื่อให้ Auto Rejoiner คุม RAM อยู่เบื้องหลังได้ในหน้าต่างเดียว",
             ),
             (
-                "2. สมัครสมาชิก & License Key (1 คีย์ = 1 เครื่อง)",
-                "• สมัครสมาชิกบนเว็บไซต์ได้ทั้งอีเมลทั่วไปและปุ่มเข้าสู่ระบบด้วย Gmail (Google)\n"
-                "• กดรับสิทธิ์ทดลองใช้งานฟรี 7 วัน หรือเติมแพ็กเกจ PromptPay อัตโนมัติ (เลือกได้ว่า 'ต่ออายุคีย์เดิม' หรือ 'ซื้อ License Key ใหม่' สำหรับอีกเครื่อง)\n"
-                "• คัดลอก License Key → กด 'วาง Key' (รองรับ Ctrl+V และคลิกขวาแม้เปิดคีย์บอร์ดภาษาไทย) → กด 'ยืนยัน Key'\n"
+                "2. เข้าสู่ระบบในโปรแกรม, เติมวัน PromptPay & Cloud Sync (E2EE)",
+                "• กดปุ่ม '👤 เข้าสู่ระบบ' ในโปรแกรม (รองรับทั้งอีเมล/รหัสผ่าน, สมัครใหม่, ลืมรหัสผ่าน และเข้าสู่ระบบด้วย Gmail) — เก็บ Session แบบเข้ารหัส Windows DPAPI\n"
+                "• กดปุ่ม '💳 เติมวัน / ซื้อคีย์' เพื่อรับสิทธิ์ทดลองฟรี 7 วัน, รีเซ็ต HWID ย้ายเครื่อง, หรือสแกนจ่าย PromptPay + แนบสลิปตรวจอัตโนมัติในโปรแกรมได้ทันที (ไม่ต้องเปิดเว็บ)\n"
+                "• กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองการตั้งค่า Auto Rejoiner + RAMSettings.ini (+ AccountData.json แบบ Opt-in) ด้วยการเข้ารหัส Zero-Knowledge AES-256-GCM ก่อนส่งขึ้น Cloud ย้ายเครื่องใหม่กู้คืนได้ครบใน 1 คลิก\n"
                 "• กดปุ่ม 'อัปเดต' ข้างช่อง Key เพื่อตรวจเวอร์ชันและติดตั้งอัปเดต Auto Rejoiner อัตโนมัติใน 1 คลิก",
             ),
             (

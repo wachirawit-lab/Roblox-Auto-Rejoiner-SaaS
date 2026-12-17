@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navbar, type RouteName } from "./components/Navbar";
 import { apiFetch } from "./lib/api";
+import { captureDesktopParamsFromUrl, tryHandoffDesktopSession } from "./lib/desktopAuth";
 import { ensureSupabaseReady, isSupabaseConfigured, supabase } from "./lib/supabase";
 import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
@@ -28,6 +29,7 @@ export function App() {
   const [configured, setConfigured] = useState<boolean>(isSupabaseConfigured);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [desktopNotice, setDesktopNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   function navigate(target: RouteName, search = "") {
     const path = target === "home" ? "/" : `/${target}`;
@@ -40,6 +42,20 @@ export function App() {
     const email = data.session?.user?.email || null;
     setUserEmail(email);
     if (email) {
+      const handoff = await tryHandoffDesktopSession();
+      if (handoff.attempted) {
+        if (handoff.ok) {
+          setDesktopNotice({
+            ok: true,
+            text: `เชื่อมต่อบัญชี ${handoff.email || email} เข้าสู่โปรแกรม Roblox Auto Rejoiner เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
+          });
+        } else {
+          setDesktopNotice({
+            ok: false,
+            text: `เข้าสู่ระบบบนเว็บสำเร็จ แต่ส่ง Session กลับไปยังโปรแกรมไม่ได้ (${handoff.error || "พอร์ตปิดอยู่"}) — สามารถ Login ด้วยอีเมล/รหัสผ่านในหน้าโปรแกรมโดยตรงได้ทันที`,
+          });
+        }
+      }
       try {
         const me = await apiFetch<{ profile: { role: string } }>("/api/license/me");
         setIsAdmin(me.profile?.role === "admin");
@@ -52,6 +68,7 @@ export function App() {
   }
 
   useEffect(() => {
+    captureDesktopParamsFromUrl();
     let unsub: (() => void) | null = null;
     ensureSupabaseReady().then((ok) => {
       setConfigured(ok);
@@ -96,6 +113,20 @@ export function App() {
         <div className="mx-auto max-w-5xl px-4 pt-4">
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             โหมดพรีวิว: กรุณาตั้งค่า <code>VITE_SB_URL</code> และ <code>VITE_SB_KEY</code> ใน Cloudflare Runtime หรือ Build variables
+          </div>
+        </div>
+      )}
+
+      {desktopNotice && (
+        <div className="mx-auto max-w-5xl px-4 pt-4">
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm font-medium ${
+              desktopNotice.ok
+                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                : "border-amber-500/50 bg-amber-500/15 text-amber-200"
+            }`}
+          >
+            {desktopNotice.text}
           </div>
         </div>
       )}

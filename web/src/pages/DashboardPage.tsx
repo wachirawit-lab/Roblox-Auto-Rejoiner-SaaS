@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, CreditCard, Download, Info, KeyRound, Laptop, PlusCircle, RefreshCw } from "lucide-react";
+import { Check, Cloud, Copy, CreditCard, Download, Info, KeyRound, Laptop, PlusCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
@@ -37,8 +37,27 @@ interface DashboardData {
   hwid_cooldown_days: number;
 }
 
+interface CloudBackupItem {
+  id: string;
+  slot_name: string;
+  version: number;
+  device_label: string;
+  includes_account_data: boolean;
+  item_summary?: {
+    account_count?: number;
+    saved_games_count?: number;
+    has_ram_settings?: boolean;
+    has_account_data?: boolean;
+    encrypted_bytes?: number;
+  };
+  created_at: string;
+}
+
 export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [cloudBackups, setCloudBackups] = useState<CloudBackupItem[]>([]);
+  const [cloudReady, setCloudReady] = useState(true);
+  const [deletingBackupId, setDeletingBackupId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -51,10 +70,35 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
     try {
       const res = await apiFetch<DashboardData>("/api/license/me");
       setData(res);
+      try {
+        const cb = await apiFetch<{ backups: CloudBackupItem[] }>("/api/cloud-sync/list");
+        setCloudBackups(cb.backups || []);
+        setCloudReady(true);
+      } catch {
+        setCloudReady(false);
+        setCloudBackups([]);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleDeleteCloudBackup(id: string) {
+    if (!confirm("ต้องการลบ Cloud Backup เวอร์ชันนี้ออกจากเซิร์ฟเวอร์ถาวรใช่หรือไม่?")) return;
+    setDeletingBackupId(id);
+    try {
+      await apiFetch("/api/cloud-sync/delete", {
+        method: "POST",
+        body: JSON.stringify({ id }),
+      });
+      setCloudBackups((prev) => prev.filter((b) => b.id !== id));
+      setMsg("ลบ Cloud Backup เรียบร้อยแล้ว");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDeletingBackupId(null);
     }
   }
 
@@ -269,6 +313,68 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Zero-Knowledge E2EE Cloud Backups */}
+      <div className="rounded-2xl border border-slate-800 bg-[#151922] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-5 w-5 text-cyan-400" />
+            <h2 className="text-base font-bold text-white">สำรองการตั้งค่าบน Cloud (Zero-Knowledge E2EE)</h2>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5" /> เข้ารหัส AES-256-GCM จากเครื่องคุณเท่านั้น
+          </span>
+        </div>
+        <p className="mt-2 text-xs text-slate-400">
+          ข้อมูลตั้งค่า Auto Rejoiner, RAMSettings.ini และ AccountData จะถูกเข้ารหัสฝั่งโปรแกรมด้วยรหัส Sync Passphrase ของคุณก่อนอัปโหลด — เว็บไซต์และฐานข้อมูลไม่สามารถเปิดอ่านข้อมูลข้างในได้
+        </p>
+
+        {!cloudReady ? (
+          <p className="mt-3 text-xs text-amber-300">
+            รออัปเดตตาราง cloud_backups ในฐานข้อมูล — หลังจากรัน SQL Migration แล้วจะแสดงรายการสำรองข้อมูลที่นี่
+          </p>
+        ) : !cloudBackups.length ? (
+          <p className="mt-3 text-sm text-slate-400">
+            ยังไม่มีข้อมูลสำรองบน Cloud — เปิดโปรแกรม Auto Rejoiner บน PC → กดปุ่ม <strong>☁️ Cloud Sync</strong> เพื่อบันทึกขึ้น Cloud ได้ทันที
+          </p>
+        ) : (
+          <div className="mt-4 space-y-2.5">
+            {cloudBackups.map((bk) => (
+              <div
+                key={bk.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0e1118]/80 px-4 py-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 font-bold text-cyan-300">
+                      v{bk.version}
+                    </span>
+                    <span className="font-semibold text-white">{bk.device_label || "Windows PC"}</span>
+                    <span className="text-slate-400">• {new Date(bk.created_at).toLocaleString("th-TH")}</span>
+                    {bk.includes_account_data && (
+                      <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                        รวม AccountData.json (E2EE)
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    ไอดี: {bk.item_summary?.account_count ?? 0} | เกมที่บันทึก: {bk.item_summary?.saved_games_count ?? 0} |{" "}
+                    RAMSettings: {bk.item_summary?.has_ram_settings ? "มี" : "ไม่มี"} | ขนาดเข้ารหัส:{" "}
+                    {Math.max(1, Math.round((bk.item_summary?.encrypted_bytes || 0) / 1024))} KB
+                  </div>
+                </div>
+                <button
+                  disabled={deletingBackupId === bk.id}
+                  onClick={() => handleDeleteCloudBackup(bk.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-600 hover:text-white disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> ลบ
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Payment History */}

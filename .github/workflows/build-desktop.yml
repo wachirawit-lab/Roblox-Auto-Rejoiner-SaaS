@@ -26,8 +26,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller
+      - name: Install PyInstaller and runtime packages
+        run: python -m pip install --upgrade pip pyinstaller cryptography "qrcode[pil]" pillow
 
       - name: Install Inno Setup 6
         run: choco install innosetup -y

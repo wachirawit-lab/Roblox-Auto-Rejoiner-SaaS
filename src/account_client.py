@@ -1,0 +1,665 @@
+"""Authenticated SaaS client for In-App Login, Google OAuth Handoff, PromptPay Top-Up, and E2EE Cloud Sync."""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import os
+import platform
+import secrets
+import shutil
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import webbrowser
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from cloud_crypto import (
+    CloudCryptoError,
+    clear_dpapi_session,
+    decrypt_cloud_bundle,
+    encrypt_cloud_bundle,
+    load_dpapi_session,
+    save_dpapi_session,
+)
+from config import APP_VERSION, AppConfig, auto_detect_ram_folder
+from license_client import DEFAULT_LICENSE_API_URL
+from ram_controller import resolve_ram_exe
+from ram_manager import get_default_managed_ram_dir
+
+
+ALLOWED_RAM_SYNC_FILES = {
+    "RAMSettings.ini",
+    "RAMTheme.ini",
+    "RecentGames.json",
+    "AccountData.json",
+    "AccountControlData.json",
+}
+
+SENSITIVE_LOCAL_CONFIG_KEYS = {
+    "license_key",
+    "ram_folder",
+    "top_games_cache",
+}
+
+
+class AccountAPIError(RuntimeError):
+    """Raised when account authentication, payment, or cloud sync fails."""
+
+
+class AccountClient:
+    """Manages SaaS JWT session (stored encrypted via Windows DPAPI), Top-Up, and E2EE Cloud Sync."""
+
+    def __init__(self, api_base_url: str = "") -> None:
+        self.api_base_url = (api_base_url or DEFAULT_LICENSE_API_URL).strip().rstrip("/")
+        self._lock = threading.Lock()
+        self._supabase_url: str = ""
+        self._supabase_key: str = ""
+        self._site_url: str = self.api_base_url
+        self._access_token: str = ""
+        self._refresh_token: str = ""
+        self._email: str = ""
+        self._user_id: str = ""
+        self._restore_saved_session()
+
+    def set_api_base_url(self, api_base_url: str) -> None:
+        clean = (api_base_url or DEFAULT_LICENSE_API_URL).strip().rstrip("/")
+        if clean:
+            self.api_base_url = clean
+
+    @property
+    def is_logged_in(self) -> bool:
+        return bool(self._access_token or self._refresh_token)
+
+    @property
+    def email(self) -> str:
+        return self._email
+
+    @property
+    def user_id(self) -> str:
+        return self._user_id
+
+    @staticmethod
+    def _decode_jwt_payload(token: str) -> Dict[str, Any]:
+        parts = (token or "").split(".")
+        if len(parts) < 2:
+            return {}
+        b64 = parts[1] + "=" * ((4 - len(parts[1]) % 4) % 4)
+        try:
+            raw = base64.urlsafe_b64decode(b64.encode("ascii"))
+            obj = json.loads(raw.decode("utf-8", errors="ignore"))
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    def _restore_saved_session(self) -> None:
+        data = load_dpapi_session()
+        if not data:
+            return
+        self._access_token = str(data.get("access_token") or "")
+        self._refresh_token = str(data.get("refresh_token") or "")
+        self._email = str(data.get("email") or "")
+        self._user_id = str(data.get("user_id") or "")
+        if self._access_token and (not self._user_id or not self._email):
+            claims = self._decode_jwt_payload(self._access_token)
+            self._user_id = self._user_id or str(claims.get("sub") or "")
+            self._email = self._email or str(claims.get("email") or "")
+
+    def _persist_session(self) -> None:
+        save_dpapi_session(
+            {
+                "access_token": self._access_token,
+                "refresh_token": self._refresh_token,
+                "email": self._email,
+                "user_id": self._user_id,
+            }
+        )
+
+    def logout(self) -> None:
+        with self._lock:
+            self._access_token = ""
+            self._refresh_token = ""
+            self._email = ""
+            self._user_id = ""
+            clear_dpapi_session()
+
+    def _http_json(
+        self,
+        url: str,
+        method: str = "GET",
+        body: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        timeout: float = 12.0,
+    ) -> Dict[str, Any]:
+        hdrs = {"User-Agent": f"RobloxAutoRejoiner/{APP_VERSION}"}
+        if headers:
+            hdrs.update(headers)
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                txt = resp.read().decode("utf-8", errors="ignore")
+                return json.loads(txt) if txt.strip() else {}
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="ignore")
+            try:
+                err_obj = json.loads(raw)
+                msg = (
+                    err_obj.get("error")
+                    or err_obj.get("error_description")
+                    or err_obj.get("msg")
+                    or err_obj.get("message")
+                    or f"HTTP {exc.code}"
+                )
+            except Exception:
+                msg = raw.strip()[:200] or f"HTTP {exc.code}"
+            if exc.code == 401:
+                raise AccountAPIError(f"เซสชันหมดอายุหรือยังไม่ได้เข้าสู่ระบบ: {msg}") from exc
+            raise AccountAPIError(msg) from exc
+        except Exception as exc:
+            raise AccountAPIError(f"เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ: {exc}") from exc
+
+    def _ensure_public_config(self) -> Tuple[str, str, str]:
+        if self._supabase_url and self._supabase_key:
+            return self._supabase_url, self._supabase_key, (self._site_url or self.api_base_url)
+        data = self._http_json(f"{self.api_base_url}/api/config", timeout=10.0)
+        sb_url = str(data.get("supabaseUrl") or "").strip().rstrip("/")
+        sb_key = str(data.get("supabaseKey") or "").strip()
+        site_url = str(data.get("siteUrl") or self.api_base_url).strip().rstrip("/")
+        if not sb_url or not sb_key:
+            raise AccountAPIError("เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า Supabase URL / Key")
+        self._supabase_url = sb_url
+        self._supabase_key = sb_key
+        self._site_url = site_url
+        return sb_url, sb_key, site_url
+
+    def _apply_tokens(self, access_token: str, refresh_token: str, email_hint: str = "") -> Dict[str, Any]:
+        claims = self._decode_jwt_payload(access_token)
+        uid = str(claims.get("sub") or "")
+        mail = str(claims.get("email") or email_hint or self._email or "")
+        self._access_token = access_token.strip()
+        self._refresh_token = refresh_token.strip()
+        if uid:
+            self._user_id = uid
+        if mail:
+            self._email = mail
+        self._persist_session()
+        return {"email": self._email, "user_id": self._user_id}
+
+    def login_with_email(self, email: str, password: str) -> Dict[str, Any]:
+        clean_email = (email or "").strip().lower()
+        if not clean_email or not password:
+            raise AccountAPIError("กรุณากรอกอีเมลและรหัสผ่าน")
+        sb_url, sb_key, _ = self._ensure_public_config()
+        res = self._http_json(
+            f"{sb_url}/auth/v1/token?grant_type=password",
+            method="POST",
+            body={"email": clean_email, "password": password},
+            headers={"apikey": sb_key, "Content-Type": "application/json"},
+            timeout=12.0,
+        )
+        at = str(res.get("access_token") or "")
+        rt = str(res.get("refresh_token") or "")
+        if not at or not rt:
+            raise AccountAPIError("เข้าสู่ระบบไม่สำเร็จ (ไม่ได้รับ Token)")
+        user_obj = res.get("user") if isinstance(res.get("user"), dict) else {}
+        return self._apply_tokens(at, rt, str(user_obj.get("email") or clean_email))
+
+    def register_account(self, username: str, email: str, password: str) -> Dict[str, Any]:
+        clean_user = (username or "").strip()
+        clean_email = (email or "").strip().lower()
+        if len(clean_user) < 2:
+            raise AccountAPIError("ชื่อผู้ใช้ต้องมีอย่างน้อย 2 ตัวอักษร")
+        if not clean_email or "@" not in clean_email:
+            raise AccountAPIError("รูปแบบอีเมลไม่ถูกต้อง")
+        if len(password or "") < 6:
+            raise AccountAPIError("รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร")
+
+        self._http_json(
+            f"{self.api_base_url}/api/auth/register",
+            method="POST",
+            body={"username": clean_user, "email": clean_email, "password": password},
+            timeout=14.0,
+        )
+        return self.login_with_email(clean_email, password)
+
+    def send_forgot_password(self, email: str) -> str:
+        clean_email = (email or "").strip().lower()
+        if not clean_email or "@" not in clean_email:
+            raise AccountAPIError("กรุณากรอกอีเมลให้ถูกต้อง")
+        res = self._http_json(
+            f"{self.api_base_url}/api/auth/forgot-password",
+            method="POST",
+            body={"email": clean_email},
+            timeout=14.0,
+        )
+        return str(res.get("message") or f"ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ {clean_email} แล้ว")
+
+    def login_with_google(self, cancel_event: Optional[threading.Event] = None, timeout_sec: float = 120.0) -> Dict[str, Any]:
+        """
+        Launch website Google OAuth via default browser and receive session securely
+        via POST to an ephemeral 127.0.0.1 loopback server protected by a CSPRNG state nonce.
+        """
+        _, _, site_url = self._ensure_public_config()
+        expected_state = secrets.token_urlsafe(24)
+        allowed_origin = urllib.parse.urlparse(site_url)
+        allowed_origin_str = f"{allowed_origin.scheme}://{allowed_origin.netloc}".lower()
+
+        result_holder: Dict[str, Any] = {}
+        done_evt = threading.Event()
+        parent_ref = self
+
+        class _CallbackHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def _send_cors(self) -> None:
+                req_origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+                allow_org = req_origin if req_origin.lower() == allowed_origin_str else allowed_origin_str
+                self.send_header("Access-Control-Allow-Origin", allow_org)
+                self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+                self.send_header("Cache-Control", "no-store")
+
+            def do_OPTIONS(self) -> None:
+                self.send_response(204)
+                self._send_cors()
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                if self.path != "/desktop-callback":
+                    self.send_response(404)
+                    self._send_cors()
+                    self.end_headers()
+                    return
+                try:
+                    length = min(65536, max(0, int(self.headers.get("Content-Length") or 0)))
+                    raw = self.rfile.read(length)
+                    payload = json.loads(raw.decode("utf-8", errors="ignore"))
+                except Exception:
+                    self.send_response(400)
+                    self._send_cors()
+                    self.end_headers()
+                    return
+
+                state = str(payload.get("state") or "")
+                at = str(payload.get("access_token") or "")
+                rt = str(payload.get("refresh_token") or "")
+                mail = str(payload.get("email") or "")
+                if not secrets.compare_digest(state, expected_state) or not at or not rt:
+                    self.send_response(403)
+                    self._send_cors()
+                    self.end_headers()
+                    self.wfile.write(b"Invalid state or missing tokens")
+                    return
+
+                result_holder["access_token"] = at
+                result_holder["refresh_token"] = rt
+                result_holder["email"] = mail
+                self.send_response(200)
+                self._send_cors()
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+                done_evt.set()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _CallbackHandler)
+        port = int(server.server_address[1])
+        srv_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.25}, daemon=True)
+        srv_thread.start()
+
+        try:
+            auth_url = (
+                f"{site_url}/login?"
+                + urllib.parse.urlencode({"desktop_port": str(port), "desktop_state": expected_state})
+            )
+            webbrowser.open(auth_url)
+
+            deadline = time.monotonic() + timeout_sec
+            while not done_evt.wait(0.25):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise AccountAPIError("ยกเลิกการเข้าสู่ระบบด้วย Gmail")
+                if time.monotonic() >= deadline:
+                    raise AccountAPIError("หมดเวลารอการเข้าสู่ระบบด้วย Gmail (120 วินาที)")
+        finally:
+            try:
+                server.shutdown()
+                server.server_close()
+            except Exception:
+                pass
+
+        return parent_ref._apply_tokens(
+            result_holder["access_token"],
+            result_holder["refresh_token"],
+            result_holder.get("email", ""),
+        )
+
+    def ensure_valid_jwt(self) -> str:
+        with self._lock:
+            if not self._access_token and not self._refresh_token:
+                raise AccountAPIError("กรุณาเข้าสู่ระบบบัญชีสมาชิกก่อนใช้งาน")
+
+            if self._access_token:
+                claims = self._decode_jwt_payload(self._access_token)
+                exp = float(claims.get("exp") or 0)
+                if exp > time.time() + 90:
+                    return self._access_token
+
+            if not self._refresh_token:
+                self.logout()
+                raise AccountAPIError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่")
+
+            sb_url, sb_key, _ = self._ensure_public_config()
+            try:
+                res = self._http_json(
+                    f"{sb_url}/auth/v1/token?grant_type=refresh_token",
+                    method="POST",
+                    body={"refresh_token": self._refresh_token},
+                    headers={"apikey": sb_key, "Content-Type": "application/json"},
+                    timeout=12.0,
+                )
+            except AccountAPIError:
+                self.logout()
+                raise AccountAPIError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่")
+
+            at = str(res.get("access_token") or "")
+            rt = str(res.get("refresh_token") or self._refresh_token)
+            if not at:
+                self.logout()
+                raise AccountAPIError("รีเฟรชเซสชันไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่")
+            user_obj = res.get("user") if isinstance(res.get("user"), dict) else {}
+            self._apply_tokens(at, rt, str(user_obj.get("email") or self._email))
+            return self._access_token
+
+    def _auth_request(
+        self,
+        path: str,
+        method: str = "GET",
+        body: Optional[Dict[str, Any]] = None,
+        timeout: float = 15.0,
+    ) -> Dict[str, Any]:
+        jwt = self.ensure_valid_jwt()
+        return self._http_json(
+            f"{self.api_base_url}{path}",
+            method=method,
+            body=body,
+            headers={"Authorization": f"Bearer {jwt}"},
+            timeout=timeout,
+        )
+
+    # ── Account, Trial, HWID & PromptPay Payment APIs ────────────────────────
+
+    def get_me(self) -> Dict[str, Any]:
+        return self._auth_request("/api/license/me", method="GET", timeout=14.0)
+
+    def claim_trial(self) -> Dict[str, Any]:
+        return self._auth_request("/api/license/claim-trial", method="POST", body={}, timeout=14.0)
+
+    def reset_hwid(self, license_id: str) -> Dict[str, Any]:
+        return self._auth_request(
+            "/api/license/reset-hwid",
+            method="POST",
+            body={"license_id": license_id},
+            timeout=14.0,
+        )
+
+    def create_payment(
+        self,
+        plan_id: str,
+        mode: str = "new",
+        license_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"plan_id": plan_id, "mode": mode}
+        if mode == "renew" and license_id:
+            payload["license_id"] = license_id
+        return self._auth_request("/api/payment/create", method="POST", body=payload, timeout=14.0)
+
+    def verify_slip(self, payment_id: str, image_path: str) -> Dict[str, Any]:
+        p = Path(image_path)
+        if not p.is_file():
+            raise AccountAPIError("ไม่พบไฟล์รูปสลิปที่เลือก")
+        raw_bytes = p.read_bytes()
+        if len(raw_bytes) > 8 * 1024 * 1024:
+            raise AccountAPIError("ขนาดรูปสลิปต้องไม่เกิน 8 MB")
+
+        jwt = self.ensure_valid_jwt()
+        boundary = f"----RBXAutoRejoiner{uuid.uuid4().hex}"
+        mime, _ = mimetypes.guess_type(str(p))
+        mime = mime or "image/jpeg"
+        safe_name = p.name.replace('"', "")
+
+        body_parts = [
+            f"--{boundary}\r\n".encode("utf-8"),
+            b'Content-Disposition: form-data; name="payment_id"\r\n\r\n',
+            payment_id.encode("utf-8"),
+            b"\r\n",
+            f"--{boundary}\r\n".encode("utf-8"),
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'.encode("utf-8"),
+            f"Content-Type: {mime}\r\n\r\n".encode("utf-8"),
+            raw_bytes,
+            b"\r\n",
+            f"--{boundary}--\r\n".encode("utf-8"),
+        ]
+        body_bytes = b"".join(body_parts)
+
+        req = urllib.request.Request(
+            f"{self.api_base_url}/api/payment/verify-slip",
+            data=body_bytes,
+            headers={
+                "Authorization": f"Bearer {jwt}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "User-Agent": f"RobloxAutoRejoiner/{APP_VERSION}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25.0) as resp:
+                txt = resp.read().decode("utf-8", errors="ignore")
+                return json.loads(txt) if txt.strip() else {}
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="ignore")
+            try:
+                err_obj = json.loads(raw)
+                msg = err_obj.get("error") or f"HTTP {exc.code}"
+            except Exception:
+                msg = raw.strip()[:220] or f"HTTP {exc.code}"
+            raise AccountAPIError(msg) from exc
+        except Exception as exc:
+            raise AccountAPIError(f"ส่งสลิปตรวจสอบไม่สำเร็จ: {exc}") from exc
+
+    # ── Zero-Knowledge E2EE Cloud Sync ───────────────────────────────────────
+
+    def list_cloud_backups(self, slot_name: str = "default") -> List[Dict[str, Any]]:
+        q = urllib.parse.urlencode({"slot": slot_name})
+        res = self._auth_request(f"/api/cloud-sync/list?{q}", method="GET", timeout=14.0)
+        items = res.get("backups")
+        return items if isinstance(items, list) else []
+
+    def delete_cloud_backup(self, backup_id: str) -> Dict[str, Any]:
+        return self._auth_request(
+            "/api/cloud-sync/delete",
+            method="POST",
+            body={"id": backup_id},
+            timeout=14.0,
+        )
+
+    @staticmethod
+    def build_cloud_bundle(cfg: AppConfig, include_account_data: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """
+        Package Auto Rejoiner config + RAM config files cleanly (excluding machine-bound HWID/License/local paths).
+        Returns (bundle_dict, non_sensitive_summary_dict).
+        """
+        raw_cfg = asdict(cfg)
+        portable_cfg = {k: v for k, v in raw_cfg.items() if k not in SENSITIVE_LOCAL_CONFIG_KEYS}
+
+        ram_files: Dict[str, str] = {}
+        exe = resolve_ram_exe(cfg.ram_folder)
+        ram_dir = exe.parent if exe else (Path(cfg.ram_folder) if cfg.ram_folder else None)
+        if ram_dir and ram_dir.is_dir():
+            for fname in ("RAMSettings.ini", "RAMTheme.ini", "RecentGames.json"):
+                fp = ram_dir / fname
+                if fp.is_file() and fp.stat().st_size <= 256_000:
+                    ram_files[fname] = base64.b64encode(fp.read_bytes()).decode("ascii")
+            if include_account_data:
+                for fname in ("AccountData.json", "AccountControlData.json"):
+                    fp = ram_dir / fname
+                    if fp.is_file() and fp.stat().st_size <= 400_000:
+                        ram_files[fname] = base64.b64encode(fp.read_bytes()).decode("ascii")
+
+        bundle = {
+            "schema": 2,
+            "app_version": APP_VERSION,
+            "autojoin_config": portable_cfg,
+            "ram_files": ram_files,
+        }
+        summary = {
+            "account_count": len(cfg.selected_usernames or []),
+            "saved_games_count": len(cfg.saved_games or []),
+            "has_ram_settings": "RAMSettings.ini" in ram_files,
+            "has_account_data": "AccountData.json" in ram_files,
+        }
+        return bundle, summary
+
+    def push_encrypted_backup(
+        self,
+        cfg: AppConfig,
+        passphrase: str,
+        include_account_data: bool = False,
+        slot_name: str = "default",
+    ) -> Dict[str, Any]:
+        jwt = self.ensure_valid_jwt()
+        uid = self._user_id or str(self._decode_jwt_payload(jwt).get("sub") or "")
+        if not uid:
+            me = self.get_me()
+            uid = str((me.get("profile") or {}).get("id") or "")
+            self._user_id = uid
+            self._persist_session()
+        if not uid:
+            raise AccountAPIError("ไม่สามารถระบุตัวตนบัญชีผู้ใช้ (User ID) ได้")
+
+        bundle, summary = self.build_cloud_bundle(cfg, include_account_data=include_account_data)
+        try:
+            envelope = encrypt_cloud_bundle(bundle, passphrase=passphrase, user_id=uid, slot_name=slot_name)
+        except CloudCryptoError as exc:
+            raise AccountAPIError(str(exc)) from exc
+
+        envelope["device_label"] = platform.node()[:48] or "Windows PC"
+        envelope["includes_account_data"] = bool(summary.get("has_account_data"))
+        envelope["item_summary"] = summary
+
+        return self._auth_request("/api/cloud-sync/push", method="POST", body=envelope, timeout=20.0)
+
+    def pull_and_decrypt_backup(
+        self,
+        backup_id: str,
+        passphrase: str,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        jwt = self.ensure_valid_jwt()
+        uid = self._user_id or str(self._decode_jwt_payload(jwt).get("sub") or "")
+        if not uid:
+            me = self.get_me()
+            uid = str((me.get("profile") or {}).get("id") or "")
+            self._user_id = uid
+        q = urllib.parse.urlencode({"id": backup_id, "include_payload": "1"})
+        res = self._auth_request(f"/api/cloud-sync/list?{q}", method="GET", timeout=18.0)
+        envelope = res.get("backup")
+        if not isinstance(envelope, dict):
+            raise AccountAPIError("ไม่พบข้อมูล Cloud Backup ที่ต้องการกู้คืน")
+        try:
+            bundle = decrypt_cloud_bundle(envelope, passphrase=passphrase, user_id=uid)
+        except CloudCryptoError as exc:
+            raise AccountAPIError(str(exc)) from exc
+        return envelope, bundle
+
+    @staticmethod
+    def apply_restored_bundle(
+        bundle: Dict[str, Any],
+        current_cfg: AppConfig,
+        restore_ram_settings: bool = True,
+        restore_account_data: bool = False,
+    ) -> Tuple[AppConfig, List[str]]:
+        """
+        Safely merge decrypted Cloud Backup into AppConfig and allowlisted RAM files.
+        Creates .pre_cloud_backup copies before overwriting any RAM file.
+        """
+        notes: List[str] = []
+        raw_portable = bundle.get("autojoin_config")
+        merged_dict = asdict(current_cfg)
+        if isinstance(raw_portable, dict):
+            for k, v in raw_portable.items():
+                if k in SENSITIVE_LOCAL_CONFIG_KEYS:
+                    continue
+                if k in merged_dict:
+                    merged_dict[k] = v
+
+        # Resolve RAM folder cleanly for THIS machine
+        if not merged_dict.get("ram_folder") or not Path(str(merged_dict["ram_folder"])).is_dir():
+            detected = auto_detect_ram_folder()
+            if detected:
+                merged_dict["ram_folder"] = detected
+
+        restored_cfg = AppConfig(**merged_dict)
+        notes.append("กู้คืนตั้งค่า Auto Rejoiner (เกม / Private Server / โหมดทำงาน / Watchdog / Telegram) สำเร็จ")
+
+        ram_files = bundle.get("ram_files")
+        if isinstance(ram_files, dict) and (restore_ram_settings or restore_account_data):
+            exe = resolve_ram_exe(restored_cfg.ram_folder)
+            target_dir = (
+                exe.parent
+                if exe
+                else (
+                    Path(restored_cfg.ram_folder)
+                    if restored_cfg.ram_folder
+                    else get_default_managed_ram_dir()
+                )
+            )
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if not restored_cfg.ram_folder:
+                restored_cfg.ram_folder = str(target_dir)
+
+            files_to_write: List[str] = []
+            if restore_ram_settings:
+                files_to_write.extend(["RAMSettings.ini", "RAMTheme.ini", "RecentGames.json"])
+            if restore_account_data:
+                files_to_write.extend(["AccountData.json", "AccountControlData.json"])
+
+            restored_names: List[str] = []
+            has_dpapi_acct = False
+            for fname in files_to_write:
+                if fname not in ALLOWED_RAM_SYNC_FILES:
+                    continue
+                b64_val = ram_files.get(fname)
+                if not isinstance(b64_val, str) or not b64_val.strip():
+                    continue
+                try:
+                    raw_bytes = base64.b64decode(b64_val.strip(), validate=True)
+                except Exception:
+                    continue
+                if fname == "AccountData.json" and raw_bytes[:4] == b"\x01\x00\x00\x00":
+                    has_dpapi_acct = True
+                dest = target_dir / fname
+                if dest.is_file():
+                    shutil.copy2(dest, target_dir / f"{fname}.pre_cloud_backup")
+                dest.write_bytes(raw_bytes)
+                restored_names.append(fname)
+
+            if restored_names:
+                notes.append(f"กู้คืนไฟล์ RAM ({', '.join(restored_names)}) ลงใน {target_dir} สำเร็จ")
+            if has_dpapi_acct:
+                notes.append(
+                    "หมายเหตุ AccountData.json: ไฟล์จาก RAM เข้ารหัสด้วย Windows DPAPI ของเครื่องเดิม "
+                    "— หากย้ายข้ามเครื่อง/Windows User ใหม่และ RAM ไม่โหลดรายชื่อ กรุณาตั้งรหัสผ่านใน RAM หรือ Add Account ใหม่บนเครื่องนี้ (กู้คืน UserID + รายการไอดีใน Auto Rejoiner ให้ครบแล้ว)"
+                )
+
+        return restored_cfg, notes
