@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
+import webbrowser
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Callable, Dict, List, Optional
@@ -102,6 +103,7 @@ class AccountHubDialog:
         self._passphrase_cache = passphrase_cache if passphrase_cache is not None else [""]
 
         self._me_data: Optional[Dict[str, Any]] = None
+        self._load_error: str = ""
         self._cloud_backups: List[Dict[str, Any]] = []
         self._cloud_migration_needed = False
         self._google_cancel_evt: Optional[threading.Event] = None
@@ -200,6 +202,18 @@ class AccountHubDialog:
         )
         self.btn_refresh_me.pack(side="right")
 
+        self.btn_open_website = _make_btn(
+            nav,
+            "🌐 เข้าเว็บไซต์",
+            self._open_portal,
+            bg="#155E63",
+            hover=ACCENT_TEAL_HOVER,
+            font=(UI_FONT, 8, "bold"),
+            padx=10,
+            pady=5,
+        )
+        self.btn_open_website.pack(side="right", padx=(0, 8))
+
         self.btn_logout = _make_btn(
             nav,
             "ออกจากระบบ",
@@ -253,6 +267,12 @@ class AccountHubDialog:
         self.active_tab = tab_id
         self._render_view()
 
+    def _open_portal(self) -> None:
+        base = (self.client.api_base_url or "").strip().rstrip("/")
+        if base:
+            path = "/dashboard" if self.client.is_logged_in else "/"
+            webbrowser.open(f"{base}{path}")
+
     def _update_header_state(self) -> None:
         if not self.dlg.winfo_exists():
             return
@@ -288,13 +308,36 @@ class AccountHubDialog:
             return
 
         if self._me_data is None:
-            tk.Label(
-                self.body,
-                text="⏳ กำลังโหลดข้อมูลบัญชีและแพ็กเกจจากเซิร์ฟเวอร์...",
-                font=(UI_FONT, 10, "bold"),
-                fg=ACCENT_BLUE_HOVER,
-                bg=BG_MAIN,
-            ).pack(pady=40)
+            if self._load_error:
+                err_box = tk.Frame(self.body, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
+                err_box.pack(fill="x", padx=80, pady=36)
+                tk.Label(
+                    err_box,
+                    text=f"❌ {self._load_error}",
+                    font=(UI_FONT, 10, "bold"),
+                    fg=ACCENT_RED_HOVER,
+                    bg=BG_CARD,
+                    wraplength=680,
+                    justify="center",
+                ).pack(padx=16, pady=(18, 10))
+                _make_btn(
+                    err_box,
+                    "🔄 ลองโหลดใหม่อีกครั้ง",
+                    lambda: (self._load_me_async(), self._render_view()),
+                    bg=ACCENT_BLUE,
+                    hover=ACCENT_BLUE_HOVER,
+                    font=(UI_FONT, 9, "bold"),
+                    padx=16,
+                    pady=6,
+                ).pack(pady=(0, 16))
+            else:
+                tk.Label(
+                    self.body,
+                    text="⏳ กำลังโหลดข้อมูลบัญชีและแพ็กเกจจากเซิร์ฟเวอร์...",
+                    font=(UI_FONT, 10, "bold"),
+                    fg=ACCENT_BLUE_HOVER,
+                    bg=BG_MAIN,
+                ).pack(pady=40)
             return
 
         if self.active_tab == "account":
@@ -475,7 +518,10 @@ class AccountHubDialog:
 
     def _load_me_async(self, auto_apply_first_key: bool = False) -> None:
         if not self.client.is_logged_in:
+            self._load_error = ""
+            self._render_view()
             return
+        self._load_error = ""
         self._set_banner("⏳ กำลังซิงค์ข้อมูลบัญชีและ Cloud Backup...", ACCENT_BLUE_HOVER)
 
         def _w() -> None:
@@ -485,12 +531,13 @@ class AccountHubDialog:
                 migration_needed = False
                 try:
                     backups = self.client.list_cloud_backups()
-                except AccountAPIError as c_exc:
+                except Exception as c_exc:
                     if "cloud_backups" in str(c_exc):
                         migration_needed = True
 
                 def _done() -> None:
                     self._me_data = me
+                    self._load_error = ""
                     self._cloud_backups = backups
                     self._cloud_migration_needed = migration_needed
                     self._set_banner("", FG_MUTED)
@@ -505,10 +552,11 @@ class AccountHubDialog:
                     self._render_view()
 
                 self.root.after(0, _done)
-            except AccountAPIError as exc:
-                err_msg = str(exc)
+            except Exception as exc:
+                err_msg = str(exc) or exc.__class__.__name__
 
                 def _err(e: str = err_msg) -> None:
+                    self._load_error = e
                     self._set_banner(f"❌ {e}", ACCENT_RED_HOVER)
                     self.on_auth_changed()
                     self._render_view()

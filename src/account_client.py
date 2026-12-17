@@ -53,12 +53,20 @@ class AccountAPIError(RuntimeError):
     """Raised when account authentication, payment, or cloud sync fails."""
 
 
+class _AccountHTTPStatusError(AccountAPIError):
+    """Internal AccountAPIError preserving HTTP status code."""
+
+    def __init__(self, message: str, status_code: int = 0) -> None:
+        self.status_code = status_code
+        super().__init__(message)
+
+
 class AccountClient:
     """Manages SaaS JWT session (stored encrypted via Windows DPAPI), Top-Up, and E2EE Cloud Sync."""
 
     def __init__(self, api_base_url: str = "") -> None:
         self.api_base_url = (api_base_url or DEFAULT_LICENSE_API_URL).strip().rstrip("/")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._supabase_url: str = ""
         self._supabase_key: str = ""
         self._site_url: str = self.api_base_url
@@ -121,13 +129,16 @@ class AccountClient:
             }
         )
 
+    def _clear_session_unlocked(self) -> None:
+        self._access_token = ""
+        self._refresh_token = ""
+        self._email = ""
+        self._user_id = ""
+        clear_dpapi_session()
+
     def logout(self) -> None:
         with self._lock:
-            self._access_token = ""
-            self._refresh_token = ""
-            self._email = ""
-            self._user_id = ""
-            clear_dpapi_session()
+            self._clear_session_unlocked()
 
     def _http_json(
         self,
@@ -163,8 +174,8 @@ class AccountClient:
             except Exception:
                 msg = raw.strip()[:200] or f"HTTP {exc.code}"
             if exc.code == 401:
-                raise AccountAPIError(f"เซสชันหมดอายุหรือยังไม่ได้เข้าสู่ระบบ: {msg}") from exc
-            raise AccountAPIError(msg) from exc
+                raise _AccountHTTPStatusError(f"เซสชันหมดอายุหรือยังไม่ได้เข้าสู่ระบบ: {msg}", 401) from exc
+            raise _AccountHTTPStatusError(msg, int(exc.code)) from exc
         except Exception as exc:
             raise AccountAPIError(f"เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ: {exc}") from exc
 
@@ -344,19 +355,19 @@ class AccountClient:
             result_holder.get("email", ""),
         )
 
-    def ensure_valid_jwt(self) -> str:
+    def ensure_valid_jwt(self, force_refresh: bool = False) -> str:
         with self._lock:
             if not self._access_token and not self._refresh_token:
                 raise AccountAPIError("กรุณาเข้าสู่ระบบบัญชีสมาชิกก่อนใช้งาน")
 
-            if self._access_token:
+            if self._access_token and not force_refresh:
                 claims = self._decode_jwt_payload(self._access_token)
                 exp = float(claims.get("exp") or 0)
                 if exp > time.time() + 90:
                     return self._access_token
 
             if not self._refresh_token:
-                self.logout()
+                self._clear_session_unlocked()
                 raise AccountAPIError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่")
 
             sb_url, sb_key, _ = self._ensure_public_config()
@@ -368,14 +379,19 @@ class AccountClient:
                     headers={"apikey": sb_key, "Content-Type": "application/json"},
                     timeout=12.0,
                 )
+            except _AccountHTTPStatusError as exc:
+                if exc.status_code in (400, 401, 403):
+                    self._clear_session_unlocked()
+                    raise AccountAPIError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่") from exc
+                raise
             except AccountAPIError:
-                self.logout()
-                raise AccountAPIError("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่")
+                # Transient network/timeout error: preserve saved refresh token so user isn't forcibly logged out
+                raise
 
             at = str(res.get("access_token") or "")
             rt = str(res.get("refresh_token") or self._refresh_token)
             if not at:
-                self.logout()
+                self._clear_session_unlocked()
                 raise AccountAPIError("รีเฟรชเซสชันไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่")
             user_obj = res.get("user") if isinstance(res.get("user"), dict) else {}
             self._apply_tokens(at, rt, str(user_obj.get("email") or self._email))
@@ -389,13 +405,31 @@ class AccountClient:
         timeout: float = 15.0,
     ) -> Dict[str, Any]:
         jwt = self.ensure_valid_jwt()
-        return self._http_json(
-            f"{self.api_base_url}{path}",
-            method=method,
-            body=body,
-            headers={"Authorization": f"Bearer {jwt}"},
-            timeout=timeout,
-        )
+        try:
+            return self._http_json(
+                f"{self.api_base_url}{path}",
+                method=method,
+                body=body,
+                headers={"Authorization": f"Bearer {jwt}"},
+                timeout=timeout,
+            )
+        except _AccountHTTPStatusError as exc:
+            if exc.status_code == 401 and self._refresh_token:
+                jwt = self.ensure_valid_jwt(force_refresh=True)
+                try:
+                    return self._http_json(
+                        f"{self.api_base_url}{path}",
+                        method=method,
+                        body=body,
+                        headers={"Authorization": f"Bearer {jwt}"},
+                        timeout=timeout,
+                    )
+                except _AccountHTTPStatusError as exc2:
+                    if exc2.status_code == 401:
+                        with self._lock:
+                            self._clear_session_unlocked()
+                    raise
+            raise
 
     # ── Account, Trial, HWID & PromptPay Payment APIs ────────────────────────
 

@@ -489,6 +489,18 @@ class RobloxRejoinerApp:
         btn_row2 = tk.Frame(btn_block, bg=BG_CARD)
         btn_row2.pack(anchor="e")
 
+        self.btn_open_web = self._make_btn(
+            btn_row1,
+            "🌐 เข้าเว็บไซต์",
+            lambda: self.license_client.open_portal("/"),
+            bg="#0F4C5C",
+            hover=ACCENT_TEAL_HOVER,
+            font=(UI_FONT, 8, "bold"),
+            padx=9,
+            pady=3,
+        )
+        self.btn_open_web.pack(side="left", padx=(0, 5))
+
         self.btn_user_guide = self._make_btn(
             btn_row1,
             "คู่มือ",

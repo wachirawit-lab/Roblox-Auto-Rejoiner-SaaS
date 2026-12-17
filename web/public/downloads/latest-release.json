@@ -1,8 +1,8 @@
 {
-  "version": "1.4.1",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.1.exe",
-  "sha256": "b120ec3a12ad1ba644ade7d2ca8794c3c443bfb5920e638939ebe7aa994c205f",
-  "changelog": "ฝังฟอนต์ภาษาไทย+อังกฤษ 'IBM Plex Sans Thai' เข้าไปในตัวโปรแกรมโดยตรง (ไม่ต้องติดตั้งเพิ่ม) ทำให้ทุกเครื่อง รวมถึง Windows แต่ง/Windows Lite แสดงตัวอักษรคมชัด อ่านง่ายเหมือนกันทุกเครื่อง พร้อมปรับเลย์เอาต์ช่อง Log ให้พอดีทุกขนาดหน้าจอ",
+  "version": "1.4.2",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.2.exe",
+  "sha256": "53a1ab997a5c52af50f69e401668d57d2ebc8997a1f9d77b016f1e3bfeec8c0c",
+  "changelog": "1) แก้บั๊ก Deadlock ใน get_me / รีเฟรช Token ที่ทำให้หน้าต่างศูนย์สมาชิกและ Cloud Sync ค้าง 'กำลังซิงค์ข้อมูล' ตลอดเมื่อเซสชันหมดอายุ พร้อมระบบลองใหม่และปุ่มรีเฟรชเมื่อเกิดข้อผิดพลาด 2) เพิ่มปุ่ม '🌐 เข้าเว็บไซต์' ทั้งบนแถบเมนูหลักและในศูนย์สมาชิก",
   "is_mandatory": false,
-  "published_at": "2026-12-17T18:24:56Z"
+  "published_at": "2026-12-17T18:43:00Z"
 }
