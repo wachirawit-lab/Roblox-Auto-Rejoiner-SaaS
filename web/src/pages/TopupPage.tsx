@@ -237,6 +237,9 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
       setQrDataUrl(url);
       window.history.replaceState({}, "", `/topup?payment_id=${encodeURIComponent(created.payment_id)}`);
       await loadInitial(true);
+      setTimeout(() => {
+        document.getElementById("topup-order-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -553,7 +556,7 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
 
       {/* Step 2: PromptPay QR & Slip Upload */}
       {order && (
-        <div className="grid gap-6 rounded-2xl border border-slate-800 bg-[#151922] p-6 md:grid-cols-2">
+        <div id="topup-order-panel" className="grid gap-6 rounded-2xl border border-slate-800 bg-[#151922] p-6 md:grid-cols-2">
           <div className="flex flex-col items-center justify-center rounded-xl bg-[#0e1118] p-5 text-center">
             <div className="flex items-center gap-1.5 text-sm font-bold text-white">
               <QrCode className="h-4 w-4 text-blue-400" /> สแกนจ่าย PromptPay
