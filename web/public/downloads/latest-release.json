@@ -1,8 +1,8 @@
 {
-  "version": "1.2.7",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.7.exe",
-  "sha256": "b71ea401b7fac84625153cfff6b83f4268b7740ae53a683c2998d9f4d5e95fc9",
-  "changelog": "1) ปรับหน้าต่างแจ้งเตือน Security และแจ้งเตือนหลุดล็อกอิน (RAM Relogin) ให้วัดขนาดจริงตาม DPI ของแต่ละเครื่อง ไม่เล็กเกินหรือโดนตัดขอบ 2) จัดเรียงหน้าต่างแจ้งเตือนหลายอันไม่ให้ซ้อนทับปุ่มกันเอง",
+  "version": "1.2.8",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.8.exe",
+  "sha256": "bb3d34a03e3306bd7257e29178fc4f3a42219163f69452a1a1b56b91ff199ea6",
+  "changelog": "1) แก้ปัญหาซ่อนจอ Roblox แล้วยังมีไอคอนค้างที่ Taskbar ด้านล่าง โดยเพิ่มลำดับ SW_HIDE -> WS_EX_TOOLWINDOW -> SW_SHOWNA ให้ลบปุ่มออกจาก Taskbar และ Alt-Tab ทันที 2) ปุ่ม ซ่อนจอทันที บังคับรีเฟรช Taskbar ทุกหน้าต่างให้อัตโนมัติ",
   "is_mandatory": false,
-  "published_at": "2026-12-17T13:50:51Z"
+  "published_at": "2026-12-17T14:33:06Z"
 }

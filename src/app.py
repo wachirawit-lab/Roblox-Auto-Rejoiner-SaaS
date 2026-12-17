@@ -7773,8 +7773,8 @@ class RobloxRejoinerApp:
     def hide_windows_now(self) -> None:
         def _worker() -> None:
             skip = self._get_security_protected_pids()
-            n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
-            self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ", "info")
+            n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip, force=True)
+            self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ (ซ่อนจากหน้าจอและ Taskbar แล้ว)", "info")
 
         threading.Thread(target=_worker, daemon=True).start()
 

@@ -614,8 +614,8 @@ class RobloxMonitor:
                 kernel32.CloseHandle(hproc)
         return trimmed
 
-    def _cloak_hwnd(self, hwnd: int) -> bool:
-        """Move window off-screen and mark as TOOLWINDOW (hides from screen, Taskbar, Alt-Tab) without WS_EX_LAYERED so DirectX/WebView2 never turns black."""
+    def _cloak_hwnd(self, hwnd: int, force_refresh: bool = False) -> bool:
+        """Hide window from screen, Taskbar, and Alt-Tab cleanly without WS_EX_LAYERED so DirectX/WebView2 never turns black."""
         user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
         user32.GetWindowLongW.restype = ctypes.c_long
         user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
@@ -626,10 +626,14 @@ class RobloxMonitor:
         if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
             return False
 
-        # Already off-screen & toolwindow
-        if rc.left <= -16000 and (cur & WS_EX_TOOLWINDOW_CLOAK) and not (cur & WS_EX_APPWINDOW_CLOAK):
-            if hwnd not in self._cloaked_windows:
-                self._cloaked_windows[hwnd] = (cur & ~WS_EX_TOOLWINDOW_CLOAK, 80, 80, 800, 600)
+        # Already off-screen & toolwindow (unless caller explicitly requested Taskbar refresh)
+        already_cloaked = (
+            rc.left <= -16000
+            and (cur & WS_EX_TOOLWINDOW_CLOAK)
+            and not (cur & WS_EX_APPWINDOW_CLOAK)
+            and hwnd in self._cloaked_windows
+        )
+        if already_cloaked and not force_refresh:
             return False
 
         if user32.IsIconic(hwnd):
@@ -642,10 +646,13 @@ class RobloxMonitor:
         oh = max(240, rc.bottom - rc.top)
 
         if hwnd not in self._cloaked_windows:
-            self._cloaked_windows[hwnd] = (cur, ox, oy, ow, oh)
+            self._cloaked_windows[hwnd] = (cur & ~WS_EX_TOOLWINDOW_CLOAK, ox, oy, ow, oh)
 
+        # Windows Explorer ONLY removes the Taskbar/Alt-Tab button when WS_EX_TOOLWINDOW
+        # is applied while the window is temporarily SW_HIDE, then restored with SW_SHOWNA (8).
         new_ex = (cur & ~(WS_EX_APPWINDOW_CLOAK | WS_EX_LAYERED_CLOAK | WS_EX_TRANSPARENT_CLOAK)) | WS_EX_TOOLWINDOW_CLOAK
         signed_ex = new_ex - (1 << 32) if new_ex >= (1 << 31) else new_ex
+        user32.ShowWindow(hwnd, 0)  # SW_HIDE
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, ctypes.c_long(signed_ex).value)
         user32.SetWindowPos(
             hwnd,
@@ -656,6 +663,7 @@ class RobloxMonitor:
             oh,
             SWP_NOZORDER | SWP_NOACTIVATE | 0x0020,  # FRAMECHANGED
         )
+        user32.ShowWindow(hwnd, 8)  # SW_SHOWNA (visible to monitors, invisible on screen & Taskbar)
         return True
 
     def _force_redraw_hwnd(self, hwnd: int) -> None:
@@ -721,7 +729,7 @@ class RobloxMonitor:
             return False
         return True
 
-    def cloak_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
+    def cloak_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None, force: bool = False) -> int:
         """Hide all Roblox game windows off-screen & out of Taskbar/Alt-Tab while they keep running."""
         exclude = exclude_pids or set()
         procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
@@ -732,7 +740,7 @@ class RobloxMonitor:
             if proc.pid in exclude:
                 self._uncloak_hwnd(proc.hwnd)
                 continue
-            if self._cloak_hwnd(proc.hwnd):
+            if self._cloak_hwnd(proc.hwnd, force_refresh=force):
                 count += 1
         return count
 
