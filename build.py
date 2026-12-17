@@ -77,6 +77,8 @@ def main() -> int:
         str(SRC),
         "--add-data",
         f"{ASSETS / 'roblox.ico'};assets",
+        "--add-data",
+        f"{ASSETS / 'fonts'};assets/fonts",
         str(SRC / "app.py"),
     ]
     subprocess.check_call(pyi_cmd, cwd=str(ROOT))

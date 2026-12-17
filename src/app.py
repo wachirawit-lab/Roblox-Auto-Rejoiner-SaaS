@@ -50,6 +50,7 @@ from roblox_games import (
 )
 from roblox_monitor import AccountMonitorState, RobloxMonitor
 from telegram_notifier import TelegramNotifier
+from ui_fonts import LOG_FONT, MONO_FONT, UI_FONT, init_app_fonts
 
 
 # Dark palette matching Roblox Account Manager
@@ -114,6 +115,7 @@ class _RAMBannedError(RAMError):
 class RobloxRejoinerApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        init_app_fonts(self.root)
         self.controller = RAMController()
         self.monitor = RobloxMonitor()
         self.config: AppConfig = load_config()
@@ -197,8 +199,8 @@ class RobloxRejoinerApp:
 
     def _setup_window(self) -> None:
         self.root.title(f"Roblox Auto Rejoiner v{APP_VERSION} — Standalone")
-        self.root.geometry("1060x800")
-        self.root.minsize(940, 680)
+        self.root.geometry("1260x740")
+        self.root.minsize(940, 640)
         self.root.configure(bg=BG_MAIN)
         try:
             ico = get_resource_path("assets/roblox.ico")
@@ -444,7 +446,7 @@ class RobloxRejoinerApp:
         tk.Label(
             title_block,
             text="Roblox Auto Rejoiner",
-            font=("Segoe UI", 13, "bold"),
+            font=(UI_FONT, 13, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w")
@@ -455,7 +457,7 @@ class RobloxRejoinerApp:
         self.lbl_ram_status = tk.Label(
             status_row,
             text="● กำลังตรวจสอบ Roblox Account Manager...",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=ACCENT_AMBER,
             bg=BG_CARD,
         )
@@ -464,7 +466,7 @@ class RobloxRejoinerApp:
         self.lbl_roblox_count = tk.Label(
             status_row,
             text="   |   จอ Roblox: 0",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -473,7 +475,7 @@ class RobloxRejoinerApp:
         self.lbl_ram_usage = tk.Label(
             status_row,
             text="   |   RAM: --",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -493,7 +495,7 @@ class RobloxRejoinerApp:
             self.open_user_guide_dialog,
             bg="#1F4A5C",
             hover="#0EA5E9",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -505,7 +507,7 @@ class RobloxRejoinerApp:
             self.open_max_windows_calculator,
             bg="#4B3B8F",
             hover="#6C5CE7",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -517,7 +519,7 @@ class RobloxRejoinerApp:
             self.reset_multi_roblox_now,
             bg="#4A3B18",
             hover=ACCENT_AMBER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -529,7 +531,7 @@ class RobloxRejoinerApp:
             self.close_all_roblox_now,
             bg="#4A2323",
             hover=ACCENT_RED,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -541,7 +543,7 @@ class RobloxRejoinerApp:
             self.launch_ram,
             bg=BG_INPUT,
             hover=BG_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -553,7 +555,7 @@ class RobloxRejoinerApp:
             self.toggle_ram_visibility,
             bg=BG_INPUT,
             hover=BG_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -565,7 +567,7 @@ class RobloxRejoinerApp:
             self.open_ram_settings_dialog,
             bg="#1E3A5F",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -577,7 +579,7 @@ class RobloxRejoinerApp:
             self.refresh_accounts,
             bg=ACCENT_BLUE,
             hover=ACCENT_BLUE_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -590,7 +592,7 @@ class RobloxRejoinerApp:
         tk.Label(
             path_bar,
             text="โฟลเดอร์ Roblox Account Manager:",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side="left", padx=(12, 6), pady=6)
@@ -603,7 +605,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 9),
+            font=(UI_FONT, 9),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -618,7 +620,7 @@ class RobloxRejoinerApp:
             self.browse_ram_folder,
             bg=ACCENT_BLUE,
             hover=ACCENT_BLUE_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=3,
         ).pack(side="left", padx=(6, 6), pady=6)
@@ -629,7 +631,7 @@ class RobloxRejoinerApp:
             self.open_ram_updater_dialog,
             bg="#155E63",
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=3,
         ).pack(side="left", padx=(0, 6), pady=6)
@@ -637,7 +639,7 @@ class RobloxRejoinerApp:
         self.lbl_ram_path_ok = tk.Label(
             path_bar,
             text="",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -661,7 +663,7 @@ class RobloxRejoinerApp:
         tk.Label(
             lic_bar,
             text="🔑 License Key:",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(side="left", padx=(12, 6), pady=6)
@@ -675,7 +677,7 @@ class RobloxRejoinerApp:
             fg="#7DD3FC",
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 9, "bold"),
+            font=(MONO_FONT, 9, "bold"),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -696,7 +698,7 @@ class RobloxRejoinerApp:
             _paste_license_bar,
             bg=BG_INPUT,
             hover=BG_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=3,
         ).pack(side="left", padx=(6, 0), pady=6)
@@ -707,7 +709,7 @@ class RobloxRejoinerApp:
             self.verify_license_from_bar,
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=3,
         )
@@ -719,7 +721,7 @@ class RobloxRejoinerApp:
             self.open_update_dialog,
             bg="#155E63",
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=9,
             pady=3,
         )
@@ -731,7 +733,7 @@ class RobloxRejoinerApp:
             lambda: self.open_account_hub_dialog("account"),
             bg="#1E3A5F",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=3,
         )
@@ -743,7 +745,7 @@ class RobloxRejoinerApp:
             lambda: self.open_account_hub_dialog("topup"),
             bg="#1D4E6B",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=3,
         )
@@ -755,7 +757,7 @@ class RobloxRejoinerApp:
             lambda: self.open_account_hub_dialog("cloud"),
             bg="#0F4C5C",
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=3,
         )
@@ -764,7 +766,7 @@ class RobloxRejoinerApp:
         self.lbl_license_status = tk.Label(
             lic_bar,
             text="● กำลังตรวจสอบ License...",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             fg=ACCENT_AMBER,
             bg=BG_CARD,
         )
@@ -773,6 +775,7 @@ class RobloxRejoinerApp:
         # ── Middle Split (Left: Accounts, Right: Settings & Controls) ───────────
         middle = tk.Frame(self.root, bg=BG_MAIN)
         middle.pack(fill="both", expand=True, padx=12, pady=4)
+        self._middle_frame = middle
         middle.grid_columnconfigure(0, weight=5, uniform="col")
         middle.grid_columnconfigure(1, weight=6, uniform="col")
         middle.grid_rowconfigure(0, weight=1)
@@ -787,7 +790,7 @@ class RobloxRejoinerApp:
         tk.Label(
             left_top,
             text="รายชื่อ Username & สถานะ",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(side="left")
@@ -795,7 +798,7 @@ class RobloxRejoinerApp:
         self.lbl_selected_count = tk.Label(
             left_top,
             text="เลือกแล้ว 0 / 0 ไอดี",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -816,7 +819,7 @@ class RobloxRejoinerApp:
             self.add_ram_account_now,
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=3,
         ).pack(side="right")
@@ -855,7 +858,7 @@ class RobloxRejoinerApp:
         right_scroll_wrap = tk.Frame(right_card, bg=BG_CARD)
         right_scroll_wrap.pack(fill="both", expand=True)
 
-        self.settings_canvas = tk.Canvas(right_scroll_wrap, bg=BG_CARD, highlightthickness=0, bd=0)
+        self.settings_canvas = tk.Canvas(right_scroll_wrap, bg=BG_CARD, highlightthickness=0, bd=0, height=60)
         settings_sb = ttk.Scrollbar(right_scroll_wrap, orient="vertical", command=self.settings_canvas.yview)
         form = tk.Frame(self.settings_canvas, bg=BG_CARD)
 
@@ -881,7 +884,7 @@ class RobloxRejoinerApp:
         inner.pack(fill="x", padx=14, pady=(10, 6))
 
         # 1. Button & Click Mode
-        tk.Label(inner, text="1. ปุ่มที่จะกด & วิธีคลิกใน RAM", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="1. ปุ่มที่จะกด & วิธีคลิกใน RAM", font=(UI_FONT, 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
 
         self.var_action = tk.StringVar(value="Join Server")
         self._make_radio(
@@ -898,21 +901,21 @@ class RobloxRejoinerApp:
 
         main_acc_row = tk.Frame(inner, bg=BG_CARD)
         main_acc_row.pack(fill="x", pady=(1, 4))
-        tk.Label(main_acc_row, text="บัญชีตัวหลัก:", font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(side="left", padx=(0, 6))
+        tk.Label(main_acc_row, text="บัญชีตัวหลัก:", font=(UI_FONT, 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(side="left", padx=(0, 6))
         self.var_main_account = tk.StringVar(value="")
         self.cmb_main_account = ttk.Combobox(
             main_acc_row,
             textvariable=self.var_main_account,
             state="readonly",
             width=22,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
         )
         self.cmb_main_account.pack(side="left", padx=(0, 6))
         self.cmb_main_account.bind("<<ComboboxSelected>>", lambda _e: self._on_place_job_changed())
         tk.Label(
             main_acc_row,
             text="(เข้าเกมก่อน ตัวอื่นกด Follow ตาม)",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side="left")
@@ -923,7 +926,7 @@ class RobloxRejoinerApp:
         tk.Label(
             game_row,
             text="เลือก/ค้นหาเกม:",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(side="left", padx=(0, 6))
@@ -933,7 +936,7 @@ class RobloxRejoinerApp:
             textvariable=self.var_game_search,
             state="normal",
             width=36,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
         )
         self.cmb_game_search.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self.cmb_game_search.bind("<<ComboboxSelected>>", self._on_game_selected)
@@ -946,7 +949,7 @@ class RobloxRejoinerApp:
             lambda: self._search_games_online_now(open_dropdown=True),
             bg=BG_INPUT,
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=7,
             pady=2,
         )
@@ -958,7 +961,7 @@ class RobloxRejoinerApp:
             lambda: self._refresh_top_games_async(silent=False, open_dropdown=True),
             bg="#4A2B18",
             hover=ACCENT_AMBER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=7,
             pady=2,
         )
@@ -970,7 +973,7 @@ class RobloxRejoinerApp:
             self.open_manage_games_dialog,
             bg=ACCENT_TEAL,
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=7,
             pady=2,
         )
@@ -979,7 +982,7 @@ class RobloxRejoinerApp:
         self.lbl_game_hint = tk.Label(
             inner,
             text="💡 พิมพ์ชื่อเกมเพื่อ Search | กด ▼ เลือก 20 เกมฮิต (อัปเดตสด) | กด '+ เพิ่มเกม' เพื่อเพิ่ม List เกมเอง",
-            font=("Segoe UI", 7),
+            font=(UI_FONT, 7),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -989,7 +992,7 @@ class RobloxRejoinerApp:
         vip_grid.pack(fill="x", pady=(0, 4))
         vip_grid.grid_columnconfigure(3, weight=1)
 
-        tk.Label(vip_grid, text="Place ID:", font=("Segoe UI", 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        tk.Label(vip_grid, text="Place ID:", font=(UI_FONT, 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
         self.var_ram_place_id = tk.StringVar(value="")
         ent_place = tk.Entry(
             vip_grid,
@@ -999,7 +1002,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 8),
+            font=(MONO_FONT, 8),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -1008,7 +1011,7 @@ class RobloxRejoinerApp:
         ent_place.bind("<FocusOut>", lambda _e: self._on_place_job_changed(resolve_game_name=True))
         ent_place.bind("<Return>", lambda _e: self._on_place_job_changed(resolve_game_name=True))
 
-        tk.Label(vip_grid, text="Job ID / VIP Link:", font=("Segoe UI", 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        tk.Label(vip_grid, text="Job ID / VIP Link:", font=(UI_FONT, 8, "bold"), fg=FG_MUTED, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_ram_job_id = tk.StringVar(value="")
         ent_job = tk.Entry(
             vip_grid,
@@ -1017,7 +1020,7 @@ class RobloxRejoinerApp:
             fg="#7DD3FC",
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 8),
+            font=(MONO_FONT, 8),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -1038,7 +1041,7 @@ class RobloxRejoinerApp:
             _paste_job_id,
             bg=BG_INPUT,
             hover=BG_HOVER,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             padx=6,
             pady=2,
         ).grid(row=0, column=4, padx=(0, 3), pady=2)
@@ -1049,7 +1052,7 @@ class RobloxRejoinerApp:
             self._apply_place_job_to_ram_now,
             bg="#1D4E6B",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=7,
             pady=2,
         ).grid(row=0, column=5, pady=2)
@@ -1065,7 +1068,7 @@ class RobloxRejoinerApp:
 
         # 2. Close Old Roblox Window before Rejoin
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="2. ปิดหน้าต่าง Roblox เก่าก่อน Rejoin", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="2. ปิดหน้าต่าง Roblox เก่าก่อน Rejoin", font=(UI_FONT, 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
 
         self.var_close_old = tk.BooleanVar(value=True)
         self._make_check(inner, "เปิดใช้การปิดหน้าต่าง Roblox เก่าก่อน Rejoin", self.var_close_old).pack(anchor="w", pady=(3, 2))
@@ -1078,52 +1081,52 @@ class RobloxRejoinerApp:
 
         # 3. Timing & Loop Settings
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="3. หน่วงเวลา & โหมดวนลูปตั้งเวลา", font=("Segoe UI", 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="3. หน่วงเวลา & โหมดวนลูปตั้งเวลา", font=(UI_FONT, 9, "bold"), fg=ACCENT_BLUE_HOVER, bg=BG_CARD).pack(anchor="w")
 
         t_grid = tk.Frame(inner, bg=BG_CARD)
         t_grid.pack(fill="x", pady=(4, 2))
 
-        tk.Label(t_grid, text="หน่วงระหว่างไอดี (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        tk.Label(t_grid, text="หน่วงระหว่างไอดี (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
         self.var_delay_accounts = tk.StringVar(value="8.0")
         self._make_entry(t_grid, self.var_delay_accounts, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
 
-        tk.Label(t_grid, text="หน่วงก่อนกดปุ่ม (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        tk.Label(t_grid, text="หน่วงก่อนกดปุ่ม (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_delay_click = tk.StringVar(value="0.3")
         self._make_entry(t_grid, self.var_delay_click, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
 
-        tk.Label(t_grid, text="รอ PID / เข้าเกมสูงสุด (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
+        tk.Label(t_grid, text="รอ PID / เข้าเกมสูงสุด (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
         self.var_pid_wait_timeout = tk.StringVar(value="60")
         self._make_entry(t_grid, self.var_pid_wait_timeout, width=6).grid(row=1, column=1, sticky="w", padx=(6, 14), pady=2)
-        tk.Label(t_grid, text="(ถ้าค้างเกินนี้จะปิดเปิดใหม่)", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=2, columnspan=2, sticky="w", pady=2)
+        tk.Label(t_grid, text="(ถ้าค้างเกินนี้จะปิดเปิดใหม่)", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=2, columnspan=2, sticky="w", pady=2)
 
         loop_row = tk.Frame(inner, bg=BG_CARD)
         loop_row.pack(fill="x", pady=(4, 2))
-        tk.Label(loop_row, text="วนลูปทุกๆ", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(loop_row, text="วนลูปทุกๆ", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         self.var_loop_min = tk.StringVar(value="30")
         self._make_entry(loop_row, self.var_loop_min, width=5).pack(side="left", padx=5)
-        tk.Label(loop_row, text="นาที", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(loop_row, text="นาที", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         self.var_loop_sec = tk.StringVar(value="0")
         self._make_entry(loop_row, self.var_loop_sec, width=5).pack(side="left", padx=5)
-        tk.Label(loop_row, text="วินาที", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(loop_row, text="วินาที", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
 
         self.var_run_immediate = tk.BooleanVar(value=True)
         self._make_check(inner, "รันรอบแรกทันทีเมื่อกดเริ่มวนลูป", self.var_run_immediate).pack(anchor="w", pady=(2, 0))
 
         # 4. Auto-Reconnect Watchdog Settings
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="4. โหมดตรวจจับหลุดอัตโนมัติ (Auto-Reconnect)", font=("Segoe UI", 9, "bold"), fg=ACCENT_TEAL_HOVER, bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="4. โหมดตรวจจับหลุดอัตโนมัติ (Auto-Reconnect)", font=(UI_FONT, 9, "bold"), fg=ACCENT_TEAL_HOVER, bg=BG_CARD).pack(anchor="w")
 
         w_grid = tk.Frame(inner, bg=BG_CARD)
         w_grid.pack(fill="x", pady=(4, 2))
 
-        tk.Label(w_grid, text="เช็คทุกๆ (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        tk.Label(w_grid, text="เช็คทุกๆ (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
         self.var_wd_interval = tk.StringVar(value="5")
         self._make_entry(w_grid, self.var_wd_interval, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
 
-        tk.Label(w_grid, text="เช็คหลุด/ย้ายแมพ (วิ):", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        tk.Label(w_grid, text="เช็คหลุด/ย้ายแมพ (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_wd_teleport = tk.StringVar(value="12")
         self._make_entry(w_grid, self.var_wd_teleport, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
-        tk.Label(w_grid, text="(ใส่ 0 = ไม่รอ, หลุดแล้วเปิดใหม่ทันที)", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 2))
+        tk.Label(w_grid, text="(ใส่ 0 = ไม่รอ, หลุดแล้วเปิดใหม่ทันที)", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 2))
 
         self.var_wd_hung = tk.BooleanVar(value=True)
         self._make_check(inner, "ตรวจจับเกมค้าง (Not Responding เกิน 20 วิ)", self.var_wd_hung).pack(anchor="w", pady=(2, 0))
@@ -1133,7 +1136,7 @@ class RobloxRejoinerApp:
 
         # 5. Low-Resolution & RAM Saver (Multi-Window Optimization)
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="5. ประหยัด RAM & โหมดเปิดหลายจอ", font=("Segoe UI", 9, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="5. ประหยัด RAM & โหมดเปิดหลายจอ", font=(UI_FONT, 9, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w")
 
         self.var_auto_trim_ram = tk.BooleanVar(value=True)
         self._make_check(inner, "ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ + ลด Priority Roblox (กันเครื่องค้าง)", self.var_auto_trim_ram).pack(anchor="w", pady=(3, 1))
@@ -1157,15 +1160,15 @@ class RobloxRejoinerApp:
 
         res_row = tk.Frame(inner, bg=BG_CARD)
         res_row.pack(fill="x", pady=(2, 5))
-        tk.Label(res_row, text="ขนาดจอ:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(res_row, text="ขนาดจอ:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         self.var_res_preset = tk.StringVar(value="480x360")
         self._make_radio(res_row, "เล็กสุด", self.var_res_preset, "480x360").pack(side="left", padx=(4, 6))
         self._make_radio(res_row, "640x480", self.var_res_preset, "640x480").pack(side="left", padx=(0, 6))
         self._make_radio(res_row, "800x600", self.var_res_preset, "800x600").pack(side="left", padx=(0, 10))
-        tk.Label(res_row, text="แถวละ:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(res_row, text="แถวละ:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         self.var_per_row = tk.StringVar(value="5")
         self._make_entry(res_row, self.var_per_row, width=4).pack(side="left", padx=(4, 4))
-        tk.Label(res_row, text="จอ", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(res_row, text="จอ", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
 
         opt_btns1 = tk.Frame(inner, bg=BG_CARD)
         opt_btns1.pack(fill="x", pady=(0, 4))
@@ -1175,7 +1178,7 @@ class RobloxRejoinerApp:
             self.apply_ultra_low_10_mode,
             bg="#1F4A34",
             hover=ACCENT_GREEN,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1185,7 +1188,7 @@ class RobloxRejoinerApp:
             self.trim_ram_now,
             bg="#263B52",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1195,7 +1198,7 @@ class RobloxRejoinerApp:
             self.open_max_windows_calculator,
             bg="#3B2F5C",
             hover="#6C5CE7",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left")
@@ -1208,7 +1211,7 @@ class RobloxRejoinerApp:
             self.tile_windows_now,
             bg=BG_INPUT,
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1218,7 +1221,7 @@ class RobloxRejoinerApp:
             self.minimize_windows_now,
             bg=BG_INPUT,
             hover=ACCENT_TEAL,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1228,7 +1231,7 @@ class RobloxRejoinerApp:
             self.hide_windows_now,
             bg=BG_INPUT,
             hover=ACCENT_TEAL,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1238,7 +1241,7 @@ class RobloxRejoinerApp:
             self.show_windows_now,
             bg=BG_INPUT,
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1248,7 +1251,7 @@ class RobloxRejoinerApp:
             self.restore_graphics_now,
             bg=BG_INPUT,
             hover=BG_HOVER,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             padx=8,
             pady=4,
         ).pack(side="left")
@@ -1261,7 +1264,7 @@ class RobloxRejoinerApp:
             self.mute_all_now,
             bg="#3D1F28",
             hover=ACCENT_RED_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1271,7 +1274,7 @@ class RobloxRejoinerApp:
             self.unmute_all_now,
             bg=BG_INPUT,
             hover=ACCENT_GREEN,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             padx=8,
             pady=4,
         ).pack(side="left", padx=(0, 6))
@@ -1281,14 +1284,14 @@ class RobloxRejoinerApp:
             self.open_pagefile_dialog,
             bg="#4A3516",
             hover=ACCENT_AMBER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         ).pack(side="left")
 
         # 6. Telegram Notifications (Per-Account Actions)
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="6. แจ้งเตือน Telegram", font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(anchor="w")
+        tk.Label(inner, text="6. แจ้งเตือน Telegram", font=(UI_FONT, 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(anchor="w")
 
         self.var_tg_enabled = tk.BooleanVar(value=True)
         self._make_check(inner, "เปิดส่งแจ้งเตือน Telegram", self.var_tg_enabled).pack(anchor="w", pady=(3, 1))
@@ -1304,7 +1307,7 @@ class RobloxRejoinerApp:
         tg_grid.pack(fill="x", pady=(0, 4))
         tg_grid.grid_columnconfigure(1, weight=1)
 
-        tk.Label(tg_grid, text="Bot Token:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        tk.Label(tg_grid, text="Bot Token:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
         self.var_tg_token = tk.StringVar(value="")
         self.ent_tg_token = tk.Entry(
             tg_grid,
@@ -1314,7 +1317,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -1323,11 +1326,11 @@ class RobloxRejoinerApp:
         self.ent_tg_token.bind("<FocusOut>", lambda _e: self._save_current_config())
         self._tg_token_visible = False
         self.btn_toggle_token = self._make_btn(
-            tg_grid, "แสดง", self._toggle_tg_token_visibility, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=8, pady=2
+            tg_grid, "แสดง", self._toggle_tg_token_visibility, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=8, pady=2
         )
         self.btn_toggle_token.grid(row=0, column=2, pady=2)
 
-        tk.Label(tg_grid, text="Chat ID:", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
+        tk.Label(tg_grid, text="Chat ID:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
         self.var_tg_chat_id = tk.StringVar(value="")
         self.ent_tg_chat = tk.Entry(
             tg_grid,
@@ -1336,7 +1339,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -1344,7 +1347,7 @@ class RobloxRejoinerApp:
         self.ent_tg_chat.grid(row=1, column=1, sticky="ew", padx=(6, 6), pady=2)
         self.ent_tg_chat.bind("<FocusOut>", lambda _e: self._save_current_config())
         self._make_btn(
-            tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=("Segoe UI", 8, "bold"), padx=8, pady=2
+            tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=(UI_FONT, 8, "bold"), padx=8, pady=2
         ).grid(row=1, column=2, pady=2)
 
         # 7. Anti-AFK & Macro / Auto-Click
@@ -1352,7 +1355,7 @@ class RobloxRejoinerApp:
         tk.Label(
             inner,
             text="7. โหมดปลอดภัย, Anti-AFK & Macro / Auto-Click",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
@@ -1372,7 +1375,7 @@ class RobloxRejoinerApp:
             self.open_anti_ban_settings_dialog,
             bg="#1E3A5F",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=2,
         ).pack(side="right")
@@ -1386,7 +1389,7 @@ class RobloxRejoinerApp:
             self.var_anti_afk_enabled,
             command=self._save_current_config,
         ).pack(side="left")
-        tk.Label(afk_row, text="ทำทุก (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
+        tk.Label(afk_row, text="ทำทุก (วิ):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
         self.var_anti_afk_sec = tk.StringVar(value="600")
         ent_afk_sec = tk.Entry(
             afk_row,
@@ -1396,7 +1399,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             justify="center",
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
@@ -1414,7 +1417,7 @@ class RobloxRejoinerApp:
             self.var_macro_enabled,
             command=self._save_current_config,
         ).pack(side="left")
-        tk.Label(macro_row, text="ทำทุก (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
+        tk.Label(macro_row, text="ทำทุก (วิ):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
         self.var_macro_sec = tk.StringVar(value="30")
         ent_macro_sec = tk.Entry(
             macro_row,
@@ -1424,7 +1427,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             justify="center",
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
@@ -1442,7 +1445,7 @@ class RobloxRejoinerApp:
             self.var_rand_click_enabled,
             command=self._on_rand_click_toggle,
         ).pack(side="left")
-        tk.Label(rclick_row, text="เฉลี่ยทุก (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(8, 4))
+        tk.Label(rclick_row, text="เฉลี่ยทุก (วิ):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(8, 4))
         self.var_rand_click_sec = tk.StringVar(value="120")
         ent_rclick_sec = tk.Entry(
             rclick_row,
@@ -1452,7 +1455,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             justify="center",
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
@@ -1469,7 +1472,7 @@ class RobloxRejoinerApp:
             self.open_macro_dialog,
             bg="#1E3A5F",
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=4,
         )
@@ -1480,7 +1483,7 @@ class RobloxRejoinerApp:
             self.test_anti_afk_now,
             bg=BG_INPUT,
             hover=ACCENT_TEAL,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             padx=7,
             pady=4,
         ).pack(side="left", padx=(0, 5))
@@ -1490,7 +1493,7 @@ class RobloxRejoinerApp:
             self.test_macro_now,
             bg=BG_INPUT,
             hover=ACCENT_GREEN,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             padx=7,
             pady=4,
         ).pack(side="left", padx=(0, 5))
@@ -1500,7 +1503,7 @@ class RobloxRejoinerApp:
             self.test_random_click_now,
             bg=BG_INPUT,
             hover=ACCENT_AMBER,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             padx=7,
             pady=4,
         ).pack(side="left")
@@ -1515,7 +1518,7 @@ class RobloxRejoinerApp:
         self.lbl_run_state = tk.Label(
             status_box,
             text="สถานะ: พร้อมใช้งาน",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_MAIN,
             anchor="w",
@@ -1525,7 +1528,7 @@ class RobloxRejoinerApp:
         self.lbl_countdown = tk.Label(
             status_box,
             text="เลือกโหมดด้านล่างเพื่อเริ่มทำงาน (กด Esc เพื่อหยุด)",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_MAIN,
             anchor="w",
@@ -1543,7 +1546,7 @@ class RobloxRejoinerApp:
             lambda: self.start_work(mode="once"),
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             pady=7,
         )
         self.btn_run_once.grid(row=0, column=0, sticky="ew", padx=(0, 4))
@@ -1554,7 +1557,7 @@ class RobloxRejoinerApp:
             lambda: self.start_work(mode="loop"),
             bg=ACCENT_BLUE,
             hover=ACCENT_BLUE_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             pady=7,
         )
         self.btn_start_loop.grid(row=0, column=1, sticky="ew", padx=(4, 0))
@@ -1565,7 +1568,7 @@ class RobloxRejoinerApp:
             lambda: self.start_work(mode="watchdog"),
             bg=ACCENT_TEAL,
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             pady=8,
         )
         self.btn_watchdog.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
@@ -1576,7 +1579,7 @@ class RobloxRejoinerApp:
             self.resume_after_verification,
             bg="#5A4212",
             hover=ACCENT_AMBER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             pady=6,
         )
         self.btn_resume_verify.grid(row=2, column=0, sticky="ew", padx=(0, 4), pady=(7, 0))
@@ -1588,7 +1591,7 @@ class RobloxRejoinerApp:
             self.stop_work,
             bg=ACCENT_RED,
             hover=ACCENT_RED_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             pady=6,
         )
         self.btn_stop.grid(row=2, column=1, sticky="ew", padx=(4, 0), pady=(7, 0))
@@ -1596,7 +1599,7 @@ class RobloxRejoinerApp:
 
         # ── Bottom Panel: Activity Log ──────────────────────────────────────────
         log_card = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
-        log_card.pack(fill="x", padx=12, pady=(4, 10))
+        log_card.pack(before=self._middle_frame, side="bottom", fill="x", padx=12, pady=(4, 10))
 
         log_head = tk.Frame(log_card, bg=BG_CARD)
         log_head.pack(fill="x", padx=12, pady=(6, 4))
@@ -1604,7 +1607,7 @@ class RobloxRejoinerApp:
         tk.Label(
             log_head,
             text="บันทึกการทำงาน (Log)",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(side="left")
@@ -1618,11 +1621,11 @@ class RobloxRejoinerApp:
 
         self.txt_log = tk.Text(
             log_wrap,
-            height=7,
+            height=5,
             bg=BG_MAIN,
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
-            font=("Consolas", 9),
+            font=(LOG_FONT, 9),
             relief="flat",
             state="disabled",
             wrap="word",
@@ -1650,7 +1653,7 @@ class RobloxRejoinerApp:
         bg: str = BG_INPUT,
         hover: str = BG_HOVER,
         fg: str = FG_TEXT,
-        font=("Segoe UI", 9, "bold"),
+        font=(UI_FONT, 9, "bold"),
         padx: int = 12,
         pady: int = 5,
         width: Optional[int] = None,
@@ -1689,7 +1692,7 @@ class RobloxRejoinerApp:
             activebackground=BG_CARD,
             activeforeground=FG_TEXT,
             selectcolor=BG_MAIN,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             highlightthickness=0,
             cursor="hand2",
         )
@@ -1711,7 +1714,7 @@ class RobloxRejoinerApp:
             activebackground=BG_CARD,
             activeforeground=FG_TEXT,
             selectcolor=BG_MAIN,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             highlightthickness=0,
             cursor="hand2",
         )
@@ -1725,7 +1728,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             justify="center",
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
@@ -2120,14 +2123,14 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="🎮 เพิ่มรายชื่อเกม Roblox & Place ID เอง",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
         tk.Label(
             body,
             text="เพิ่มเกมโปรดหรือเกมเปิดใหม่ที่ต้องการได้เอง พร้อมปุ่มดึงชื่อเกมอัตโนมัติจาก Place ID หรือลิงก์ Roblox",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(2, 10))
@@ -2138,12 +2141,12 @@ class RobloxRejoinerApp:
         add_grid.pack(fill="x", padx=12, pady=10)
         add_grid.grid_columnconfigure(1, weight=1)
 
-        tk.Label(add_grid, text="Place ID / ลิงก์เกม:", font=("Segoe UI", 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).grid(
+        tk.Label(add_grid, text="Place ID / ลิงก์เกม:", font=(UI_FONT, 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).grid(
             row=0, column=0, sticky="w", pady=3
         )
         var_new_pid = tk.StringVar(value=self.var_ram_place_id.get().strip())
         ent_new_pid = tk.Entry(
-            add_grid, textvariable=var_new_pid, bg=BG_INPUT, fg="#7DD3FC", insertbackground=FG_TEXT, relief="flat", font=("Consolas", 9)
+            add_grid, textvariable=var_new_pid, bg=BG_INPUT, fg="#7DD3FC", insertbackground=FG_TEXT, relief="flat", font=(MONO_FONT, 9)
         )
         ent_new_pid.grid(row=0, column=1, sticky="ew", padx=(8, 6), pady=3, ipady=3)
 
@@ -2175,18 +2178,18 @@ class RobloxRejoinerApp:
             threading.Thread(target=_w, daemon=True).start()
 
         self._make_btn(
-            add_grid, "ดึงชื่อจาก Roblox", _fetch_name_btn, bg=BG_INPUT, hover=ACCENT_BLUE, font=("Segoe UI", 8, "bold"), padx=8, pady=3
+            add_grid, "ดึงชื่อจาก Roblox", _fetch_name_btn, bg=BG_INPUT, hover=ACCENT_BLUE, font=(UI_FONT, 8, "bold"), padx=8, pady=3
         ).grid(row=0, column=2, pady=3)
 
-        tk.Label(add_grid, text="ชื่อเกม (ตั้งเองได้):", font=("Segoe UI", 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).grid(
+        tk.Label(add_grid, text="ชื่อเกม (ตั้งเองได้):", font=(UI_FONT, 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).grid(
             row=1, column=0, sticky="w", pady=3
         )
         var_new_name = tk.StringVar(value="")
         tk.Entry(
-            add_grid, textvariable=var_new_name, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=("Segoe UI", 9)
+            add_grid, textvariable=var_new_name, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=(UI_FONT, 9)
         ).grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3, ipady=3)
 
-        lbl_add_st = tk.Label(add_box, text="", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN, anchor="w")
+        lbl_add_st = tk.Label(add_box, text="", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN, anchor="w")
         lbl_add_st.pack(fill="x", padx=12, pady=(0, 4))
 
         def _render_saved_list() -> None:
@@ -2196,7 +2199,7 @@ class RobloxRejoinerApp:
                 tk.Label(
                     list_frame,
                     text="ยังไม่มีเกมที่บันทึกไว้เอง (เพิ่มด้านบนหรือเลือกจากรายการหลัก)",
-                    font=("Segoe UI", 9),
+                    font=(UI_FONT, 9),
                     fg=FG_MUTED,
                     bg=BG_MAIN,
                 ).pack(pady=30)
@@ -2211,7 +2214,7 @@ class RobloxRejoinerApp:
                 tk.Label(
                     r,
                     text=f"⭐ {g_name}   ({g_pid})",
-                    font=("Segoe UI", 9),
+                    font=(UI_FONT, 9),
                     fg=FG_TEXT,
                     bg=rbg,
                     anchor="w",
@@ -2235,10 +2238,10 @@ class RobloxRejoinerApp:
                     _render_saved_list()
 
                 self._make_btn(
-                    r, "ลบ", _del_game, bg="#4A2323", hover=ACCENT_RED, font=("Segoe UI", 8), padx=8, pady=2
+                    r, "ลบ", _del_game, bg="#4A2323", hover=ACCENT_RED, font=(UI_FONT, 8), padx=8, pady=2
                 ).pack(side="right", padx=(3, 6), pady=4)
                 self._make_btn(
-                    r, "เลือกใช้", _use_game, bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=("Segoe UI", 8, "bold"), padx=9, pady=2
+                    r, "เลือกใช้", _use_game, bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=(UI_FONT, 8, "bold"), padx=9, pady=2
                 ).pack(side="right", padx=(4, 2), pady=4)
 
         def _save_new_game() -> None:
@@ -2268,7 +2271,7 @@ class RobloxRejoinerApp:
             _save_new_game,
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             padx=12,
             pady=5,
         ).pack(anchor="w", padx=12, pady=(0, 10))
@@ -2276,7 +2279,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="รายชื่อเกมของฉัน (แสดงอยู่ด้านบนสุดใน Dropdown & จำค่าไว้ตลอด):",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 4))
@@ -2296,7 +2299,7 @@ class RobloxRejoinerApp:
         _render_saved_list()
 
         self._make_btn(
-            body, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=5
+            body, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 9), padx=14, pady=5
         ).pack(anchor="e")
         self._fit_popup_to_screen(dlg, body, min_w=480, min_h=400, pref_w=580, pref_h=500)
 
@@ -2711,7 +2714,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="ตั้งค่าการแจ้งเตือน Telegram (ทุก Action ราย ID)",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 8))
@@ -2731,7 +2734,7 @@ class RobloxRejoinerApp:
             activebackground=BG_CARD,
             activeforeground=FG_TEXT,
             selectcolor=BG_MAIN,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             highlightthickness=0,
             cursor="hand2",
         ).pack(anchor="w", pady=(0, 4))
@@ -2753,7 +2756,7 @@ class RobloxRejoinerApp:
                 activebackground=BG_CARD,
                 activeforeground=FG_TEXT,
                 selectcolor=BG_MAIN,
-                font=("Segoe UI", 9),
+                font=(UI_FONT, 9),
                 highlightthickness=0,
                 cursor="hand2",
             ).pack(anchor="w", pady=1)
@@ -2762,7 +2765,7 @@ class RobloxRejoinerApp:
         grid.pack(fill="x")
         grid.grid_columnconfigure(1, weight=1)
 
-        tk.Label(grid, text="Bot Token:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=5)
+        tk.Label(grid, text="Bot Token:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=5)
         ent_tok = tk.Entry(
             grid,
             textvariable=v_token,
@@ -2771,7 +2774,7 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 9),
+            font=(MONO_FONT, 9),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -2783,10 +2786,10 @@ class RobloxRejoinerApp:
             ent_tok.configure(show="" if show_state["visible"] else "•")
             btn_show.configure(text="ซ่อน" if show_state["visible"] else "แสดง")
 
-        btn_show = self._make_btn(grid, "แสดง", _toggle_show, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=8, pady=3)
+        btn_show = self._make_btn(grid, "แสดง", _toggle_show, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=8, pady=3)
         btn_show.grid(row=0, column=2, pady=5)
 
-        tk.Label(grid, text="Chat ID:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=5)
+        tk.Label(grid, text="Chat ID:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=5)
         ent_cid = tk.Entry(
             grid,
             textvariable=v_chat,
@@ -2794,14 +2797,14 @@ class RobloxRejoinerApp:
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 9),
+            font=(MONO_FONT, 9),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
         )
         ent_cid.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=5, ipady=3)
 
-        lbl_status = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, anchor="w")
+        lbl_status = tk.Label(body, text="", font=(UI_FONT, 9), fg=FG_MUTED, bg=BG_CARD, anchor="w")
         lbl_status.pack(fill="x", pady=(8, 6))
 
         btn_row = tk.Frame(body, bg=BG_CARD)
@@ -3164,14 +3167,14 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="🛡 ตั้งค่าโหมดกันแบนขั้นสุด (Stealth / Human Simulation)",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
         tk.Label(
             body,
             text="ปรับแต่งระบบเบรกฉุกเฉิน สุ่มลำดับ ตารางพักเบรก สลับกะอัตโนมัติ และเมาส์โค้งเสมือนคนเล่นจริง",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
             wraplength=560,
@@ -3240,10 +3243,10 @@ class RobloxRejoinerApp:
 
         preset_row = tk.Frame(body, bg=BG_CARD)
         preset_row.pack(fill="x", pady=(0, 8))
-        tk.Label(preset_row, text="Preset ด่วน:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left", padx=(0, 8))
-        self._make_btn(preset_row, "ปกติ", lambda: _apply_preset("normal"), bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=10, pady=3).pack(side="left", padx=(0, 6))
-        self._make_btn(preset_row, "🛡 ปลอดภัย (แนะนำ)", lambda: _apply_preset("safe"), bg="#174E3E", hover=ACCENT_GREEN, font=("Segoe UI", 8, "bold"), padx=10, pady=3).pack(side="left", padx=(0, 6))
-        self._make_btn(preset_row, "🥷 เข้มงวดสุด (Stealth)", lambda: _apply_preset("stealth"), bg="#4A3516", hover=ACCENT_AMBER, font=("Segoe UI", 8, "bold"), padx=10, pady=3).pack(side="left")
+        tk.Label(preset_row, text="Preset ด่วน:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left", padx=(0, 8))
+        self._make_btn(preset_row, "ปกติ", lambda: _apply_preset("normal"), bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=10, pady=3).pack(side="left", padx=(0, 6))
+        self._make_btn(preset_row, "🛡 ปลอดภัย (แนะนำ)", lambda: _apply_preset("safe"), bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 8, "bold"), padx=10, pady=3).pack(side="left", padx=(0, 6))
+        self._make_btn(preset_row, "🥷 เข้มงวดสุด (Stealth)", lambda: _apply_preset("stealth"), bg="#4A3516", hover=ACCENT_AMBER, font=(UI_FONT, 8, "bold"), padx=10, pady=3).pack(side="left")
 
         self._make_check(body, "เปิดใช้งานโหมดปลอดภัยกันแบน (Master Switch)", v_safe).pack(anchor="w", pady=(0, 6))
 
@@ -3256,7 +3259,7 @@ class RobloxRejoinerApp:
                 fg=FG_TEXT,
                 insertbackground=FG_TEXT,
                 relief="flat",
-                font=("Segoe UI", 9),
+                font=(UI_FONT, 9),
                 justify="center",
                 highlightbackground=BORDER,
                 highlightcolor=ACCENT_BLUE,
@@ -3268,7 +3271,7 @@ class RobloxRejoinerApp:
             box.pack(fill="x", pady=(0, 8))
             inner_b = tk.Frame(box, bg=BG_MAIN)
             inner_b.pack(fill="x", padx=12, pady=8)
-            tk.Label(inner_b, text=title, font=("Segoe UI", 9, "bold"), fg="#38BDF8", bg=BG_MAIN).pack(anchor="w", pady=(0, 4))
+            tk.Label(inner_b, text=title, font=(UI_FONT, 9, "bold"), fg="#38BDF8", bg=BG_MAIN).pack(anchor="w", pady=(0, 4))
             return inner_b
 
         # 1. Global Panic Brake
@@ -3276,11 +3279,11 @@ class RobloxRejoinerApp:
         self._make_check(s1, "เปิดเบรกฉุกเฉินทั้งระบบเมื่อพบอาการผิดปกติรัวๆ", v_panic).pack(anchor="w")
         r1 = tk.Frame(s1, bg=BG_MAIN)
         r1.pack(fill="x", pady=(4, 0))
-        tk.Label(r1, text="หยุดทันทีเมื่อโดนแบนใหม่ ≥", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r1, text="หยุดทันทีเมื่อโดนแบนใหม่ ≥", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r1, v_panic_ban, 4).pack(side="left", padx=4)
-        tk.Label(r1, text="ไอดี/ชม.  |  พักทั้งระบบเมื่อเจอ 529/429 ≥", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r1, text="ไอดี/ชม.  |  พักทั้งระบบเมื่อเจอ 529/429 ≥", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r1, v_panic_529, 4).pack(side="left", padx=4)
-        tk.Label(r1, text="ครั้ง/10 นาที", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r1, text="ครั้ง/10 นาที", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
 
         # 2. Randomize Launch Order
         s2 = _section("2. สุ่มลำดับการเปิดไอดี (Randomize Launch Order)")
@@ -3295,9 +3298,9 @@ class RobloxRejoinerApp:
         self._make_check(s3, "ปิดเกมพักเครื่องเป็นช่วงๆ อัตโนมัติ (สุ่มเวลาพัก ±15%)", v_break).pack(anchor="w")
         r3 = tk.Frame(s3, bg=BG_MAIN)
         r3.pack(fill="x", pady=(4, 0))
-        tk.Label(r3, text="ฟาร์มต่อเนื่อง (ชม.):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r3, text="ฟาร์มต่อเนื่อง (ชม.):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r3, v_break_work, 5).pack(side="left", padx=(4, 12))
-        tk.Label(r3, text="แล้วปิดเกมพัก (นาที):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r3, text="แล้วปิดเกมพัก (นาที):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r3, v_break_rest, 5).pack(side="left", padx=4)
 
         # 4. Batch / Shift Rotation
@@ -3305,25 +3308,25 @@ class RobloxRejoinerApp:
         self._make_check(s4, "แบ่งไอดีรันเป็นกะ (เช่น 20 ไอดี ออนไลน์พร้อมกันทีละ 10 ไอดีแล้วสลับ)", v_shift).pack(anchor="w")
         r4 = tk.Frame(s4, bg=BG_MAIN)
         r4.pack(fill="x", pady=(4, 0))
-        tk.Label(r4, text="ออนไลน์พร้อมกันสูงสุด (ไอดี):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r4, text="ออนไลน์พร้อมกันสูงสุด (ไอดี):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r4, v_shift_max, 5).pack(side="left", padx=(4, 12))
-        tk.Label(r4, text="สลับกะทุก (ชม.):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r4, text="สลับกะทุก (ชม.):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r4, v_shift_hrs, 5).pack(side="left", padx=4)
 
         # 5. Advanced Tuning & Curved Mouse
         s5 = _section("5. ปรับค่าสุ่มเวลา คูลดาวน์ & เมาส์โค้งเสมือนคนจริงใน Macro")
         r5a = tk.Frame(s5, bg=BG_MAIN)
         r5a.pack(fill="x", pady=(0, 4))
-        tk.Label(r5a, text="สุ่มเวลา Jitter (±%):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r5a, text="สุ่มเวลา Jitter (±%):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r5a, v_jitter, 4).pack(side="left", padx=(4, 10))
-        tk.Label(r5a, text="คูลดาวน์รายไอดี (วิ):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r5a, text="คูลดาวน์รายไอดี (วิ):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r5a, v_cd, 5).pack(side="left", padx=4)
 
         r5b = tk.Frame(s5, bg=BG_MAIN)
         r5b.pack(fill="x", pady=(0, 4))
-        tk.Label(r5b, text="Rejoin สูงสุด/15 นาที:", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r5b, text="Rejoin สูงสุด/15 นาที:", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r5b, v_burst_max, 4).pack(side="left", padx=(4, 10))
-        tk.Label(r5b, text="เกินแล้วพักไอดีนั้น (นาที):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Label(r5b, text="เกินแล้วพักไอดีนั้น (นาที):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r5b, v_burst_min, 4).pack(side="left", padx=4)
 
         self._make_check(s5, "เลื่อนเมาส์แบบโค้ง (Bezier Curve) แทนการวาร์ปเมาส์ใน Macro คลิกจริง", v_curved).pack(anchor="w")
@@ -3393,14 +3396,14 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="🎯 ตั้งค่าจุด Macro / Auto-Click (ใช้ได้พร้อมกันทุกจอ Roblox)",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
         tk.Label(
             body,
             text="ระบบเก็บตำแหน่งคลิกเป็น % ของหน้าต่าง จึงทำงานตรงจุดเดียวกันได้ทุกจอแม้ย่อขนาดเรียงไว้",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
             wraplength=540,
@@ -3409,7 +3412,7 @@ class RobloxRejoinerApp:
 
         mode_row = tk.Frame(body, bg=BG_CARD)
         mode_row.pack(fill="x", pady=(0, 8))
-        tk.Label(mode_row, text="วิธีคลิก:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
+        tk.Label(mode_row, text="วิธีคลิก:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         v_cmode = tk.StringVar(value=self.config.macro_click_mode)
         self._make_radio(mode_row, "คลิกเมาส์จริง (แนะนำ — คลิกติด Roblox 100%)", v_cmode, "real_click").pack(side="left", padx=(8, 8))
         self._make_radio(mode_row, "ส่งคลิกเบื้องหลัง", v_cmode, "background").pack(side="left")
@@ -3424,7 +3427,7 @@ class RobloxRejoinerApp:
         lbl_cap_status = tk.Label(
             cap_in,
             text="กดปุ่มจับตำแหน่ง แล้วนำเมาส์ไปวางบนปุ่มในหน้าต่าง Roblox ภายใน 3 วินาที",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_MAIN,
         )
@@ -3434,7 +3437,7 @@ class RobloxRejoinerApp:
         cap_btns.pack(fill="x")
 
         v_delay_ms = tk.StringVar(value="250")
-        tk.Label(cap_btns, text="หน่วง(ms):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(0, 4))
+        tk.Label(cap_btns, text="หน่วง(ms):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(0, 4))
         tk.Entry(
             cap_btns,
             textvariable=v_delay_ms,
@@ -3442,7 +3445,7 @@ class RobloxRejoinerApp:
             bg=BG_INPUT,
             fg=FG_TEXT,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             justify="center",
         ).pack(side="left", padx=(0, 10))
 
@@ -3456,7 +3459,7 @@ class RobloxRejoinerApp:
                 tk.Label(
                     list_frame,
                     text="ยังไม่มีจุด Macro — กด '🎯 จับจุดคลิก (3 วิ)' หรือ '+ เพิ่มปุ่มคีย์บอร์ด' ด้านบน",
-                    font=("Segoe UI", 9),
+                    font=(UI_FONT, 9),
                     fg=FG_MUTED,
                     bg=BG_MAIN,
                 ).pack(pady=16)
@@ -3465,14 +3468,14 @@ class RobloxRejoinerApp:
                 row = tk.Frame(list_frame, bg=BG_MAIN)
                 row.pack(fill="x", padx=10, pady=4)
                 txt = f"{idx + 1}. {pt.get('label', '')}  (หน่วง {pt.get('delay_ms', 250)} ms)"
-                tk.Label(row, text=txt, font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_MAIN, anchor="w").pack(side="left", fill="x", expand=True)
+                tk.Label(row, text=txt, font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_MAIN, anchor="w").pack(side="left", fill="x", expand=True)
 
                 def _del(i: int = idx) -> None:
                     if 0 <= i < len(pts_holder):
                         pts_holder.pop(i)
                         _render_pts()
 
-                self._make_btn(row, "ลบ", _del, bg="#3D1F28", hover=ACCENT_RED_HOVER, font=("Segoe UI", 8), padx=8, pady=2).pack(side="right")
+                self._make_btn(row, "ลบ", _del, bg="#3D1F28", hover=ACCENT_RED_HOVER, font=(UI_FONT, 8), padx=8, pady=2).pack(side="right")
 
         def _start_capture() -> None:
             try:
@@ -3516,13 +3519,13 @@ class RobloxRejoinerApp:
             _render_pts()
 
         self._make_btn(
-            cap_btns, "🎯 จับจุดคลิก (3 วิ)", _start_capture, bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=("Segoe UI", 8, "bold"), padx=10, pady=4
+            cap_btns, "🎯 จับจุดคลิก (3 วิ)", _start_capture, bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=(UI_FONT, 8, "bold"), padx=10, pady=4
         ).pack(side="left", padx=(0, 8))
 
         cb_key = ttk.Combobox(cap_btns, textvariable=v_key_choice, values=key_opts, state="readonly", width=7)
         cb_key.pack(side="left", padx=(0, 4))
         self._make_btn(
-            cap_btns, "+ เพิ่มปุ่มคีย์", _add_key, bg=BG_INPUT, hover=ACCENT_TEAL, font=("Segoe UI", 8, "bold"), padx=8, pady=4
+            cap_btns, "+ เพิ่มปุ่มคีย์", _add_key, bg=BG_INPUT, hover=ACCENT_TEAL, font=(UI_FONT, 8, "bold"), padx=8, pady=4
         ).pack(side="left")
 
         _render_pts()
@@ -3928,7 +3931,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text=f"License & Auto-Updater (v{APP_VERSION})",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 6))
@@ -3936,7 +3939,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text=f"HWID เครื่องนี้: {self.license_client.hwid}",
-            font=("Consolas", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 10))
@@ -3948,18 +3951,18 @@ class RobloxRejoinerApp:
         grid.pack(fill="x")
         grid.grid_columnconfigure(1, weight=1)
 
-        tk.Label(grid, text="Server URL:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=4)
+        tk.Label(grid, text="Server URL:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=4)
         tk.Entry(
             grid, textvariable=v_url, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT,
-            relief="flat", font=("Consolas", 9), highlightbackground=BORDER, highlightthickness=1,
+            relief="flat", font=(MONO_FONT, 9), highlightbackground=BORDER, highlightthickness=1,
         ).grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=4, ipady=3)
 
-        tk.Label(grid, text="License Key:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=4)
+        tk.Label(grid, text="License Key:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=4)
         key_row = tk.Frame(grid, bg=BG_CARD)
         key_row.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=4)
         tk.Entry(
             key_row, textvariable=v_key, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT,
-            relief="flat", font=("Consolas", 10, "bold"), highlightbackground=BORDER, highlightthickness=1,
+            relief="flat", font=(MONO_FONT, 10, "bold"), highlightbackground=BORDER, highlightthickness=1,
         ).pack(side="left", fill="x", expand=True, ipady=3)
 
         def _paste_dialog_key() -> None:
@@ -3967,9 +3970,9 @@ class RobloxRejoinerApp:
             if clip:
                 v_key.set(clip)
 
-        self._make_btn(key_row, "วาง Key", _paste_dialog_key, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8, "bold"), padx=8, pady=3).pack(side="left", padx=(6, 0))
+        self._make_btn(key_row, "วาง Key", _paste_dialog_key, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8, "bold"), padx=8, pady=3).pack(side="left", padx=(6, 0))
 
-        lbl_msg = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, anchor="w", wraplength=470, justify="left")
+        lbl_msg = tk.Label(body, text="", font=(UI_FONT, 9), fg=FG_MUTED, bg=BG_CARD, anchor="w", wraplength=470, justify="left")
         lbl_msg.pack(fill="x", pady=(10, 8))
 
         btn_row = tk.Frame(body, bg=BG_CARD)
@@ -4179,14 +4182,14 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="🚀 อัปเดตโปรแกรมอัตโนมัติ (Auto-Updater)",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
         tk.Label(
             body,
             text=f"เวอร์ชันปัจจุบันบนเครื่องนี้: v{APP_VERSION}",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(2, 10))
@@ -4197,7 +4200,7 @@ class RobloxRejoinerApp:
         lbl_ver = tk.Label(
             info_box,
             text="กำลังตรวจสอบเวอร์ชันล่าสุดจากเซิร์ฟเวอร์...",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=ACCENT_BLUE_HOVER,
             bg=BG_MAIN,
             anchor="w",
@@ -4207,7 +4210,7 @@ class RobloxRejoinerApp:
         lbl_log = tk.Label(
             info_box,
             text="",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_TEXT,
             bg=BG_MAIN,
             justify="left",
@@ -4220,7 +4223,7 @@ class RobloxRejoinerApp:
         prog_bar = ttk.Progressbar(body, variable=prog_var, maximum=100.0, mode="determinate")
         prog_bar.pack(fill="x", pady=(0, 4))
 
-        lbl_progress = tk.Label(body, text="พร้อมตรวจสอบอัปเดต", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD, anchor="w")
+        lbl_progress = tk.Label(body, text="พร้อมตรวจสอบอัปเดต", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD, anchor="w")
         lbl_progress.pack(fill="x", pady=(0, 10))
 
         btn_row = tk.Frame(body, bg=BG_CARD)
@@ -4746,7 +4749,7 @@ class RobloxRejoinerApp:
         tk.Label(
             border,
             text="🔔 Roblox ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg="#FF9F43",
             bg=BG_CARD,
         ).pack(anchor="w", padx=14, pady=(12, 4))
@@ -4754,7 +4757,7 @@ class RobloxRejoinerApp:
         tk.Label(
             border,
             text=f"หน้าต่าง: {label} (PID {pid})\nกรุณากดปุ่ม 'กดค้างไว้' ด้วยตัวเองที่หน้าต่าง Roblox\n(แจ้งเตือนนี้จะปิดเองอัตโนมัติเมื่อคุณยืนยันผ่าน)",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_TEXT,
             bg=BG_CARD,
             justify="left",
@@ -4832,7 +4835,7 @@ class RobloxRejoinerApp:
         tk.Label(
             border,
             text="🔑 RAM แจ้งหลุดล็อกอิน (Invalid Authentication Ticket)",
-            font=("Segoe UI", 11, "bold"),
+            font=(UI_FONT, 11, "bold"),
             fg=ACCENT_RED_HOVER,
             bg=BG_CARD,
         ).pack(anchor="w", padx=14, pady=(12, 4))
@@ -4846,7 +4849,7 @@ class RobloxRejoinerApp:
                 "ระบบปิดแจ้งเตือน RAM, ดึงหน้าต่าง RAM และกด 'Add Account' ให้แล้ว\n"
                 "กรุณา Login บัญชีนี้ใหม่ใน RAM แล้วกดปุ่มด้านล่าง"
             ),
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_TEXT,
             bg=BG_CARD,
             justify="left",
@@ -5204,7 +5207,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="📦 ติดตั้ง & อัปเดต Roblox Account Manager (RAM) จาก GitHub",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
@@ -5221,7 +5224,7 @@ class RobloxRejoinerApp:
         lbl_cur = tk.Label(
             body,
             text=cur_status_txt,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=ACCENT_GREEN_HOVER if installed.get("installed") else ACCENT_AMBER,
             bg=BG_CARD,
             wraplength=540,
@@ -5232,7 +5235,7 @@ class RobloxRejoinerApp:
         repo_row = tk.Frame(body, bg=BG_CARD)
         repo_row.pack(fill="x", pady=(0, 8))
         tk.Label(
-            repo_row, text="GitHub Repo:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD
+            repo_row, text="GitHub Repo:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD
         ).pack(side="left", padx=(0, 6))
         var_repo = tk.StringVar(value=self.config.ram_github_repo or DEFAULT_RAM_GITHUB_REPO)
         ent_repo = tk.Entry(
@@ -5242,7 +5245,7 @@ class RobloxRejoinerApp:
             fg="#7DD3FC",
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 9),
+            font=(MONO_FONT, 9),
             highlightbackground=BORDER,
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
@@ -5253,18 +5256,18 @@ class RobloxRejoinerApp:
             var_repo.set(DEFAULT_RAM_GITHUB_REPO)
 
         self._make_btn(
-            repo_row, "ค่าเริ่มต้น", _reset_repo, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=8, pady=3
+            repo_row, "ค่าเริ่มต้น", _reset_repo, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=8, pady=3
         ).pack(side="left", padx=(0, 6))
 
         btn_recheck = self._make_btn(
-            repo_row, "🔍 เช็กเวอร์ชัน", lambda: _check_now(), bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=("Segoe UI", 8, "bold"), padx=9, pady=3
+            repo_row, "🔍 เช็กเวอร์ชัน", lambda: _check_now(), bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=(UI_FONT, 8, "bold"), padx=9, pady=3
         )
         btn_recheck.pack(side="left")
 
         tk.Label(
             body,
             text="🛡 ปลอดภัย: ระบบจะสำรองและรักษา AccountData.json / RAMSettings.ini / Theme เดิมไว้ทั้งหมด ไม่สูญหาย",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=ACCENT_TEAL_HOVER,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 6))
@@ -5275,7 +5278,7 @@ class RobloxRejoinerApp:
         lbl_latest = tk.Label(
             info_box,
             text="กำลังตรวจสอบเวอร์ชัน RAM ล่าสุดจาก GitHub...",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=ACCENT_AMBER,
             bg=BG_MAIN,
             anchor="w",
@@ -5290,7 +5293,7 @@ class RobloxRejoinerApp:
             bg=BG_MAIN,
             fg=FG_MUTED,
             relief="flat",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             wrap="word",
         )
         txt_notes.pack(fill="both", expand=True, padx=12, pady=(0, 8))
@@ -5302,7 +5305,7 @@ class RobloxRejoinerApp:
         prog_bar.pack(fill="x", pady=(0, 4))
 
         lbl_prog = tk.Label(
-            body, text="พร้อมตรวจสอบ", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD, anchor="w"
+            body, text="พร้อมตรวจสอบ", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD, anchor="w"
         )
         lbl_prog.pack(fill="x", pady=(0, 8))
 
@@ -5317,7 +5320,7 @@ class RobloxRejoinerApp:
             lambda: _start_install(),
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             padx=14,
             pady=6,
         )
@@ -5325,7 +5328,7 @@ class RobloxRejoinerApp:
         btn_install.pack(side="left")
 
         btn_close = self._make_btn(
-            foot, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=6
+            foot, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 9), padx=14, pady=6
         )
         btn_close.pack(side="right")
 
@@ -5510,7 +5513,7 @@ class RobloxRejoinerApp:
         tk.Label(
             top_hdr,
             text="⚙️ ตั้งค่า RAM Engine & ควบคุมทั้งหมดใน Auto Rejoiner",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(side="left")
@@ -5520,7 +5523,7 @@ class RobloxRejoinerApp:
             lambda: (dlg.destroy(), self.open_ram_updater_dialog()),
             bg="#155E63",
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=4,
         ).pack(side="right")
@@ -5529,7 +5532,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text=f"เวอร์ชัน RAM ปัจจุบัน: {ver_txt}  |  ตำแหน่ง: {ram_dir}",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(2, 10))
@@ -5540,14 +5543,14 @@ class RobloxRejoinerApp:
         tk.Label(
             sec1,
             text="1. แหล่งอัปเดต Git & การควบคุมจาก Auto Rejoiner",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=ACCENT_BLUE_HOVER,
             bg=BG_MAIN,
         ).pack(anchor="w", padx=12, pady=(8, 4))
 
         repo_line = tk.Frame(sec1, bg=BG_MAIN)
         repo_line.pack(fill="x", padx=12, pady=(0, 4))
-        tk.Label(repo_line, text="GitHub Repo:", font=("Segoe UI", 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).pack(side="left", padx=(0, 6))
+        tk.Label(repo_line, text="GitHub Repo:", font=(UI_FONT, 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).pack(side="left", padx=(0, 6))
         var_git_repo = tk.StringVar(value=self.config.ram_github_repo or DEFAULT_RAM_GITHUB_REPO)
         tk.Entry(
             repo_line,
@@ -5556,7 +5559,7 @@ class RobloxRejoinerApp:
             fg="#7DD3FC",
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 9),
+            font=(MONO_FONT, 9),
         ).pack(side="left", fill="x", expand=True, ipady=2)
 
         var_hidden_opt = tk.BooleanVar(value=self.config.ram_hidden_mode)
@@ -5572,7 +5575,7 @@ class RobloxRejoinerApp:
             activebackground=BG_MAIN,
             activeforeground=FG_TEXT,
             selectcolor=BG_CARD,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             anchor="w",
         ).pack(anchor="w", padx=12, pady=1)
 
@@ -5587,11 +5590,11 @@ class RobloxRejoinerApp:
             activebackground=BG_MAIN,
             activeforeground=FG_TEXT,
             selectcolor=BG_CARD,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
         ).pack(side="left")
-        tk.Label(ws_line, text="Port:", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(8, 4))
+        tk.Label(ws_line, text="Port:", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(8, 4))
         tk.Entry(
-            ws_line, textvariable=var_ws_port, width=6, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=("Consolas", 9)
+            ws_line, textvariable=var_ws_port, width=6, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=(MONO_FONT, 9)
         ).pack(side="left", ipady=1)
 
         # Section 2: RAMSettings.ini checkboxes
@@ -5600,7 +5603,7 @@ class RobloxRejoinerApp:
         tk.Label(
             sec2,
             text="2. ตั้งค่าภายใน Roblox Account Manager (RAMSettings.ini)",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=ACCENT_BLUE_HOVER,
             bg=BG_MAIN,
         ).pack(anchor="w", padx=12, pady=(8, 4))
@@ -5644,14 +5647,14 @@ class RobloxRejoinerApp:
                 activebackground=BG_MAIN,
                 activeforeground=FG_TEXT,
                 selectcolor=BG_CARD,
-                font=("Segoe UI", 8),
+                font=(UI_FONT, 8),
                 anchor="w",
             ).grid(row=r_i, column=c_i, sticky="w", padx=(0, 8), pady=1)
 
         num_row = tk.Frame(sec2, bg=BG_MAIN)
         num_row.pack(fill="x", padx=12, pady=(8, 10))
-        tk.Label(num_row, text="AccountJoinDelay (ms):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
-        tk.Entry(num_row, textvariable=var_join_delay, width=7, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=("Consolas", 9)).pack(
+        tk.Label(num_row, text="AccountJoinDelay (ms):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Entry(num_row, textvariable=var_join_delay, width=7, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=(MONO_FONT, 9)).pack(
             side="left", padx=(4, 14), ipady=1
         )
         tk.Checkbutton(
@@ -5663,17 +5666,17 @@ class RobloxRejoinerApp:
             activebackground=BG_MAIN,
             activeforeground=FG_TEXT,
             selectcolor=BG_CARD,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
         ).pack(side="left")
-        tk.Label(num_row, text="Max FPS:", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(6, 4))
-        tk.Entry(num_row, textvariable=var_max_fps, width=5, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=("Consolas", 9)).pack(
+        tk.Label(num_row, text="Max FPS:", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(6, 4))
+        tk.Entry(num_row, textvariable=var_max_fps, width=5, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=(MONO_FONT, 9)).pack(
             side="left", ipady=1
         )
 
         tk.Label(
             body,
             text="ℹ️ การบันทึกจะปิด RAM ชั่วคราว → เขียน RAMSettings.ini อย่างปลอดภัย → เปิด RAM กลับมาใหม่ให้อัตโนมัติ",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=ACCENT_AMBER,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 8))
@@ -5739,13 +5742,13 @@ class RobloxRejoinerApp:
             _save_and_apply,
             bg=ACCENT_GREEN,
             hover=ACCENT_GREEN_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             padx=14,
             pady=6,
         ).pack(side="left")
 
         self._make_btn(
-            foot, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=6
+            foot, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 9), padx=14, pady=6
         ).pack(side="right")
         self._fit_popup_to_screen(dlg, body, min_w=500, min_h=400, pref_w=620, pref_h=620)
 
@@ -5803,7 +5806,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="📊 คำนวณจำนวนหน้าจอ Roblox ที่เครื่องนี้เปิดได้สูงสุด",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#A29BFE",
             bg=BG_CARD,
         ).pack(anchor="w")
@@ -5811,7 +5814,7 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="วิเคราะห์จากสเปคเครื่องจริง (RAM, Pagefile, CPU, การ์ดจอ VRAM) แบบเรียลไทม์",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(2, 10))
@@ -5822,7 +5825,7 @@ class RobloxRejoinerApp:
         lbl_specs = tk.Label(
             spec_box,
             text="กำลังสแกนสเปคเครื่อง...",
-            font=("Consolas", 9),
+            font=(LOG_FONT, 9),
             fg=FG_TEXT,
             bg=BG_MAIN,
             justify="left",
@@ -5840,11 +5843,11 @@ class RobloxRejoinerApp:
         def _make_card(col: int, title: str, subtitle: str, accent: str) -> tk.Label:
             c = tk.Frame(cards, bg=BG_MAIN, highlightbackground=accent, highlightthickness=1)
             c.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 0 if col == 2 else 5))
-            tk.Label(c, text=title, font=("Segoe UI", 9, "bold"), fg=accent, bg=BG_MAIN).pack(pady=(10, 2))
-            lbl_num = tk.Label(c, text="-- จอ", font=("Segoe UI", 20, "bold"), fg=FG_TEXT, bg=BG_MAIN)
+            tk.Label(c, text=title, font=(UI_FONT, 9, "bold"), fg=accent, bg=BG_MAIN).pack(pady=(10, 2))
+            lbl_num = tk.Label(c, text="-- จอ", font=(UI_FONT, 20, "bold"), fg=FG_TEXT, bg=BG_MAIN)
             lbl_num.pack(pady=2)
             tk.Label(
-                c, text=subtitle, font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN, wraplength=155, justify="center"
+                c, text=subtitle, font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN, wraplength=155, justify="center"
             ).pack(padx=6, pady=(0, 10))
             return lbl_num
 
@@ -5858,7 +5861,7 @@ class RobloxRejoinerApp:
         lbl_rec = tk.Label(
             rec_box,
             text="",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_TEXT,
             bg=BG_MAIN,
             justify="left",
@@ -5986,14 +5989,14 @@ class RobloxRejoinerApp:
         tk.Label(
             body,
             text="💾 ตั้งค่า Pagefile (เพิ่ม Virtual RAM บน SSD)",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg=ACCENT_AMBER,
             bg=BG_CARD,
         ).pack(anchor="w")
         tk.Label(
             body,
             text="ช่วยขยายหน่วยความจำเสมือน (Commit Limit) ให้เปิด Roblox หลายจอได้มากขึ้นโดยไม่เด้ง/แครช",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
             wraplength=560,
@@ -6014,7 +6017,7 @@ class RobloxRejoinerApp:
                 f"Pagefile ใช้งานจริง  : ~{rep['pagefile_gb']} GB (Commit รวม {rep['total_commit_gb']} GB)\n"
                 f"ค่าที่ตั้งไว้ในระบบ   : {cfg_pf or 'อัตโนมัติ'} (มีผลหลัง Restart)"
             ),
-            font=("Consolas", 9),
+            font=(LOG_FONT, 9),
             fg=FG_TEXT,
             bg=BG_MAIN,
             justify="left",
@@ -6028,7 +6031,7 @@ class RobloxRejoinerApp:
         tk.Label(
             drv_wrap,
             text="เลือกไดรฟ์ SSD ที่เก็บ Pagefile:",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(0, 4))
@@ -6047,13 +6050,13 @@ class RobloxRejoinerApp:
                 activebackground=BG_CARD,
                 activeforeground=FG_TEXT,
                 selectcolor=BG_MAIN,
-                font=("Segoe UI", 9),
+                font=(UI_FONT, 9),
                 highlightthickness=0,
                 cursor="hand2",
             ).grid(row=idx_d // 2, column=idx_d % 2, sticky="w", padx=(0, 14), pady=1)
 
         # Preset Size Cards (16 GB / 32 GB / 64 GB)
-        tk.Label(body, text="เลือกขนาด Pagefile (Virtual RAM) ที่ต้องการตั้งค่า:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=(0, 6))
+        tk.Label(body, text="เลือกขนาด Pagefile (Virtual RAM) ที่ต้องการตั้งค่า:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=(0, 6))
 
         cards = tk.Frame(body, bg=BG_CARD)
         cards.pack(fill="x", pady=(0, 10))
@@ -6061,7 +6064,7 @@ class RobloxRejoinerApp:
         cards.grid_columnconfigure(1, weight=1, uniform="pf")
         cards.grid_columnconfigure(2, weight=1, uniform="pf")
 
-        lbl_status = tk.Label(body, text="", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD, wraplength=540, justify="left", anchor="w")
+        lbl_status = tk.Label(body, text="", font=(UI_FONT, 9), fg=FG_MUTED, bg=BG_CARD, wraplength=540, justify="left", anchor="w")
 
         def _apply_size(size_gb: int) -> None:
             drv = var_drive.get()
@@ -6128,15 +6131,15 @@ class RobloxRejoinerApp:
         for col, gb, title, desc, accent, btn_bg in presets:
             c = tk.Frame(cards, bg=BG_MAIN, highlightbackground=accent, highlightthickness=1)
             c.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 0 if col == 2 else 5))
-            tk.Label(c, text=title, font=("Segoe UI", 10, "bold"), fg=accent, bg=BG_MAIN).pack(pady=(10, 4))
-            tk.Label(c, text=desc, font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN, justify="center").pack(padx=6, pady=(0, 8))
+            tk.Label(c, text=title, font=(UI_FONT, 10, "bold"), fg=accent, bg=BG_MAIN).pack(pady=(10, 4))
+            tk.Label(c, text=desc, font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN, justify="center").pack(padx=6, pady=(0, 8))
             self._make_btn(
                 c,
                 f"ตั้งเป็น {gb} GB",
                 lambda s=gb: _apply_size(s),
                 bg=btn_bg,
                 hover=accent,
-                font=("Segoe UI", 8, "bold"),
+                font=(UI_FONT, 8, "bold"),
                 padx=10,
                 pady=5,
             ).pack(fill="x", padx=10, pady=(0, 10))
@@ -6147,7 +6150,7 @@ class RobloxRejoinerApp:
         tk.Label(
             warn_box,
             text="⚠️ คำแนะนำสำคัญ: หลังกดตั้งค่า Pagefile เสร็จแล้ว แนะนำให้ Restart เครื่อง 1 ครั้ง\nเพื่อให้ Windows สร้างไฟล์ pagefile.sys ขนาดใหม่และเปิดใช้งาน Virtual RAM ได้เต็มที่",
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             fg="#FDE68A",
             bg="#2C2212",
             justify="left",
@@ -6165,7 +6168,7 @@ class RobloxRejoinerApp:
             lambda: _apply_size(0),
             bg=BG_INPUT,
             hover=ACCENT_BLUE,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=6,
         ).pack(side="left")
@@ -6217,14 +6220,14 @@ class RobloxRejoinerApp:
         tk.Label(
             head,
             text="📖 คู่มือการตั้งค่าและการใช้งาน Roblox Auto Rejoiner",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(anchor="w")
         tk.Label(
             head,
             text="ขั้นตอนเริ่มต้นใช้งานสำหรับมือใหม่ การตั้งค่าหลายจอ การเชื่อม Telegram และวิธีแก้ปัญหาที่พบบ่อย",
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", pady=(2, 0))
@@ -6236,7 +6239,7 @@ class RobloxRejoinerApp:
             body_wrap,
             bg=BG_MAIN,
             fg=FG_TEXT,
-            font=("Segoe UI", 9),
+            font=(UI_FONT, 9),
             relief="flat",
             wrap="word",
             padx=14,
@@ -6250,10 +6253,10 @@ class RobloxRejoinerApp:
         txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
-        txt.tag_configure("h1", font=("Segoe UI", 10, "bold"), foreground="#38BDF8", spacing1=8, spacing3=3)
-        txt.tag_configure("ok", font=("Segoe UI", 9, "bold"), foreground="#2ECC71")
-        txt.tag_configure("warn", font=("Segoe UI", 9, "bold"), foreground="#F39C12")
-        txt.tag_configure("body", font=("Segoe UI", 9), foreground=FG_TEXT)
+        txt.tag_configure("h1", font=(UI_FONT, 10, "bold"), foreground="#38BDF8", spacing1=8, spacing3=3)
+        txt.tag_configure("ok", font=(UI_FONT, 9, "bold"), foreground="#2ECC71")
+        txt.tag_configure("warn", font=(UI_FONT, 9, "bold"), foreground="#F39C12")
+        txt.tag_configure("body", font=(UI_FONT, 9), foreground=FG_TEXT)
 
         sections = [
             (
@@ -6324,7 +6327,7 @@ class RobloxRejoinerApp:
             lambda: (dlg.destroy(), self.open_ram_updater_dialog()),
             bg="#155E63",
             hover=ACCENT_TEAL_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             padx=10,
             pady=6,
         ).pack(side="left")
@@ -6608,7 +6611,7 @@ class RobloxRejoinerApp:
             tk.Label(
                 self.acc_list_frame,
                 text=f"{error_msg}\n\nเปิด Roblox Account Manager แล้วกด 'โหลดรายชื่อใหม่'",
-                font=("Segoe UI", 9),
+                font=(UI_FONT, 9),
                 fg=FG_MUTED,
                 bg=BG_MAIN,
                 justify="center",
@@ -6621,7 +6624,7 @@ class RobloxRejoinerApp:
             tk.Label(
                 self.acc_list_frame,
                 text="ไม่พบรายชื่อบัญชีใน Roblox Account Manager",
-                font=("Segoe UI", 9),
+                font=(UI_FONT, 9),
                 fg=FG_MUTED,
                 bg=BG_MAIN,
             ).pack(pady=40)
@@ -6682,7 +6685,7 @@ class RobloxRejoinerApp:
                 activebackground=row_bg,
                 activeforeground=FG_TEXT,
                 selectcolor=BG_CARD,
-                font=("Segoe UI", 10),
+                font=(UI_FONT, 10),
                 anchor="w",
                 highlightthickness=0,
                 cursor="hand2",
@@ -6697,7 +6700,7 @@ class RobloxRejoinerApp:
             lbl_st = tk.Label(
                 left_col,
                 text=f"● {st.status_detail}",
-                font=("Segoe UI", 8),
+                font=(UI_FONT, 8),
                 fg=STATUS_COLORS.get(st.status, FG_MUTED),
                 bg=row_bg,
                 anchor="w",
@@ -6711,7 +6714,7 @@ class RobloxRejoinerApp:
                 lambda u=acc.username: self.run_single_account(u),
                 bg=BG_INPUT,
                 hover=ACCENT_BLUE,
-                font=("Segoe UI", 8, "bold"),
+                font=(UI_FONT, 8, "bold"),
                 padx=8,
                 pady=3,
             )
@@ -6726,7 +6729,7 @@ class RobloxRejoinerApp:
                 lambda u=acc.username: self.open_ram_browser_for_account(u),
                 bg=BG_INPUT,
                 hover="#0EA5E9",
-                font=("Segoe UI", 8),
+                font=(UI_FONT, 8),
                 padx=6,
                 pady=3,
             )

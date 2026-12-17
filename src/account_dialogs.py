@@ -12,6 +12,7 @@ from account_client import AccountAPIError, AccountClient
 from cloud_crypto import MIN_PASSPHRASE_LEN
 from config import AppConfig
 from promptpay_qr import generate_promptpay_payload, render_promptpay_tk_image
+from ui_fonts import MONO_FONT, UI_FONT
 
 
 BG_MAIN = "#111318"
@@ -48,7 +49,7 @@ def _make_btn(
     bg: str = BG_INPUT,
     fg: str = FG_TEXT,
     hover: str = BG_HOVER,
-    font: tuple = ("Segoe UI", 9, "bold"),
+    font: tuple = (UI_FONT, 9, "bold"),
     padx: int = 12,
     pady: int = 5,
 ) -> tk.Button:
@@ -151,7 +152,7 @@ class AccountHubDialog:
         tk.Label(
             top_line,
             text="🛡 ศูนย์สมาชิก, เติมวัน PromptPay & Cloud Sync (Zero-Knowledge E2EE)",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
         ).pack(side="left")
@@ -159,7 +160,7 @@ class AccountHubDialog:
         self.lbl_auth_badge = tk.Label(
             top_line,
             text="",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -180,7 +181,7 @@ class AccountHubDialog:
                 lambda t=tab_id: self._switch_tab(t),
                 bg=BG_INPUT,
                 hover=ACCENT_BLUE,
-                font=("Segoe UI", 9, "bold"),
+                font=(UI_FONT, 9, "bold"),
                 padx=14,
                 pady=6,
             )
@@ -193,7 +194,7 @@ class AccountHubDialog:
             lambda: self._load_me_async(),
             bg=BG_INPUT,
             hover=BG_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=5,
         )
@@ -205,7 +206,7 @@ class AccountHubDialog:
             self._handle_logout,
             bg="#4A2323",
             hover=ACCENT_RED,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=5,
         )
@@ -214,7 +215,7 @@ class AccountHubDialog:
         self.lbl_banner = tk.Label(
             self.dlg,
             text="",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=FG_TEXT,
             bg=BG_MAIN,
             anchor="w",
@@ -290,7 +291,7 @@ class AccountHubDialog:
             tk.Label(
                 self.body,
                 text="⏳ กำลังโหลดข้อมูลบัญชีและแพ็กเกจจากเซิร์ฟเวอร์...",
-                font=("Segoe UI", 10, "bold"),
+                font=(UI_FONT, 10, "bold"),
                 fg=ACCENT_BLUE_HOVER,
                 bg=BG_MAIN,
             ).pack(pady=40)
@@ -312,14 +313,14 @@ class AccountHubDialog:
         tk.Label(
             card,
             text="เข้าสู่ระบบสมาชิก Roblox Auto Rejoiner",
-            font=("Segoe UI", 12, "bold"),
+            font=(UI_FONT, 12, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=20, pady=(16, 4))
         tk.Label(
             card,
             text="เข้าสู่ระบบครั้งเดียวเพื่อจัดการ License, รับทดลองฟรี 7 วัน, เติมเงิน PromptPay และใช้ Cloud Sync เข้ารหัส E2EE",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
             wraplength=640,
@@ -344,19 +345,19 @@ class AccountHubDialog:
             m = mode_var.get()
 
             if m == "register":
-                tk.Label(form, text="ชื่อผู้ใช้ (Username):", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
-                tk.Entry(form, textvariable=var_user, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=("Segoe UI", 10)).pack(fill="x", pady=(3, 8), ipady=5)
+                tk.Label(form, text="ชื่อผู้ใช้ (Username):", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
+                tk.Entry(form, textvariable=var_user, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=(UI_FONT, 10)).pack(fill="x", pady=(3, 8), ipady=5)
 
-            tk.Label(form, text="อีเมล (Email):", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
-            tk.Entry(form, textvariable=var_email, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=("Segoe UI", 10)).pack(fill="x", pady=(3, 8), ipady=5)
+            tk.Label(form, text="อีเมล (Email):", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
+            tk.Entry(form, textvariable=var_email, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=(UI_FONT, 10)).pack(fill="x", pady=(3, 8), ipady=5)
 
             if m in ("login", "register"):
-                tk.Label(form, text="รหัสผ่าน (อย่างน้อย 6 ตัวอักษร):", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
-                tk.Entry(form, textvariable=var_pw, show="*", bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=("Segoe UI", 10)).pack(fill="x", pady=(3, 8), ipady=5)
+                tk.Label(form, text="รหัสผ่าน (อย่างน้อย 6 ตัวอักษร):", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
+                tk.Entry(form, textvariable=var_pw, show="*", bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=(UI_FONT, 10)).pack(fill="x", pady=(3, 8), ipady=5)
 
             if m == "register":
-                tk.Label(form, text="ยืนยันรหัสผ่าน:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
-                tk.Entry(form, textvariable=var_pw2, show="*", bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=("Segoe UI", 10)).pack(fill="x", pady=(3, 8), ipady=5)
+                tk.Label(form, text="ยืนยันรหัสผ่าน:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w")
+                tk.Entry(form, textvariable=var_pw2, show="*", bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=(UI_FONT, 10)).pack(fill="x", pady=(3, 8), ipady=5)
 
             btn_text = (
                 "เข้าสู่ระบบ"
@@ -369,12 +370,12 @@ class AccountHubDialog:
                 _submit_auth,
                 bg=ACCENT_BLUE,
                 hover=ACCENT_BLUE_HOVER,
-                font=("Segoe UI", 10, "bold"),
+                font=(UI_FONT, 10, "bold"),
                 pady=8,
             ).pack(fill="x", pady=(6, 6))
 
             if m in ("login", "register"):
-                tk.Label(form, text="── หรือ ──", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD).pack(pady=4)
+                tk.Label(form, text="── หรือ ──", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(pady=4)
                 _make_btn(
                     form,
                     "🌐 เข้าสู่ระบบด้วย Gmail (Google)",
@@ -382,14 +383,14 @@ class AccountHubDialog:
                     bg="#FFFFFF",
                     fg="#111827",
                     hover="#E5E7EB",
-                    font=("Segoe UI", 9, "bold"),
+                    font=(UI_FONT, 9, "bold"),
                     pady=8,
                 ).pack(fill="x", pady=(2, 6))
 
             tk.Label(
                 form,
                 text="🔐 Session Token ถูกจัดเก็บแบบเข้ารหัสด้วย Windows DPAPI ผูกเฉพาะผู้ใช้ Windows บนเครื่องนี้",
-                font=("Segoe UI", 8),
+                font=(UI_FONT, 8),
                 fg=ACCENT_GREEN_HOVER,
                 bg=BG_CARD,
             ).pack(anchor="w", pady=(6, 8))
@@ -461,7 +462,7 @@ class AccountHubDialog:
                 lambda k=mid: _set_mode(k),
                 bg=ACCENT_BLUE if mid == "login" else BG_INPUT,
                 hover=ACCENT_BLUE_HOVER,
-                font=("Segoe UI", 8, "bold"),
+                font=(UI_FONT, 8, "bold"),
                 padx=12,
                 pady=5,
             )
@@ -542,14 +543,14 @@ class AccountHubDialog:
         tk.Label(
             prof_card,
             text=f"👤 {profile.get('display_name') or profile.get('email') or self.client.email}   ({profile.get('email', '')})",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=14, pady=(10, 4))
         tk.Label(
             prof_card,
             text=f"รหัสเครื่องนี้ (HWID): {self.current_hwid}",
-            font=("Consolas", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(anchor="w", padx=14, pady=(0, 10))
@@ -560,7 +561,7 @@ class AccountHubDialog:
             tk.Label(
                 tr_row,
                 text="🎁 สมาชิกใหม่สามารถกดรับ License ทดลองใช้งานฟรี 7 วัน ได้ทันที (1 เครื่อง / 1 สิทธิ์)",
-                font=("Segoe UI", 9, "bold"),
+                font=(UI_FONT, 9, "bold"),
                 fg="#A7F3D0",
                 bg="#172A24",
             ).pack(side="left", padx=12, pady=8)
@@ -570,7 +571,7 @@ class AccountHubDialog:
                 self._claim_trial_now,
                 bg=ACCENT_GREEN,
                 hover=ACCENT_GREEN_HOVER,
-                font=("Segoe UI", 9, "bold"),
+                font=(UI_FONT, 9, "bold"),
                 padx=12,
                 pady=5,
             ).pack(side="right", padx=10, pady=6)
@@ -581,7 +582,7 @@ class AccountHubDialog:
         tk.Label(
             lic_hdr,
             text=f"🔑 License Key ของคุณ ({len(licenses)} คีย์)  •  รีเซ็ตย้ายเครื่องได้ทุก {cooldown_days} วัน/คีย์",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg="#38BDF8",
             bg=BG_MAIN,
         ).pack(side="left")
@@ -591,7 +592,7 @@ class AccountHubDialog:
             lambda: self._switch_tab("topup"),
             bg=ACCENT_BLUE,
             hover=ACCENT_BLUE_HOVER,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             padx=10,
             pady=4,
         ).pack(side="right")
@@ -603,7 +604,7 @@ class AccountHubDialog:
             tk.Label(
                 empty,
                 text="ยังไม่มี License Key ในบัญชีนี้ — กด 'รับฟรี 7 วัน' ด้านบน หรือไปที่แท็บ 'เติมวัน / ซื้อคีย์ (PromptPay)' ได้เลยครับ",
-                font=("Segoe UI", 9),
+                font=(UI_FONT, 9),
                 fg=FG_MUTED,
                 bg=BG_CARD,
             ).pack(padx=14, pady=18)
@@ -629,7 +630,7 @@ class AccountHubDialog:
                 tk.Label(
                     top,
                     text=f"{key_str}" + ("   [กำลังใช้งานในโปรแกรม]" if is_current else ""),
-                    font=("Consolas", 10, "bold"),
+                    font=(MONO_FONT, 10, "bold"),
                     fg="#7DD3FC",
                     bg=BG_CARD,
                 ).pack(side="left")
@@ -642,7 +643,7 @@ class AccountHubDialog:
                 tk.Label(
                     card,
                     text=f"สถานะ: {status.upper()}   |   หมดอายุ: {_fmt_thai_iso(exp_iso)}   |   HWID: {hwid_txt}",
-                    font=("Segoe UI", 8),
+                    font=(UI_FONT, 8),
                     fg=FG_MUTED,
                     bg=BG_CARD,
                 ).pack(anchor="w", padx=12, pady=(0, 8))
@@ -655,7 +656,7 @@ class AccountHubDialog:
                     lambda k=key_str: self._use_key_in_app(k),
                     bg=ACCENT_GREEN,
                     hover=ACCENT_GREEN_HOVER,
-                    font=("Segoe UI", 8, "bold"),
+                    font=(UI_FONT, 8, "bold"),
                     padx=10,
                     pady=4,
                 ).pack(side="left", padx=(0, 6))
@@ -665,7 +666,7 @@ class AccountHubDialog:
                     lambda lid=lic_id: self._jump_renew(lid),
                     bg="#1D4E6B",
                     hover=ACCENT_BLUE,
-                    font=("Segoe UI", 8, "bold"),
+                    font=(UI_FONT, 8, "bold"),
                     padx=10,
                     pady=4,
                 ).pack(side="left", padx=(0, 6))
@@ -676,7 +677,7 @@ class AccountHubDialog:
                         lambda lid=lic_id, k=key_str: self._reset_hwid_now(lid, k),
                         bg="#4A3B18",
                         hover=ACCENT_AMBER,
-                        font=("Segoe UI", 8, "bold"),
+                        font=(UI_FONT, 8, "bold"),
                         padx=10,
                         pady=4,
                     ).pack(side="left")
@@ -686,7 +687,7 @@ class AccountHubDialog:
             tk.Label(
                 self.body,
                 text="🧾 ประวัติการชำระเงินล่าสุด",
-                font=("Segoe UI", 10, "bold"),
+                font=(UI_FONT, 10, "bold"),
                 fg=FG_TEXT,
                 bg=BG_MAIN,
             ).pack(anchor="w", padx=6, pady=(12, 4))
@@ -701,7 +702,7 @@ class AccountHubDialog:
                 tk.Label(
                     p_card,
                     text=f"{_fmt_thai_iso(str(pay.get('created_at') or ''))}  |  {plan_name}  |  {pay.get('amount_thb')} บาท  |  สถานะ: {p_status.upper()}",
-                    font=("Segoe UI", 8, "bold"),
+                    font=(UI_FONT, 8, "bold"),
                     fg=p_color,
                     bg=BG_CARD,
                 ).pack(side="left", padx=12, pady=7)
@@ -712,7 +713,7 @@ class AccountHubDialog:
                         lambda item=pay: self._reopen_payment_order(item),
                         bg=ACCENT_BLUE,
                         hover=ACCENT_BLUE_HOVER,
-                        font=("Segoe UI", 8, "bold"),
+                        font=(UI_FONT, 8, "bold"),
                         padx=9,
                         pady=3,
                     ).pack(side="right", padx=10, pady=4)
@@ -801,7 +802,7 @@ class AccountHubDialog:
         tk.Label(
             mode_card,
             text="1. เลือกประเภทการซื้อ / ต่ออายุ",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=12, pady=(10, 6))
@@ -824,7 +825,7 @@ class AccountHubDialog:
                 selectcolor=BG_INPUT,
                 activebackground=BG_CARD,
                 activeforeground=FG_TEXT,
-                font=("Segoe UI", 9, "bold"),
+                font=(UI_FONT, 9, "bold"),
             ).pack(side="left", padx=(0, 14))
         tk.Radiobutton(
             opt_row,
@@ -836,7 +837,7 @@ class AccountHubDialog:
             selectcolor=BG_INPUT,
             activebackground=BG_CARD,
             activeforeground=FG_TEXT,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
         ).pack(side="left")
 
         lic_choices = [
@@ -869,7 +870,7 @@ class AccountHubDialog:
         tk.Label(
             plans_card,
             text="2. เลือกแพ็กเกจและกด 'สร้าง QR PromptPay'",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=12, pady=(10, 8))
@@ -897,16 +898,16 @@ class AccountHubDialog:
             for idx, plan in enumerate(plans):
                 col = tk.Frame(row_p, bg=BG_INPUT, highlightbackground=BORDER, highlightthickness=1)
                 col.pack(side="left", fill="both", expand=True, padx=(0 if idx == 0 else 6, 0))
-                tk.Label(col, text=str(plan.get("name") or ""), font=("Segoe UI", 10, "bold"), fg=FG_TEXT, bg=BG_INPUT).pack(anchor="w", padx=10, pady=(8, 2))
-                tk.Label(col, text=f"{plan.get('price_thb')} ฿ / {plan.get('duration_days')} วัน", font=("Segoe UI", 11, "bold"), fg="#38BDF8", bg=BG_INPUT).pack(anchor="w", padx=10, pady=(0, 4))
-                tk.Label(col, text=str(plan.get("description") or ""), font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_INPUT, wraplength=210, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
+                tk.Label(col, text=str(plan.get("name") or ""), font=(UI_FONT, 10, "bold"), fg=FG_TEXT, bg=BG_INPUT).pack(anchor="w", padx=10, pady=(8, 2))
+                tk.Label(col, text=f"{plan.get('price_thb')} ฿ / {plan.get('duration_days')} วัน", font=(UI_FONT, 11, "bold"), fg="#38BDF8", bg=BG_INPUT).pack(anchor="w", padx=10, pady=(0, 4))
+                tk.Label(col, text=str(plan.get("description") or ""), font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_INPUT, wraplength=210, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
                 _make_btn(
                     col,
                     "เลือกแพ็กเกจนี้ (สร้าง QR)",
                     lambda p=plan: _create_order(p),
                     bg=ACCENT_BLUE,
                     hover=ACCENT_BLUE_HOVER,
-                    font=("Segoe UI", 8, "bold"),
+                    font=(UI_FONT, 8, "bold"),
                     pady=5,
                 ).pack(fill="x", padx=10, pady=(0, 10))
 
@@ -918,7 +919,7 @@ class AccountHubDialog:
             tk.Label(
                 qr_card,
                 text="3. สแกนจ่าย PromptPay แล้วแนบรูปสลิป (ตรวจสลิปอัตโนมัติใน 3 วิ)",
-                font=("Segoe UI", 10, "bold"),
+                font=(UI_FONT, 10, "bold"),
                 fg="#7DD3FC",
                 bg=BG_CARD,
             ).pack(anchor="w", padx=12, pady=(10, 8))
@@ -941,10 +942,10 @@ class AccountHubDialog:
                 if ord_d.get("mode") == "renew"
                 else "ซื้อ License Key ใหม่"
             )
-            tk.Label(info_col, text=f"รายการ: {ord_d.get('plan_name')} ({ord_d.get('duration_days')} วัน)", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=2)
-            tk.Label(info_col, text=f"ประเภท: {mode_txt}", font=("Segoe UI", 9), fg=FG_MUTED, bg=BG_CARD).pack(anchor="w", pady=2)
-            tk.Label(info_col, text=f"ยอดโอนตรงเป๊ะ: {amt:.2f} บาท", font=("Segoe UI", 11, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w", pady=2)
-            tk.Label(info_col, text=f"ผู้รับ: {ord_d.get('receiver_name') or '-'} ({pp_id})", font=("Segoe UI", 9), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=2)
+            tk.Label(info_col, text=f"รายการ: {ord_d.get('plan_name')} ({ord_d.get('duration_days')} วัน)", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=2)
+            tk.Label(info_col, text=f"ประเภท: {mode_txt}", font=(UI_FONT, 9), fg=FG_MUTED, bg=BG_CARD).pack(anchor="w", pady=2)
+            tk.Label(info_col, text=f"ยอดโอนตรงเป๊ะ: {amt:.2f} บาท", font=(UI_FONT, 11, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w", pady=2)
+            tk.Label(info_col, text=f"ผู้รับ: {ord_d.get('receiver_name') or '-'} ({pp_id})", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=2)
 
             def _upload_slip() -> None:
                 path = filedialog.askopenfilename(
@@ -984,7 +985,7 @@ class AccountHubDialog:
                 _upload_slip,
                 bg=ACCENT_GREEN,
                 hover=ACCENT_GREEN_HOVER,
-                font=("Segoe UI", 10, "bold"),
+                font=(UI_FONT, 10, "bold"),
                 padx=14,
                 pady=8,
             ).pack(anchor="w", pady=(10, 4))
@@ -997,7 +998,7 @@ class AccountHubDialog:
         tk.Label(
             sec_box,
             text="🔐 Zero-Knowledge End-to-End Encryption (กัน Hack & กันคนนอกอ่าน 100%)",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg="#7DD3FC",
             bg="#13252C",
         ).pack(anchor="w", padx=12, pady=(8, 3))
@@ -1008,7 +1009,7 @@ class AccountHubDialog:
                 "• รหัส Sync Passphrase ไม่เคยถูกส่งขึ้นเซิร์ฟเวอร์ — แม้แต่ฐานข้อมูลรั่วหรือแอดมินก็ไม่สามารถเปิดอ่านข้อมูลข้างในได้\n"
                 "• ค่า License Key, HWID และโฟลเดอร์เครื่องเก่า จะไม่ถูกนำไปทับข้ามเครื่องให้ผิดพลาด"
             ),
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg="#E0F2FE",
             bg="#13252C",
             justify="left",
@@ -1021,7 +1022,7 @@ class AccountHubDialog:
             tk.Label(
                 mig_box,
                 text="⚠ ฐานข้อมูล Supabase ยังไม่มีตาราง cloud_backups — กรุณารันไฟล์ supabase/migrations/20261217_cloud_backups.sql ใน Supabase SQL Editor 1 ครั้งก่อนใช้งาน Cloud Sync",
-                font=("Segoe UI", 8, "bold"),
+                font=(UI_FONT, 8, "bold"),
                 fg="#FDE68A",
                 bg="#2C2212",
                 wraplength=830,
@@ -1034,7 +1035,7 @@ class AccountHubDialog:
         tk.Label(
             pw_card,
             text=f"รหัสลับถอดรหัสของฉัน (Sync Passphrase อย่างน้อย {MIN_PASSPHRASE_LEN} ตัวอักษร — เก็บชั่วคราวใน RAM เท่านั้น):",
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=12, pady=(10, 4))
@@ -1050,7 +1051,7 @@ class AccountHubDialog:
             fg="#7DD3FC",
             insertbackground=FG_TEXT,
             relief="flat",
-            font=("Consolas", 10, "bold"),
+            font=(MONO_FONT, 10, "bold"),
             width=34,
         )
         ent_pw.pack(side="left", ipady=4)
@@ -1073,7 +1074,7 @@ class AccountHubDialog:
         tk.Label(
             up_card,
             text="⬆ อัปโหลดการตั้งค่าปัจจุบันขึ้น Cloud (เก็บประวัติย้อนหลังให้ 5 เวอร์ชัน)",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=12, pady=(10, 4))
@@ -1088,12 +1089,12 @@ class AccountHubDialog:
             activebackground=BG_CARD,
             activeforeground="#FDE68A",
             selectcolor=BG_INPUT,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
         ).pack(anchor="w", padx=12, pady=(2, 2))
         tk.Label(
             up_card,
             text="หมายเหตุ: AccountData.json ปกติถูก Windows DPAPI ล็อกกับผู้ใช้ Windows เครื่องเดิม (หากย้ายข้ามเครื่องและ RAM อ่านไม่ติด ให้เปิด Master Password ใน RAM หรือ Add Account ใหม่บนเครื่องใหม่ — ตั้งค่าเกม/RAMSettings.ini/VIP Link ย้ายข้ามเครื่องได้ 100%)",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
             wraplength=820,
@@ -1129,7 +1130,7 @@ class AccountHubDialog:
             _push_now,
             bg=ACCENT_BLUE,
             hover=ACCENT_BLUE_HOVER,
-            font=("Segoe UI", 9, "bold"),
+            font=(UI_FONT, 9, "bold"),
             padx=14,
             pady=6,
         ).pack(anchor="w", padx=12, pady=(0, 12))
@@ -1140,7 +1141,7 @@ class AccountHubDialog:
         tk.Label(
             dn_card,
             text=f"⬇ ประวัติ Cloud Backup ที่บันทึกไว้ ({len(self._cloud_backups)} รายการ)",
-            font=("Segoe UI", 10, "bold"),
+            font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
         ).pack(anchor="w", padx=12, pady=(10, 4))
@@ -1157,7 +1158,7 @@ class AccountHubDialog:
             fg=FG_TEXT,
             activebackground=BG_CARD,
             selectcolor=BG_INPUT,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
         ).pack(anchor="w")
         tk.Checkbutton(
             opt_dn,
@@ -1167,7 +1168,7 @@ class AccountHubDialog:
             fg="#FDE68A",
             activebackground=BG_CARD,
             selectcolor=BG_INPUT,
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
         ).pack(anchor="w")
 
         def _restore_snapshot(bk: Dict[str, Any]) -> None:
@@ -1221,7 +1222,7 @@ class AccountHubDialog:
             tk.Label(
                 dn_card,
                 text="ยังไม่มี Cloud Backup ในบัญชีนี้ — กด 'เข้ารหัสและอัปโหลดขึ้น Cloud ตอนนี้' ด้านบนเพื่อสร้างจุดสำรองแรก",
-                font=("Segoe UI", 8),
+                font=(UI_FONT, 8),
                 fg=FG_MUTED,
                 bg=BG_CARD,
             ).pack(anchor="w", padx=12, pady=(4, 12))
@@ -1236,7 +1237,7 @@ class AccountHubDialog:
                 tk.Label(
                     left,
                     text=f"v{bk.get('version')}  •  {bk.get('device_label') or 'Windows PC'}  •  {_fmt_thai_iso(str(bk.get('created_at') or ''))}",
-                    font=("Segoe UI", 9, "bold"),
+                    font=(UI_FONT, 9, "bold"),
                     fg="#7DD3FC",
                     bg=BG_INPUT,
                 ).pack(anchor="w")
@@ -1247,7 +1248,7 @@ class AccountHubDialog:
                         f"RAMSettings: {'มี' if sm.get('has_ram_settings') else 'ไม่มี'} | "
                         f"AccountData: {'มี (E2EE)' if bk.get('includes_account_data') else 'ไม่รวม'} | {kb} KB"
                     ),
-                    font=("Segoe UI", 8),
+                    font=(UI_FONT, 8),
                     fg=FG_MUTED,
                     bg=BG_INPUT,
                 ).pack(anchor="w")
@@ -1257,7 +1258,7 @@ class AccountHubDialog:
                     lambda bid=str(bk.get("id")): _delete_snapshot(bid),
                     bg="#4A2323",
                     hover=ACCENT_RED,
-                    font=("Segoe UI", 8, "bold"),
+                    font=(UI_FONT, 8, "bold"),
                     padx=8,
                     pady=4,
                 ).pack(side="right", padx=(4, 10))
@@ -1267,7 +1268,7 @@ class AccountHubDialog:
                     lambda item=bk: _restore_snapshot(item),
                     bg=ACCENT_GREEN,
                     hover=ACCENT_GREEN_HOVER,
-                    font=("Segoe UI", 8, "bold"),
+                    font=(UI_FONT, 8, "bold"),
                     padx=10,
                     pady=4,
                 ).pack(side="right", padx=4)
