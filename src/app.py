@@ -415,101 +415,106 @@ class RobloxRejoinerApp:
         self.lbl_ram_usage.pack(side="left")
 
         btn_block = tk.Frame(header, bg=BG_CARD)
-        btn_block.pack(side="right", padx=10, pady=8)
+        btn_block.pack(side="right", padx=10, pady=6)
+
+        btn_row1 = tk.Frame(btn_block, bg=BG_CARD)
+        btn_row1.pack(anchor="e", pady=(0, 4))
+        btn_row2 = tk.Frame(btn_block, bg=BG_CARD)
+        btn_row2.pack(anchor="e")
 
         self.btn_user_guide = self._make_btn(
-            btn_block,
+            btn_row1,
             "คู่มือ",
             self.open_user_guide_dialog,
             bg="#1F4A5C",
             hover="#0EA5E9",
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_user_guide.pack(side="left", padx=(0, 5))
 
         self.btn_calc_max = self._make_btn(
-            btn_block,
+            btn_row1,
             "คำนวณจอสูงสุด",
             self.open_max_windows_calculator,
             bg="#4B3B8F",
             hover="#6C5CE7",
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_calc_max.pack(side="left", padx=(0, 5))
 
         self.btn_reset_multi = self._make_btn(
-            btn_block,
+            btn_row1,
             "รีเซ็ต Multi-Roblox",
             self.reset_multi_roblox_now,
             bg="#4A3B18",
             hover=ACCENT_AMBER,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_reset_multi.pack(side="left", padx=(0, 5))
 
         self.btn_close_all_rbx = self._make_btn(
-            btn_block,
+            btn_row1,
             "ปิด Roblox ทั้งหมด",
             self.close_all_roblox_now,
             bg="#4A2323",
             hover=ACCENT_RED,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
-        self.btn_close_all_rbx.pack(side="left", padx=(0, 5))
+        self.btn_close_all_rbx.pack(side="left")
 
         self.btn_launch_ram = self._make_btn(
-            btn_block,
+            btn_row2,
             "เปิด RAM",
             self.launch_ram,
             bg=BG_INPUT,
             hover=BG_HOVER,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_launch_ram.pack(side="left", padx=(0, 5))
 
         self.btn_toggle_ram_vis = self._make_btn(
-            btn_block,
+            btn_row2,
             "👁 ซ่อน RAM",
             self.toggle_ram_visibility,
             bg=BG_INPUT,
             hover=BG_HOVER,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_toggle_ram_vis.pack(side="left", padx=(0, 5))
 
         self.btn_ram_settings = self._make_btn(
-            btn_block,
+            btn_row2,
             "⚙ ตั้งค่า RAM",
             self.open_ram_settings_dialog,
             bg="#1E3A5F",
             hover=ACCENT_BLUE,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_ram_settings.pack(side="left", padx=(0, 5))
 
         self.btn_refresh = self._make_btn(
-            btn_block,
+            btn_row2,
             "โหลดรายชื่อใหม่",
             self.refresh_accounts,
             bg=ACCENT_BLUE,
             hover=ACCENT_BLUE_HOVER,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=4,
+            padx=9,
+            pady=3,
         )
         self.btn_refresh.pack(side="left")
 
@@ -4246,17 +4251,34 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("Setup Pagefile — เพิ่ม Virtual RAM (16 / 32 / 64 GB)")
         dlg.configure(bg=BG_CARD)
-        dlg.resizable(False, False)
+        dlg.resizable(True, True)
         dlg.transient(self.root)
         dlg.grab_set()
 
-        w, h = 580, 445
-        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
-        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
+        outer_wrap = tk.Frame(dlg, bg=BG_CARD)
+        outer_wrap.pack(fill="both", expand=True)
 
-        body = tk.Frame(dlg, bg=BG_CARD)
-        body.pack(fill="both", expand=True, padx=18, pady=14)
+        pf_canvas = tk.Canvas(outer_wrap, bg=BG_CARD, highlightthickness=0, bd=0)
+        pf_sb = ttk.Scrollbar(outer_wrap, orient="vertical", command=pf_canvas.yview)
+        body = tk.Frame(pf_canvas, bg=BG_CARD)
+        body.bind(
+            "<Configure>",
+            lambda _e: pf_canvas.configure(scrollregion=pf_canvas.bbox("all")),
+        )
+        pf_win = pf_canvas.create_window((0, 0), window=body, anchor="nw")
+        pf_canvas.bind(
+            "<Configure>",
+            lambda e: pf_canvas.itemconfig(pf_win, width=e.width),
+        )
+        pf_canvas.configure(yscrollcommand=pf_sb.set)
+        pf_canvas.pack(side="left", fill="both", expand=True, padx=(16, 4), pady=12)
+        pf_sb.pack(side="right", fill="y", pady=12)
+
+        def _on_pf_wheel(ev: tk.Event) -> None:
+            if pf_canvas.winfo_exists():
+                pf_canvas.yview_scroll(int(-1 * (ev.delta / 120)), "units")
+
+        dlg.bind("<MouseWheel>", _on_pf_wheel)
 
         tk.Label(
             body,
@@ -4271,6 +4293,8 @@ class RobloxRejoinerApp:
             font=("Segoe UI", 9),
             fg=FG_MUTED,
             bg=BG_CARD,
+            wraplength=560,
+            justify="left",
         ).pack(anchor="w", pady=(2, 10))
 
         # Current RAM & Pagefile Info
@@ -4295,15 +4319,23 @@ class RobloxRejoinerApp:
         )
         lbl_pf_info.pack(fill="x", padx=12, pady=8)
 
-        # Drive selection row
-        drv_row = tk.Frame(body, bg=BG_CARD)
-        drv_row.pack(fill="x", pady=(0, 10))
-        tk.Label(drv_row, text="เลือกไดรฟ์ SSD ที่เก็บ Pagefile:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left", padx=(0, 8))
+        # Drive selection (wrapped grid so 2-4+ drives never clip horizontally)
+        drv_wrap = tk.Frame(body, bg=BG_CARD)
+        drv_wrap.pack(fill="x", pady=(0, 10))
+        tk.Label(
+            drv_wrap,
+            text="เลือกไดรฟ์ SSD ที่เก็บ Pagefile:",
+            font=("Segoe UI", 9, "bold"),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 4))
 
+        drv_grid = tk.Frame(drv_wrap, bg=BG_CARD)
+        drv_grid.pack(fill="x")
         var_drive = tk.StringVar(value=drives[0][0])
-        for d_letter, free_gb, total_gb in drives:
+        for idx_d, (d_letter, free_gb, total_gb) in enumerate(drives):
             tk.Radiobutton(
-                drv_row,
+                drv_grid,
                 text=f"{d_letter} (ว่าง {free_gb} / {total_gb} GB)",
                 variable=var_drive,
                 value=d_letter,
@@ -4315,7 +4347,7 @@ class RobloxRejoinerApp:
                 font=("Segoe UI", 9),
                 highlightthickness=0,
                 cursor="hand2",
-            ).pack(side="left", padx=(0, 10))
+            ).grid(row=idx_d // 2, column=idx_d % 2, sticky="w", padx=(0, 14), pady=1)
 
         # Preset Size Cards (16 GB / 32 GB / 64 GB)
         tk.Label(body, text="เลือกขนาด Pagefile (Virtual RAM) ที่ต้องการตั้งค่า:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(anchor="w", pady=(0, 6))
@@ -4417,12 +4449,13 @@ class RobloxRejoinerApp:
             bg="#2C2212",
             justify="left",
             anchor="w",
+            wraplength=540,
         ).pack(fill="x", padx=10, pady=7)
 
         lbl_status.pack(fill="x", pady=(0, 6))
 
         foot = tk.Frame(body, bg=BG_CARD)
-        foot.pack(fill="x")
+        foot.pack(fill="x", pady=(0, 4))
         self._make_btn(
             foot,
             "คืนค่าอัตโนมัติ (Windows Auto)",
@@ -4442,6 +4475,21 @@ class RobloxRejoinerApp:
             padx=14,
             pady=6,
         ).pack(side="right")
+
+        # Auto-fit dialog to actual rendered content on any screen/DPI scaling
+        dlg.update_idletasks()
+        sw = max(640, dlg.winfo_screenwidth())
+        sh = max(500, dlg.winfo_screenheight())
+        req_w = max(610, body.winfo_reqwidth() + 48)
+        req_h = max(490, body.winfo_reqheight() + 36)
+        w = min(req_w, sw - 40)
+        h = min(req_h, sh - 70)
+        rx = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+        ry = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
+        x = max(16, min(rx, sw - w - 16))
+        y = max(16, min(ry, sh - h - 40))
+        dlg.geometry(f"{w}x{h}+{x}+{y}")
+        dlg.minsize(min(540, sw - 40), min(420, sh - 70))
 
     def open_user_guide_dialog(self) -> None:
         """Open a clean, scrollable Thai setup & troubleshooting guide for customers."""
@@ -6832,6 +6880,10 @@ def main() -> None:
     try:
         root = tk.Tk()
         app_inst = RobloxRejoinerApp(root)
+        try:
+            root.state("zoomed")
+        except Exception:
+            pass
         # Non-blocking startup License Key & expiry verification
         if app_inst.license_client.is_enforced:
             root.after(250, lambda: app_inst._verify_license_async(prompt_if_invalid=True))
