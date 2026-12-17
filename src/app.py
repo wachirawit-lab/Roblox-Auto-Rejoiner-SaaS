@@ -9,7 +9,7 @@ import tkinter as tk
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from config import (
     APP_VERSION,
@@ -23,6 +23,19 @@ from config import (
 )
 from license_client import LicenseClient, LicenseVerifyResult, ReleaseInfo, is_newer_version
 from ram_controller import AccountItem, RAMController, RAMError, enable_dpi_awareness, resolve_ram_exe
+from ram_manager import (
+    DEFAULT_RAM_GITHUB_REPO,
+    compare_ram_versions,
+    fetch_latest_ram_release,
+    get_default_managed_ram_dir,
+    get_installed_ram_info,
+    install_or_update_ram,
+    launch_via_ram_webserver,
+    load_ram_settings,
+    normalize_github_repo,
+    ping_ram_webserver,
+    save_ram_settings_ini,
+)
 from roblox_games import (
     POPULAR_ROBLOX_GAMES,
     extract_place_id_from_text,
@@ -167,6 +180,14 @@ class RobloxRejoinerApp:
         settings_menu.add_command(
             label="เลือกตำแหน่ง Roblox Account Manager (Browse)...",
             command=self.browse_ram_folder,
+        )
+        settings_menu.add_command(
+            label="ตั้งค่า RAM Engine (RAMSettings / Hidden / WebServer)...",
+            command=self.open_ram_settings_dialog,
+        )
+        settings_menu.add_command(
+            label="ติดตั้ง / อัปเดต RAM จาก GitHub...",
+            command=self.open_ram_updater_dialog,
         )
         settings_menu.add_command(
             label="จัดการ License Key & Server...",
@@ -456,6 +477,30 @@ class RobloxRejoinerApp:
         )
         self.btn_launch_ram.pack(side="left", padx=(0, 5))
 
+        self.btn_toggle_ram_vis = self._make_btn(
+            btn_block,
+            "👁 ซ่อน RAM",
+            self.toggle_ram_visibility,
+            bg=BG_INPUT,
+            hover=BG_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_toggle_ram_vis.pack(side="left", padx=(0, 5))
+
+        self.btn_ram_settings = self._make_btn(
+            btn_block,
+            "⚙ ตั้งค่า RAM",
+            self.open_ram_settings_dialog,
+            bg="#1E3A5F",
+            hover=ACCENT_BLUE,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        self.btn_ram_settings.pack(side="left", padx=(0, 5))
+
         self.btn_refresh = self._make_btn(
             btn_block,
             "โหลดรายชื่อใหม่",
@@ -508,6 +553,17 @@ class RobloxRejoinerApp:
             pady=3,
         ).pack(side="left", padx=(6, 6), pady=6)
 
+        self._make_btn(
+            path_bar,
+            "โหลด/อัปเดต RAM",
+            self.open_ram_updater_dialog,
+            bg="#155E63",
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        ).pack(side="left", padx=(0, 6), pady=6)
+
         self.lbl_ram_path_ok = tk.Label(
             path_bar,
             text="",
@@ -517,8 +573,16 @@ class RobloxRejoinerApp:
         )
         self.lbl_ram_path_ok.pack(side="left", padx=(0, 8), pady=6)
 
+        self.var_ram_hidden = tk.BooleanVar(value=False)
+        self._make_check(
+            path_bar,
+            "ซ่อนหน้าต่าง RAM",
+            self.var_ram_hidden,
+            command=self._on_ram_hidden_toggled,
+        ).pack(side="right", padx=(0, 8), pady=6)
+
         self.var_auto_launch_ram = tk.BooleanVar(value=True)
-        self._make_check(path_bar, "เปิด RAM อัตโนมัติ", self.var_auto_launch_ram).pack(side="right", padx=(0, 10), pady=6)
+        self._make_check(path_bar, "เปิด RAM อัตโนมัติ", self.var_auto_launch_ram).pack(side="right", padx=(0, 8), pady=6)
 
         # ── License Key & Expiry Verification Bar ───────────────────────────────
         lic_bar = tk.Frame(self.root, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -646,11 +710,21 @@ class RobloxRejoinerApp:
         sel_btns.pack(fill="x", padx=12, pady=(0, 8))
 
         self._make_btn(
-            sel_btns, "เลือกทั้งหมด", self.select_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=10, pady=3
-        ).pack(side="left", padx=(0, 6))
+            sel_btns, "เลือกทั้งหมด", self.select_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=8, pady=3
+        ).pack(side="left", padx=(0, 5))
         self._make_btn(
-            sel_btns, "ล้างที่เลือก", self.clear_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=10, pady=3
-        ).pack(side="left")
+            sel_btns, "ล้างที่เลือก", self.clear_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=8, pady=3
+        ).pack(side="left", padx=(0, 5))
+        self._make_btn(
+            sel_btns,
+            "+ เพิ่มไอดี",
+            self.add_ram_account_now,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        ).pack(side="right")
 
         list_wrap = tk.Frame(left_card, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
         list_wrap.pack(fill="both", expand=True, padx=12, pady=(0, 12))
@@ -1315,12 +1389,18 @@ class RobloxRejoinerApp:
             cursor="hand2",
         )
 
-    def _make_check(self, parent: tk.Widget, text: str, var: tk.BooleanVar) -> tk.Checkbutton:
+    def _make_check(
+        self,
+        parent: tk.Widget,
+        text: str,
+        var: tk.BooleanVar,
+        command: Optional[Callable[[], None]] = None,
+    ) -> tk.Checkbutton:
         return tk.Checkbutton(
             parent,
             text=text,
             variable=var,
-            command=self._save_current_config,
+            command=command or self._save_current_config,
             bg=BG_CARD,
             fg=FG_TEXT,
             activebackground=BG_CARD,
@@ -1357,6 +1437,7 @@ class RobloxRejoinerApp:
 
     def _apply_config_to_ui(self) -> None:
         self.var_ram_folder.set(self.config.ram_folder)
+        self.var_ram_hidden.set(self.config.ram_hidden_mode)
         self.var_license_key.set(self.config.license_key)
         self.var_auto_launch_ram.set(self.config.auto_launch_ram)
         self.var_action.set(self.config.action)
@@ -1445,6 +1526,9 @@ class RobloxRejoinerApp:
         return AppConfig(
             ram_folder=self.var_ram_folder.get().strip(),
             auto_launch_ram=self.var_auto_launch_ram.get(),
+            ram_github_repo=self.config.ram_github_repo or DEFAULT_RAM_GITHUB_REPO,
+            ram_hidden_mode=self.var_ram_hidden.get(),
+            ram_use_webserver=self.config.ram_use_webserver,
             selected_usernames=selected,
             action=self.var_action.get(),
             main_account_username=self.var_main_account.get().strip(),
@@ -1811,11 +1895,14 @@ class RobloxRejoinerApp:
         path_str = self.var_ram_folder.get().strip()
         exe = resolve_ram_exe(path_str)
         if exe:
-            self.lbl_ram_path_ok.configure(text="● พบไฟล์ RAM", fg=ACCENT_GREEN_HOVER)
+            info = get_installed_ram_info(str(exe.parent))
+            ver = info.get("version") or ""
+            ver_txt = f" v{ver}" if ver else ""
+            self.lbl_ram_path_ok.configure(text=f"● พบ RAM{ver_txt}", fg=ACCENT_GREEN_HOVER)
         elif path_str:
-            self.lbl_ram_path_ok.configure(text="● ไม่พบไฟล์ .exe", fg=ACCENT_RED_HOVER)
+            self.lbl_ram_path_ok.configure(text="● ไม่พบไฟล์ .exe (กด โหลด/อัปเดต RAM)", fg=ACCENT_RED_HOVER)
         else:
-            self.lbl_ram_path_ok.configure(text="● กด Browse เลือกโฟลเดอร์", fg=ACCENT_AMBER)
+            self.lbl_ram_path_ok.configure(text="● ยังไม่มี RAM (กด โหลด/อัปเดต RAM)", fg=ACCENT_AMBER)
 
     def _on_ram_folder_edited(self) -> None:
         raw = self.var_ram_folder.get().strip().strip('"')
@@ -1871,7 +1958,7 @@ class RobloxRejoinerApp:
         exe = resolve_ram_exe(self.config.ram_folder)
         if not exe:
             self.log(
-                "กรุณากดปุ่ม 'Browse...' ด้านบนเพื่อเลือกโฟลเดอร์ที่มี Roblox Account Manager.exe ก่อนเริ่มใช้งาน",
+                "ยังไม่พบ Roblox Account Manager — กดปุ่ม 'โหลด/อัปเดต RAM' ด้านบนเพื่อติดตั้งอัตโนมัติจาก GitHub ได้ทันที",
                 "warn",
             )
             return
@@ -1884,6 +1971,14 @@ class RobloxRejoinerApp:
             try:
                 self.controller.launch_ram(self.config.ram_folder)
                 self.log(f"🚀 เปิด {exe.name} อัตโนมัติจาก {exe.parent}", "info")
+                if self.config.ram_hidden_mode:
+                    deadline = time.monotonic() + 12.0
+                    while time.monotonic() < deadline:
+                        if self.controller.find_main_window():
+                            self.controller.set_main_window_visible(False)
+                            self.log("👁 ซ่อนหน้าต่าง RAM ไว้เบื้องหลังอัตโนมัติ (คุมผ่าน Auto Rejoiner)", "info")
+                            break
+                        time.sleep(0.3)
             except RAMError as exc:
                 self.log(str(exc), "error")
 
@@ -3219,16 +3314,727 @@ class RobloxRejoinerApp:
         self.lbl_ram_usage.configure(text=f"   |   RAM: {used_gb}/{total_gb} GB ({pct}%)", fg=ram_color)
 
         if status.connected:
-            min_note = " (พับหน้าต่างอยู่)" if status.is_minimized else ""
+            ram_info = get_installed_ram_info(self.config.ram_folder or self.var_ram_folder.get().strip())
+            ver_s = f" v{ram_info['version']}" if ram_info.get("version") else ""
+            vis = self.controller.is_main_window_visible()
+            if vis is False:
+                vis_note = " (ซ่อนเบื้องหลัง)"
+            elif status.is_minimized:
+                vis_note = " (พับหน้าต่างอยู่)"
+            else:
+                vis_note = ""
             self.lbl_ram_status.configure(
-                text=f"● เชื่อมต่อ RAM แล้ว ({status.account_count} ไอดี){min_note}",
+                text=f"● เชื่อมต่อ RAM{ver_s} ({status.account_count} ไอดี){vis_note}",
                 fg=ACCENT_GREEN_HOVER,
             )
+            if hasattr(self, "btn_toggle_ram_vis"):
+                self.btn_toggle_ram_vis.configure(
+                    text="👁 แสดง RAM" if vis is False else "👁 ซ่อน RAM",
+                    state="normal",
+                )
         else:
+            has_exe = bool(resolve_ram_exe(self.var_ram_folder.get().strip() or self.config.ram_folder))
             self.lbl_ram_status.configure(
-                text="● ไม่พบโปรแกรม Roblox Account Manager",
-                fg=ACCENT_RED_HOVER,
+                text=(
+                    "● ยังไม่ได้เปิด RAM (กด 'เปิด RAM')"
+                    if has_exe
+                    else "● ยังไม่ได้ติดตั้ง RAM (กด 'โหลด/อัปเดต RAM')"
+                ),
+                fg=ACCENT_AMBER if has_exe else ACCENT_RED_HOVER,
             )
+            if hasattr(self, "btn_toggle_ram_vis"):
+                self.btn_toggle_ram_vis.configure(text="👁 ซ่อน RAM", state="disabled")
+
+    # ── Managed RAM Engine (Phase 1–4: Updater, Settings, Visibility, Accounts) ─
+
+    def _on_ram_hidden_toggled(self) -> None:
+        hidden = self.var_ram_hidden.get()
+        self._save_current_config()
+        if self.controller.get_status().connected:
+            self.controller.set_main_window_visible(not hidden)
+            self._update_status_bar()
+            self.log(
+                "👁 ซ่อนหน้าต่าง RAM ไว้เบื้องหลังแล้ว (คุมทุกอย่างจาก Auto Rejoiner)"
+                if hidden
+                else "👁 แสดงหน้าต่าง RAM ขึ้นมาแล้ว",
+                "info",
+            )
+
+    def toggle_ram_visibility(self) -> None:
+        vis = self.controller.is_main_window_visible()
+        if vis is None:
+            self.launch_ram()
+            return
+        new_visible = not vis
+        self.controller.set_main_window_visible(new_visible)
+        self.var_ram_hidden.set(not new_visible)
+        self._save_current_config()
+        self._update_status_bar()
+
+    def _restart_ram_preserving_mode(self, folder: str, log_prefix: str = "") -> None:
+        exe = resolve_ram_exe(folder)
+        if not exe:
+            return
+        self.controller.launch_ram(str(exe.parent))
+        if self.config.ram_hidden_mode:
+            deadline = time.monotonic() + 12.0
+            while time.monotonic() < deadline:
+                if self.controller.find_main_window():
+                    self.controller.set_main_window_visible(False)
+                    break
+                time.sleep(0.3)
+        self.log(f"{log_prefix}เปิด {exe.name} ใหม่เรียบร้อยแล้ว", "success")
+        self.root.after(2200, self.refresh_accounts)
+
+    def add_ram_account_now(self) -> None:
+        """Launch RAM's Add Account window directly from Auto Rejoiner."""
+        ram_dir = self.var_ram_folder.get().strip() or self.config.ram_folder
+        if not resolve_ram_exe(ram_dir):
+            if messagebox.askyesno(
+                "ยังไม่ได้ติดตั้ง RAM",
+                "ไม่พบโปรแกรม Roblox Account Manager ในเครื่อง\n"
+                "ต้องการดาวน์โหลดและติดตั้งจาก GitHub อัตโนมัติเลยหรือไม่?",
+            ):
+                self.open_ram_updater_dialog()
+            return
+
+        if not self.controller.get_status().connected:
+            self.launch_ram()
+            self.log("กำลังเปิด RAM เพื่อเพิ่มไอดี — รอสักครู่แล้วกด '+ เพิ่มไอดี' อีกครั้งหากหน้าต่างยังไม่ขึ้น", "info")
+            return
+
+        def _worker() -> None:
+            try:
+                ok, msg = self.controller.trigger_ram_account_action(
+                    ("add account",), show_window=True
+                )
+                self.log(
+                    "➕ เปิดหน้า Login เพิ่มไอดีใน RAM แล้ว — เมื่อล็อกอินเสร็จกด 'โหลดรายชื่อใหม่' เพื่อดึงไอดีเข้า Auto Rejoiner"
+                    if ok
+                    else f"⚠ {msg}",
+                    "info" if ok else "warn",
+                )
+                self.root.after(0, self._update_status_bar)
+            except RAMError as exc:
+                self.log(f"เปิดหน้า Add Account ไม่สำเร็จ: {exc}", "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def open_ram_browser_for_account(self, username: str) -> None:
+        def _worker() -> None:
+            try:
+                ok, msg = self.controller.trigger_ram_account_action(
+                    ("open browser", "launch browser"), username=username, show_window=True
+                )
+                self.log(
+                    f"🌐 [{username}] เปิดหน้าต่าง Browser จาก RAM แล้ว" if ok else f"⚠ [{username}] {msg}",
+                    "info" if ok else "warn",
+                )
+            except RAMError as exc:
+                self.log(f"เปิด Browser ไม่สำเร็จ ({username}): {exc}", "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def relogin_ram_account(self, username: str) -> None:
+        def _worker() -> None:
+            try:
+                _ok, note = self.controller.open_ram_relogin_prompt(username, click_add_account=True)
+                self.log(f"🔑 [{username}] {note} (ล็อกอินใหม่เสร็จแล้วกด 'โหลดรายชื่อใหม่')", "info")
+            except RAMError as exc:
+                self.log(f"เปิดหน้า Login ใหม่ไม่สำเร็จ ({username}): {exc}", "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def remove_ram_account(self, username: str) -> None:
+        if not messagebox.askyesno(
+            "ลบไอดีออกจาก RAM",
+            f"ต้องการส่งคำสั่งลบไอดี '{username}' ใน Roblox Account Manager หรือไม่?\n"
+            "(ระบบจะดึงหน้าต่าง RAM และกดปุ่ม Remove ของไอดีนี้ให้ — กรุณากดยืนยันในหน้าต่าง RAM)",
+        ):
+            return
+
+        def _worker() -> None:
+            try:
+                ok, msg = self.controller.trigger_ram_account_action(
+                    ("remove",), username=username, show_window=True
+                )
+                self.log(
+                    f"🗑 [{username}] ส่งคำสั่ง Remove ใน RAM แล้ว (กดรีเฟรชหลังยืนยันเสร็จ)" if ok else f"⚠ {msg}",
+                    "warn" if ok else "error",
+                )
+            except RAMError as exc:
+                self.log(f"ลบไอดีไม่สำเร็จ ({username}): {exc}", "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def open_ram_updater_dialog(self) -> None:
+        """Phase 1: Check/install/update Roblox Account Manager directly from GitHub while keeping accounts safe."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("ติดตั้ง / อัปเดต Roblox Account Manager จาก GitHub")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 580, 430
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(30, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text="📦 ติดตั้ง & อัปเดต Roblox Account Manager (RAM) จาก GitHub",
+            font=("Segoe UI", 12, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+
+        cur_folder = self.var_ram_folder.get().strip() or self.config.ram_folder
+        installed = get_installed_ram_info(cur_folder)
+        target_dir_display = cur_folder if cur_folder else str(get_default_managed_ram_dir())
+        cur_ver = installed.get("version") or "-"
+        cur_status_txt = (
+            f"ติดตั้งแล้ว: v{cur_ver} ({installed['exe']})"
+            if installed.get("installed")
+            else f"ยังไม่ได้ติดตั้ง — จะติดตั้งอัตโนมัติลงใน: {target_dir_display}"
+        )
+        lbl_cur = tk.Label(
+            body,
+            text=cur_status_txt,
+            font=("Segoe UI", 8),
+            fg=ACCENT_GREEN_HOVER if installed.get("installed") else ACCENT_AMBER,
+            bg=BG_CARD,
+            wraplength=540,
+            justify="left",
+        )
+        lbl_cur.pack(anchor="w", pady=(2, 8))
+
+        repo_row = tk.Frame(body, bg=BG_CARD)
+        repo_row.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            repo_row, text="GitHub Repo:", font=("Segoe UI", 9, "bold"), fg=FG_TEXT, bg=BG_CARD
+        ).pack(side="left", padx=(0, 6))
+        var_repo = tk.StringVar(value=self.config.ram_github_repo or DEFAULT_RAM_GITHUB_REPO)
+        ent_repo = tk.Entry(
+            repo_row,
+            textvariable=var_repo,
+            bg=BG_INPUT,
+            fg="#7DD3FC",
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_repo.pack(side="left", fill="x", expand=True, ipady=3, padx=(0, 6))
+
+        def _reset_repo() -> None:
+            var_repo.set(DEFAULT_RAM_GITHUB_REPO)
+
+        self._make_btn(
+            repo_row, "ค่าเริ่มต้น", _reset_repo, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 8), padx=8, pady=3
+        ).pack(side="left", padx=(0, 6))
+
+        btn_recheck = self._make_btn(
+            repo_row, "🔍 เช็กเวอร์ชัน", lambda: _check_now(), bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=("Segoe UI", 8, "bold"), padx=9, pady=3
+        )
+        btn_recheck.pack(side="left")
+
+        tk.Label(
+            body,
+            text="🛡 ปลอดภัย: ระบบจะสำรองและรักษา AccountData.json / RAMSettings.ini / Theme เดิมไว้ทั้งหมด ไม่สูญหาย",
+            font=("Segoe UI", 8),
+            fg=ACCENT_TEAL_HOVER,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 6))
+
+        info_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        info_box.pack(fill="both", expand=True, pady=(0, 8))
+
+        lbl_latest = tk.Label(
+            info_box,
+            text="กำลังตรวจสอบเวอร์ชัน RAM ล่าสุดจาก GitHub...",
+            font=("Segoe UI", 10, "bold"),
+            fg=ACCENT_AMBER,
+            bg=BG_MAIN,
+            anchor="w",
+            justify="left",
+            wraplength=515,
+        )
+        lbl_latest.pack(fill="x", padx=12, pady=(10, 4))
+
+        txt_notes = tk.Text(
+            info_box,
+            height=6,
+            bg=BG_MAIN,
+            fg=FG_MUTED,
+            relief="flat",
+            font=("Segoe UI", 9),
+            wrap="word",
+        )
+        txt_notes.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        txt_notes.insert("1.0", "กำลังเชื่อมต่อ api.github.com ...")
+        txt_notes.configure(state="disabled")
+
+        var_prog = tk.DoubleVar(value=0.0)
+        prog_bar = ttk.Progressbar(body, variable=var_prog, maximum=100)
+        prog_bar.pack(fill="x", pady=(0, 4))
+
+        lbl_prog = tk.Label(
+            body, text="พร้อมตรวจสอบ", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_CARD, anchor="w"
+        )
+        lbl_prog.pack(fill="x", pady=(0, 8))
+
+        foot = tk.Frame(body, bg=BG_CARD)
+        foot.pack(fill="x")
+
+        state_holder: dict = {"release": None, "busy": False}
+
+        btn_install = self._make_btn(
+            foot,
+            "⬇ ติดตั้ง / อัปเดต RAM จาก GitHub",
+            lambda: _start_install(),
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            font=("Segoe UI", 9, "bold"),
+            padx=14,
+            pady=6,
+        )
+        btn_install.configure(state="disabled")
+        btn_install.pack(side="left")
+
+        btn_close = self._make_btn(
+            foot, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=6
+        )
+        btn_close.pack(side="right")
+
+        def _set_notes(text: str) -> None:
+            if not dlg.winfo_exists():
+                return
+            txt_notes.configure(state="normal")
+            txt_notes.delete("1.0", "end")
+            txt_notes.insert("1.0", text)
+            txt_notes.configure(state="disabled")
+
+        def _check_now() -> None:
+            if state_holder["busy"]:
+                return
+            repo_clean = normalize_github_repo(var_repo.get())
+            var_repo.set(repo_clean)
+            self.config.ram_github_repo = repo_clean
+            save_config(self.config)
+            btn_install.configure(state="disabled")
+            lbl_latest.configure(text=f"กำลังเช็ก {repo_clean} ...", fg=ACCENT_AMBER)
+            lbl_prog.configure(text="กำลังดึงข้อมูล Release จาก GitHub...", fg=FG_MUTED)
+
+            def _worker() -> None:
+                try:
+                    rel = fetch_latest_ram_release(repo_clean)
+                    state_holder["release"] = rel
+                except Exception as exc:
+                    err = str(exc)
+
+                    def _err() -> None:
+                        if not dlg.winfo_exists():
+                            return
+                        lbl_latest.configure(text=f"❌ เช็กอัปเดตไม่สำเร็จ ({repo_clean})", fg=ACCENT_RED_HOVER)
+                        lbl_prog.configure(text=err, fg=ACCENT_RED_HOVER)
+                        _set_notes(err)
+
+                    self.root.after(0, _err)
+                    return
+
+                def _ok() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    inst_now = get_installed_ram_info(self.var_ram_folder.get().strip() or self.config.ram_folder)
+                    size_mb = rel.asset_size / (1024 * 1024) if rel.asset_size else 0.0
+                    is_installed = bool(inst_now.get("installed"))
+                    cur_v = inst_now.get("version") or "0.0.0"
+                    cmp = compare_ram_versions(rel.version, cur_v) if is_installed else 1
+                    if not is_installed:
+                        lbl_latest.configure(
+                            text=f"📥 พร้อมติดตั้ง RAM v{rel.version} ({rel.asset_name} — {size_mb:.2f} MB)",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                        btn_install.configure(text=f"⬇ ติดตั้ง RAM v{rel.version} เดี๋ยวนี้", state="normal")
+                    elif cmp > 0:
+                        lbl_latest.configure(
+                            text=f"🎉 พบ RAM เวอร์ชันใหม่ v{rel.version} (เครื่องคุณใช้ v{cur_v})",
+                            fg=ACCENT_GREEN_HOVER,
+                        )
+                        btn_install.configure(text=f"⬇ อัปเดตเป็น v{rel.version}", state="normal")
+                    else:
+                        lbl_latest.configure(
+                            text=f"✅ RAM ของคุณเป็นเวอร์ชันล่าสุดแล้ว (v{cur_v}) — สามารถติดตั้งทับซ้ำได้ถ้าไฟล์เสีย",
+                            fg="#38BDF8",
+                        )
+                        btn_install.configure(text=f"🔁 ติดตั้งซ้ำ / ซ่อมไฟล์ v{rel.version}", state="normal")
+
+                    notes = rel.release_notes or f"แหล่งที่มา: https://github.com/{rel.repo}\nไฟล์: {rel.asset_name}"
+                    _set_notes(notes)
+                    lbl_prog.configure(text=f"พร้อมใช้งาน ({rel.repo} | {rel.tag_name})", fg=FG_MUTED)
+
+                self.root.after(0, _ok)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _start_install() -> None:
+            rel = state_holder.get("release")
+            if not rel or state_holder["busy"]:
+                return
+            state_holder["busy"] = True
+            btn_install.configure(state="disabled")
+            btn_recheck.configure(state="disabled")
+            btn_close.configure(state="disabled")
+
+            target = self.var_ram_folder.get().strip() or self.config.ram_folder or str(get_default_managed_ram_dir())
+
+            def _prog(stage: str, got: int, total: int) -> None:
+                def _ui() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    if stage == "downloading":
+                        pct = (got * 100.0 / total) if total > 0 else 50.0
+                        var_prog.set(min(95.0, pct))
+                        lbl_prog.configure(
+                            text=f"กำลังดาวน์โหลด {got / (1024 * 1024):.2f} / {max(got, total) / (1024 * 1024):.2f} MB...",
+                            fg="#7DD3FC",
+                        )
+                    else:
+                        var_prog.set(96.0)
+                        lbl_prog.configure(text="กำลังสำรองข้อมูลผู้ใช้ + แตกไฟล์ติดตั้ง RAM...", fg=ACCENT_AMBER)
+
+                self.root.after(0, _ui)
+
+            def _worker() -> None:
+                try:
+                    dest_dir = install_or_update_ram(
+                        target_folder=target,
+                        release=rel,
+                        stop_ram_cb=lambda: self.monitor.close_ram_processes(),
+                        progress_cb=_prog,
+                    )
+
+                    def _done() -> None:
+                        self.var_ram_folder.set(str(dest_dir))
+                        self.config.ram_folder = str(dest_dir)
+                        self._update_ram_path_indicator()
+                        self._save_current_config()
+                        if dlg.winfo_exists():
+                            var_prog.set(100.0)
+                            lbl_prog.configure(text=f"✅ ติดตั้ง RAM v{rel.version} สำเร็จ!", fg=ACCENT_GREEN_HOVER)
+                        self.log(f"📦 ติดตั้ง / อัปเดต RAM v{rel.version} สำเร็จที่ {dest_dir} (ข้อมูลบัญชีเดิมปลอดภัย)", "success")
+                        threading.Thread(
+                            target=lambda: self._restart_ram_preserving_mode(str(dest_dir), "🚀 "),
+                            daemon=True,
+                        ).start()
+                        if dlg.winfo_exists():
+                            btn_close.configure(state="normal")
+                            messagebox.showinfo(
+                                "ติดตั้ง / อัปเดต RAM สำเร็จ",
+                                f"ติดตั้ง Roblox Account Manager v{rel.version} สำเร็จแล้ว\n"
+                                f"ตำแหน่ง: {dest_dir}\n\n"
+                                "กำลังเปิด RAM และโหลดรายชื่อบัญชีให้อัตโนมัติครับ",
+                                parent=dlg,
+                            )
+                            dlg.destroy()
+
+                    self.root.after(0, _done)
+                except Exception as exc:
+                    err = str(exc)
+
+                    def _fail() -> None:
+                        state_holder["busy"] = False
+                        if dlg.winfo_exists():
+                            btn_install.configure(state="normal")
+                            btn_recheck.configure(state="normal")
+                            btn_close.configure(state="normal")
+                            lbl_prog.configure(text=f"❌ ผิดพลาด: {err}", fg=ACCENT_RED_HOVER)
+                            messagebox.showerror("ติดตั้ง RAM ไม่สำเร็จ", err, parent=dlg)
+
+                    self.root.after(0, _fail)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        _check_now()
+
+    def open_ram_settings_dialog(self) -> None:
+        """Phase 2: Unified RAM Settings editor (RAMSettings.ini + Hidden Engine + WebServer + GitHub source)."""
+        ram_dir = self.var_ram_folder.get().strip() or self.config.ram_folder
+        if not resolve_ram_exe(ram_dir):
+            if messagebox.askyesno(
+                "ยังไม่ได้ติดตั้ง RAM",
+                "ยังไม่พบไฟล์ Roblox Account Manager.exe\n"
+                "ต้องการเปิดหน้าติดตั้ง RAM จาก GitHub ทันทีเลยหรือไม่?",
+            ):
+                self.open_ram_updater_dialog()
+            return
+
+        ini_data = load_ram_settings(ram_dir)
+        installed_info = get_installed_ram_info(ram_dir)
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("ตั้งค่า Roblox Account Manager (RAM Engine Settings)")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 610, 620
+        rx = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        ry = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f"{w}x{h}+{max(30, rx)}+{max(20, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        top_hdr = tk.Frame(body, bg=BG_CARD)
+        top_hdr.pack(fill="x")
+        tk.Label(
+            top_hdr,
+            text="⚙️ ตั้งค่า RAM Engine & ควบคุมทั้งหมดใน Auto Rejoiner",
+            font=("Segoe UI", 12, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(side="left")
+        self._make_btn(
+            top_hdr,
+            "📦 อัปเดต RAM (GitHub)",
+            lambda: (dlg.destroy(), self.open_ram_updater_dialog()),
+            bg="#155E63",
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+        ).pack(side="right")
+
+        ver_txt = f"v{installed_info['version']}" if installed_info.get("version") else "-"
+        tk.Label(
+            body,
+            text=f"เวอร์ชัน RAM ปัจจุบัน: {ver_txt}  |  ตำแหน่ง: {ram_dir}",
+            font=("Segoe UI", 8),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(2, 10))
+
+        # Section 1: GitHub Source + Engine Mode
+        sec1 = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        sec1.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            sec1,
+            text="1. แหล่งอัปเดต Git & การควบคุมจาก Auto Rejoiner",
+            font=("Segoe UI", 9, "bold"),
+            fg=ACCENT_BLUE_HOVER,
+            bg=BG_MAIN,
+        ).pack(anchor="w", padx=12, pady=(8, 4))
+
+        repo_line = tk.Frame(sec1, bg=BG_MAIN)
+        repo_line.pack(fill="x", padx=12, pady=(0, 4))
+        tk.Label(repo_line, text="GitHub Repo:", font=("Segoe UI", 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).pack(side="left", padx=(0, 6))
+        var_git_repo = tk.StringVar(value=self.config.ram_github_repo or DEFAULT_RAM_GITHUB_REPO)
+        tk.Entry(
+            repo_line,
+            textvariable=var_git_repo,
+            bg=BG_INPUT,
+            fg="#7DD3FC",
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Consolas", 9),
+        ).pack(side="left", fill="x", expand=True, ipady=2)
+
+        var_hidden_opt = tk.BooleanVar(value=self.config.ram_hidden_mode)
+        var_ws_opt = tk.BooleanVar(value=self.config.ram_use_webserver or ini_data.enable_webserver)
+        var_ws_port = tk.StringVar(value=str(ini_data.webserver_port))
+
+        tk.Checkbutton(
+            sec1,
+            text="ซ่อนหน้าต่าง RAM ไว้เบื้องหลัง (Hidden Engine Mode — คุมทุกอย่างผ่าน Auto Rejoiner)",
+            variable=var_hidden_opt,
+            bg=BG_MAIN,
+            fg=FG_TEXT,
+            activebackground=BG_MAIN,
+            activeforeground=FG_TEXT,
+            selectcolor=BG_CARD,
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).pack(anchor="w", padx=12, pady=1)
+
+        ws_line = tk.Frame(sec1, bg=BG_MAIN)
+        ws_line.pack(fill="x", padx=12, pady=(1, 8))
+        tk.Checkbutton(
+            ws_line,
+            text="เปิด RAM Local WebServer API (สั่ง Join/Follow เบื้องหลังไม่แย่งเมาส์ | localhost เท่านั้น)",
+            variable=var_ws_opt,
+            bg=BG_MAIN,
+            fg=FG_TEXT,
+            activebackground=BG_MAIN,
+            activeforeground=FG_TEXT,
+            selectcolor=BG_CARD,
+            font=("Segoe UI", 9),
+        ).pack(side="left")
+        tk.Label(ws_line, text="Port:", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(8, 4))
+        tk.Entry(
+            ws_line, textvariable=var_ws_port, width=6, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=("Consolas", 9)
+        ).pack(side="left", ipady=1)
+
+        # Section 2: RAMSettings.ini checkboxes
+        sec2 = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        sec2.pack(fill="both", expand=True, pady=(0, 8))
+        tk.Label(
+            sec2,
+            text="2. ตั้งค่าภายใน Roblox Account Manager (RAMSettings.ini)",
+            font=("Segoe UI", 9, "bold"),
+            fg=ACCENT_BLUE_HOVER,
+            bg=BG_MAIN,
+        ).pack(anchor="w", padx=12, pady=(8, 4))
+
+        var_multi = tk.BooleanVar(value=ini_data.enable_multi_rbx)
+        var_autoclose = tk.BooleanVar(value=ini_data.auto_close_last_process)
+        var_cookie_ref = tk.BooleanVar(value=ini_data.auto_cookie_refresh)
+        var_save_pw = tk.BooleanVar(value=ini_data.save_passwords)
+        var_hide_user = tk.BooleanVar(value=ini_data.hide_usernames)
+        var_hide_alert = tk.BooleanVar(value=ini_data.hide_rbx_alert)
+        var_shuffle = tk.BooleanVar(value=ini_data.shuffle_job_id)
+        var_cef = tk.BooleanVar(value=ini_data.use_cefsharp_browser)
+        var_chk_upd = tk.BooleanVar(value=ini_data.check_for_updates)
+        var_unlock_fps = tk.BooleanVar(value=ini_data.unlock_fps)
+        var_max_fps = tk.StringVar(value=str(ini_data.max_fps_value))
+        var_join_delay = tk.StringVar(value=str(ini_data.account_join_delay_ms))
+
+        checks_grid = tk.Frame(sec2, bg=BG_MAIN)
+        checks_grid.pack(fill="x", padx=12, pady=2)
+        checks_grid.grid_columnconfigure(0, weight=1)
+        checks_grid.grid_columnconfigure(1, weight=1)
+
+        chk_defs = [
+            (var_multi, "Multi Roblox (เปิดหลายจอพร้อมกัน — แนะนำเปิด)", 0, 0),
+            (var_autoclose, "Auto Close Last Process (ปิดจอเก่า — แนะนำปิด)", 0, 1),
+            (var_cookie_ref, "Auto Cookie Refresh (ต่ออายุ Cookie อัตโนมัติ)", 1, 0),
+            (var_save_pw, "Save Passwords (บันทึกรหัสผ่านไว้ใน RAM)", 1, 1),
+            (var_hide_alert, "Hide Roblox Alert (ซ่อนกล่องเตือนเปิดซ้ำ)", 2, 0),
+            (var_shuffle, "Shuffle Job ID (สุ่ม Job ID — แนะนำปิดสำหรับ VIP)", 2, 1),
+            (var_hide_user, "Hide Usernames (ซ่อนชื่อบัญชีในหน้า RAM)", 3, 0),
+            (var_cef, "Use CefSharp Browser (เบราว์เซอร์ในตัว RAM)", 3, 1),
+            (var_chk_upd, "RAM เช็กอัปเดตเองตอนเปิดโปรแกรม", 4, 0),
+        ]
+        for v, lbl_t, r_i, c_i in chk_defs:
+            tk.Checkbutton(
+                checks_grid,
+                text=lbl_t,
+                variable=v,
+                bg=BG_MAIN,
+                fg=FG_TEXT,
+                activebackground=BG_MAIN,
+                activeforeground=FG_TEXT,
+                selectcolor=BG_CARD,
+                font=("Segoe UI", 8),
+                anchor="w",
+            ).grid(row=r_i, column=c_i, sticky="w", padx=(0, 8), pady=1)
+
+        num_row = tk.Frame(sec2, bg=BG_MAIN)
+        num_row.pack(fill="x", padx=12, pady=(8, 10))
+        tk.Label(num_row, text="AccountJoinDelay (ms):", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
+        tk.Entry(num_row, textvariable=var_join_delay, width=7, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=("Consolas", 9)).pack(
+            side="left", padx=(4, 14), ipady=1
+        )
+        tk.Checkbutton(
+            num_row,
+            text="Unlock FPS (ใน RAM)",
+            variable=var_unlock_fps,
+            bg=BG_MAIN,
+            fg=FG_TEXT,
+            activebackground=BG_MAIN,
+            activeforeground=FG_TEXT,
+            selectcolor=BG_CARD,
+            font=("Segoe UI", 8),
+        ).pack(side="left")
+        tk.Label(num_row, text="Max FPS:", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left", padx=(6, 4))
+        tk.Entry(num_row, textvariable=var_max_fps, width=5, bg=BG_INPUT, fg=FG_TEXT, relief="flat", font=("Consolas", 9)).pack(
+            side="left", ipady=1
+        )
+
+        tk.Label(
+            body,
+            text="ℹ️ การบันทึกจะปิด RAM ชั่วคราว → เขียน RAMSettings.ini อย่างปลอดภัย → เปิด RAM กลับมาใหม่ให้อัตโนมัติ",
+            font=("Segoe UI", 8),
+            fg=ACCENT_AMBER,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 8))
+
+        foot = tk.Frame(body, bg=BG_CARD)
+        foot.pack(fill="x")
+
+        def _save_and_apply() -> None:
+            try:
+                ws_port_v = max(1024, min(65535, int(var_ws_port.get().strip() or "7963")))
+                max_fps_v = max(15, min(999, int(var_max_fps.get().strip() or "120")))
+                delay_ms_v = max(0, min(30000, int(var_join_delay.get().strip() or "2500")))
+            except ValueError:
+                messagebox.showwarning("ค่าตัวเลขไม่ถูกต้อง", "กรุณากรอก Port, Delay และ Max FPS เป็นตัวเลขจำนวนเต็ม", parent=dlg)
+                return
+
+            self.config.ram_github_repo = normalize_github_repo(var_git_repo.get())
+            self.config.ram_hidden_mode = bool(var_hidden_opt.get())
+            self.config.ram_use_webserver = bool(var_ws_opt.get())
+            self.var_ram_hidden.set(self.config.ram_hidden_mode)
+            self._save_current_config()
+
+            ini_data.enable_multi_rbx = bool(var_multi.get())
+            ini_data.auto_close_last_process = bool(var_autoclose.get())
+            ini_data.auto_cookie_refresh = bool(var_cookie_ref.get())
+            ini_data.save_passwords = bool(var_save_pw.get())
+            ini_data.hide_usernames = bool(var_hide_user.get())
+            ini_data.hide_rbx_alert = bool(var_hide_alert.get())
+            ini_data.shuffle_job_id = bool(var_shuffle.get())
+            ini_data.use_cefsharp_browser = bool(var_cef.get())
+            ini_data.check_for_updates = bool(var_chk_upd.get())
+            ini_data.unlock_fps = bool(var_unlock_fps.get())
+            ini_data.max_fps_value = max_fps_v
+            ini_data.account_join_delay_ms = delay_ms_v
+            ini_data.enable_webserver = bool(var_ws_opt.get())
+            ini_data.webserver_port = ws_port_v
+            ini_data.allow_launch_account = True
+            ini_data.allow_get_accounts = True
+            ini_data.every_request_requires_password = False
+            ini_data.allow_external_connections = False
+
+            dlg.destroy()
+
+            def _apply_worker() -> None:
+                closed = self.monitor.close_ram_processes()
+                if closed > 0:
+                    time.sleep(0.7)
+                ini_out = save_ram_settings_ini(ram_dir, ini_data)
+                self.log(
+                    f"⚙️ บันทึก {ini_out.name} สำเร็จ (MultiRbx={ini_data.enable_multi_rbx}, WebServer={ini_data.enable_webserver}:{ini_data.webserver_port}, Hidden={self.config.ram_hidden_mode})",
+                    "success",
+                )
+                try:
+                    self._restart_ram_preserving_mode(ram_dir, "🚀 ")
+                except Exception as exc:
+                    self.log(f"เปิด RAM ใหม่หลังบันทึกค่าไม่สำเร็จ: {exc}", "error")
+
+            threading.Thread(target=_apply_worker, daemon=True).start()
+
+        self._make_btn(
+            foot,
+            "💾 บันทึก & รีสตาร์ท RAM เพื่อใช้ค่าใหม่",
+            _save_and_apply,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            font=("Segoe UI", 9, "bold"),
+            padx=14,
+            pady=6,
+        ).pack(side="left")
+
+        self._make_btn(
+            foot, "ยกเลิก", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=6
+        ).pack(side="right")
 
     # ── Header Actions ──────────────────────────────────────────────────────────
 
@@ -3893,6 +4699,13 @@ class RobloxRejoinerApp:
             )
             if exe:
                 self.log(f"เปิด {exe.name} ใหม่แล้ว รอโหลดรายชื่อสักครู่...", "info")
+                if self.config.ram_hidden_mode:
+                    deadline = time.monotonic() + 10.0
+                    while time.monotonic() < deadline:
+                        if self.controller.find_main_window():
+                            self.controller.set_main_window_visible(False)
+                            break
+                        time.sleep(0.3)
                 self._set_run_banner(
                     "สถานะ: รีเซ็ต Multi-Roblox สำเร็จ",
                     "RAM เปิดขึ้นมาใหม่แล้ว พร้อมใช้งานหลายจอ",
@@ -3929,15 +4742,28 @@ class RobloxRejoinerApp:
         self._save_current_config()
         status = self.controller.get_status()
         if status.connected:
+            if not self.config.ram_hidden_mode:
+                self.controller.set_main_window_visible(True)
             self.log("Roblox Account Manager เปิดใช้งานอยู่แล้ว", "info")
             return
         ram_dir = self.var_ram_folder.get().strip()
         if not resolve_ram_exe(ram_dir):
-            self.browse_ram_folder()
+            self.open_ram_updater_dialog()
             return
         try:
             exe = self.controller.launch_ram(ram_dir)
             self.log(f"กำลังเปิด {exe} ...", "info")
+            if self.config.ram_hidden_mode:
+                def _hide_later() -> None:
+                    deadline = time.monotonic() + 12.0
+                    while time.monotonic() < deadline:
+                        if self.controller.find_main_window():
+                            self.controller.set_main_window_visible(False)
+                            self.root.after(0, self._update_status_bar)
+                            break
+                        time.sleep(0.3)
+
+                threading.Thread(target=_hide_later, daemon=True).start()
             self.root.after(2500, self.refresh_accounts)
         except RAMError as exc:
             self.log(str(exc), "error")
@@ -4073,10 +4899,41 @@ class RobloxRejoinerApp:
                 padx=8,
                 pady=3,
             )
-            btn_one.pack(side="right", padx=(4, 8), pady=6)
+            btn_one.pack(side="right", padx=(3, 8), pady=6)
             if self.is_running:
                 btn_one.configure(state="disabled")
             self.single_run_buttons.append(btn_one)
+
+            btn_browser = self._make_btn(
+                row,
+                "🌐",
+                lambda u=acc.username: self.open_ram_browser_for_account(u),
+                bg=BG_INPUT,
+                hover="#0EA5E9",
+                font=("Segoe UI", 8),
+                padx=6,
+                pady=3,
+            )
+            btn_browser.pack(side="right", padx=(2, 0), pady=6)
+
+            def _popup_acc_menu(event: tk.Event, u: str = acc.username) -> None:
+                m = tk.Menu(self.root, tearoff=0)
+                m.add_command(label=f"▶ Rejoin '{u}'", command=lambda: self.run_single_account(u))
+                m.add_command(label=f"🌐 เปิด Browser Roblox ({u})", command=lambda: self.open_ram_browser_for_account(u))
+                m.add_command(label="🔑 Login ใหม่ใน RAM (Add Account)", command=lambda: self.relogin_ram_account(u))
+                m.add_separator()
+                m.add_command(
+                    label="📋 คัดลอก Username",
+                    command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append(u)),
+                )
+                m.add_command(label=f"🗑 ลบ '{u}' ออกจาก RAM...", command=lambda: self.remove_ram_account(u))
+                try:
+                    m.tk_popup(event.x_root, event.y_root)
+                finally:
+                    m.grab_release()
+
+            for w_bind in (row, left_col, chk, lbl_st):
+                w_bind.bind("<Button-3>", _popup_acc_menu)
 
     def _on_selection_changed(self) -> None:
         self._update_selected_counter()
@@ -4446,16 +5303,43 @@ class RobloxRejoinerApp:
 
         self._check_ram_auth_dialogs()
         before_pids = self.monitor.get_all_roblox_pids()
-        self.controller.rejoin_account(
-            username=username,
-            action=effective_action,
-            click_mode=cfg.click_mode,
-            select_to_click_delay=cfg.select_to_click_delay,
-            restore_cursor=cfg.restore_cursor,
-            follow_target=follow_target,
-            place_id=cfg.ram_place_id,
-            job_id=cfg.ram_job_id,
-        )
+        eff_click_mode = "background" if self.config.ram_hidden_mode else cfg.click_mode
+
+        ws_launched = False
+        if self.config.ram_use_webserver:
+            ini_ws = load_ram_settings(cfg.ram_folder or self.config.ram_folder)
+            if ini_ws.enable_webserver and ini_ws.allow_launch_account and ping_ram_webserver(ini_ws.webserver_port):
+                if effective_action == "Join Server" and cfg.ram_place_id and "share?code=" not in cfg.ram_job_id.lower():
+                    ws_ok, _ws_msg = launch_via_ram_webserver(
+                        username=username,
+                        place_id=cfg.ram_place_id,
+                        job_id=cfg.ram_job_id,
+                        port=ini_ws.webserver_port,
+                    )
+                    ws_launched = ws_ok
+                elif effective_action == "Follow" and follow_target:
+                    tgt_uid = self.config.username_userids.get(follow_target) or (
+                        self.tracked_states.get(follow_target).userid if self.tracked_states.get(follow_target) else None
+                    )
+                    if tgt_uid:
+                        ws_ok, _ws_msg = launch_via_ram_webserver(
+                            username=username,
+                            follow_userid=str(tgt_uid),
+                            port=ini_ws.webserver_port,
+                        )
+                        ws_launched = ws_ok
+
+        if not ws_launched:
+            self.controller.rejoin_account(
+                username=username,
+                action=effective_action,
+                click_mode=eff_click_mode,
+                select_to_click_delay=cfg.select_to_click_delay,
+                restore_cursor=cfg.restore_cursor,
+                follow_target=follow_target,
+                place_id=cfg.ram_place_id,
+                job_id=cfg.ram_job_id,
+            )
 
         time.sleep(0.25)
         immediate_auth_err = self._check_ram_auth_dialogs()
@@ -5091,6 +5975,8 @@ class RobloxRejoinerApp:
             return False
 
         try:
+            if self.config.ram_hidden_mode:
+                self.controller.set_main_window_visible(False)
             self.controller.set_place_and_job_id(place_id=self.config.ram_place_id, job_id=self.config.ram_job_id)
             if self.config.main_account_username:
                 self.controller.set_follow_username(self.config.main_account_username)

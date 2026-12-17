@@ -43,8 +43,9 @@ LVIR_BOUNDS = 0
 LVIR_LABEL = 2
 
 # Window & Button Messages
-SW_RESTORE = 9
+SW_HIDE = 0
 SW_SHOW = 5
+SW_RESTORE = 9
 HWND_TOPMOST = ctypes.c_void_p(-1)
 HWND_NOTOPMOST = ctypes.c_void_p(-2)
 SWP_NOMOVE = 0x0002
@@ -549,6 +550,52 @@ class RAMController:
         self._click_button_msg(btn_hwnd)
         time.sleep(0.15)
         return True, "ดึง RAM และกด 'Add Account' เพื่อเปิดหน้า Login ใหม่แล้ว"
+
+    def is_main_window_visible(self) -> Optional[bool]:
+        main_hwnd = self.find_main_window()
+        if not main_hwnd:
+            return None
+        return bool(user32.IsWindowVisible(main_hwnd))
+
+    def set_main_window_visible(self, visible: bool) -> bool:
+        main_hwnd = self.find_main_window()
+        if not main_hwnd:
+            return False
+        if visible:
+            self._bring_to_front(main_hwnd)
+        else:
+            user32.ShowWindow(main_hwnd, SW_HIDE)
+        return True
+
+    def trigger_ram_account_action(
+        self,
+        button_prefixes: Tuple[str, ...],
+        username: str = "",
+        show_window: bool = True,
+    ) -> Tuple[bool, str]:
+        """
+        Optionally show RAM window, select `username`, and click a button inside RAM
+        (e.g. 'Add Account', 'Open Browser', 'Remove').
+        """
+        self.dismiss_auth_ticket_dialogs()
+        main_hwnd = self.find_main_window()
+        if not main_hwnd:
+            raise RAMError("ไม่พบหน้าต่าง Roblox Account Manager (กรุณาเปิดหรือติดตั้ง RAM ก่อน)")
+
+        if show_window:
+            self._bring_to_front(main_hwnd)
+
+        if username.strip():
+            self.select_username(username.strip(), click_mode="background")
+            time.sleep(0.10)
+
+        btn_hwnd = self._find_button_prefix(main_hwnd, button_prefixes)
+        if not btn_hwnd:
+            return False, f"ไม่พบปุ่ม '{button_prefixes[0]}' ในหน้าต่าง RAM"
+
+        self._click_button_msg(btn_hwnd)
+        time.sleep(0.15)
+        return True, f"ส่งคำสั่ง '{button_prefixes[0]}' ใน RAM สำเร็จ"
 
     def _open_target_process(self, hwnd: int) -> Tuple[int, int, bool]:
         """Open target process with VM permissions and detect whether it is 32-bit."""

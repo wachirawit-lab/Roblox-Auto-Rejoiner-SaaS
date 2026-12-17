@@ -857,6 +857,15 @@ class RobloxMonitor:
     def is_ram_running(self) -> bool:
         return bool(self._snapshot_pids_by_names({RAM_EXE_NAME}))
 
+    def close_ram_processes(self) -> int:
+        """Cleanly close all running Roblox Account Manager processes."""
+        ram_pids = [pid for pid, _ in self._snapshot_pids_by_names({RAM_EXE_NAME})]
+        closed = 0
+        for rpid in ram_pids:
+            if self.close_pid(rpid, graceful_timeout=2.5):
+                closed += 1
+        return closed
+
     def multi_roblox_lock_ok(self) -> Optional[bool]:
         """
         Check whether RAM really owns the Multi-Roblox lock.

@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.0.16"
+APP_VERSION = "1.1.0"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -48,8 +48,15 @@ CONFIG_PATH = get_config_dir() / "config.json"
 
 def auto_detect_ram_folder() -> str:
     """Search common locations on Windows for Roblox Account Manager.exe."""
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    managed_dir = (
+        Path(local_app) / "RobloxAutoRejoiner" / "ram"
+        if local_app
+        else Path.home() / "AppData" / "Local" / "RobloxAutoRejoiner" / "ram"
+    )
     user_home = Path.home()
     candidates = [
+        managed_dir,
         Path(r"D:\Roblox.Account.Manager"),
         Path(r"D:\Roblox Account Manager"),
         Path(r"C:\Roblox.Account.Manager"),
@@ -69,6 +76,9 @@ def auto_detect_ram_folder() -> str:
 class AppConfig:
     ram_folder: str = ""
     auto_launch_ram: bool = True
+    ram_github_repo: str = "ic3w0lf22/roblox-account-manager"
+    ram_hidden_mode: bool = False
+    ram_use_webserver: bool = False
     selected_usernames: List[str] = field(default_factory=list)
     action: str = "Join Server"           # "Join Server", "Follow", or "MainJoinOthersFollow"
     main_account_username: str = ""       # Main account that joins first before alts Follow
@@ -215,6 +225,12 @@ def load_config() -> AppConfig:
                     seen_g.add(g_pid)
                     valid_games.append({"name": g_name, "place_id": g_pid})
             cfg.saved_games = valid_games[:30]
+        if isinstance(raw.get("ram_github_repo"), str) and raw["ram_github_repo"].strip():
+            cfg.ram_github_repo = raw["ram_github_repo"].strip()
+        if isinstance(raw.get("ram_hidden_mode"), bool):
+            cfg.ram_hidden_mode = raw["ram_hidden_mode"]
+        if isinstance(raw.get("ram_use_webserver"), bool):
+            cfg.ram_use_webserver = raw["ram_use_webserver"]
         return cfg
     except Exception:
         cfg.ram_folder = auto_detect_ram_folder()

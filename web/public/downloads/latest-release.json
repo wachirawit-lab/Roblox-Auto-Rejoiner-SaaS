@@ -1,8 +1,8 @@
 {
-  "version": "1.0.16",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.0.16.exe",
-  "sha256": "86f6f749a743a140ad6ea5349225cba5fd78aa98ec2ba6e16becab5f6515a264",
-  "changelog": "เพิ่มช่อง 'เลือก/ค้นหาเกม' แบบ Dropdown + พิมพ์ค้นหาชื่อเกมจาก Roblox ได้ทันที (พร้อมรายชื่อเกมยอดนิยมและดึง Place ID อัตโนมัติ, รองรับวางลิงก์เกม roblox.com/games/..., และจำเกมที่เคยเลือกไว้)",
+  "version": "1.1.0",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.0.exe",
+  "sha256": "658600e19935b2a259e22f4d5a19407ba7e6add22e3de21766c2c3e3eab376b5",
+  "changelog": "รวมการควบคุม RAM ทั้งหมดเข้ากับ Auto Rejoiner (Managed RAM Engine ครบ 4 เฟส): 1) ติดตั้งและอัปเดต RAM จาก GitHub (ค่าเริ่มต้น ic3w0lf22/roblox-account-manager แก้ Repo/Fork ได้ พร้อมสำรอง AccountData/Settings อัตโนมัติ) 2) หน้าตั้งค่า RAM (RAMSettings.ini) ใน Auto Rejoiner 3) โหมดซ่อนหน้าต่าง RAM เบื้องหลัง + เปิดใช้ RAM Local WebServer API 4) จัดการไอดี (+ เพิ่มไอดี, 🌐 เปิด Browser, 🔑 Login ใหม่, ลบไอดี) จบในโปรแกรมเดียว",
   "is_mandatory": false,
-  "published_at": "2026-12-17T07:47:51Z"
+  "published_at": "2026-12-17T08:01:13Z"
 }
