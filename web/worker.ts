@@ -7,6 +7,9 @@ import * as authCheckAvailability from "./functions/api/auth/check-availability"
 import * as authForgotPassword from "./functions/api/auth/forgot-password";
 import * as authRegister from "./functions/api/auth/register";
 import * as apiConfig from "./functions/api/config";
+import * as cloudSyncDelete from "./functions/api/cloud-sync/delete";
+import * as cloudSyncList from "./functions/api/cloud-sync/list";
+import * as cloudSyncPush from "./functions/api/cloud-sync/push";
 import * as licenseClaimTrial from "./functions/api/license/claim-trial";
 import * as licenseMe from "./functions/api/license/me";
 import * as licenseResetHwid from "./functions/api/license/reset-hwid";
@@ -32,6 +35,9 @@ const ROUTES: Record<string, RouteModule> = {
   "/api/auth/check-availability": authCheckAvailability,
   "/api/auth/forgot-password": authForgotPassword,
   "/api/auth/register": authRegister,
+  "/api/cloud-sync/push": cloudSyncPush,
+  "/api/cloud-sync/list": cloudSyncList,
+  "/api/cloud-sync/delete": cloudSyncDelete,
   "/api/license/verify": licenseVerify,
   "/api/license/me": licenseMe,
   "/api/license/claim-trial": licenseClaimTrial,
