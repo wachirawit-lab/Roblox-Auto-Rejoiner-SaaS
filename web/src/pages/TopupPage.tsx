@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { CheckCircle2, Gift, QrCode, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Gift, QrCode, RefreshCw, Upload } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { generatePromptPayPayload } from "../lib/promptpay";
 import type { RouteName } from "../components/Navbar";
@@ -22,8 +22,22 @@ interface PendingOrder {
   receiver_name: string;
 }
 
-export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
+interface PaymentHistoryItem {
+  id: string;
+  amount_thb: number;
+  status: string;
+  reject_reason: string | null;
+  created_at: string;
+  plans?: { name: string; duration_days: number };
+}
+
+export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [unpaidOrders, setUnpaidOrders] = useState<PaymentHistoryItem[]>([]);
+  const [promptpayCfg, setPromptpayCfg] = useState<{ promptpay_id: string; receiver_name: string }>({
+    promptpay_id: "",
+    receiver_name: "",
+  });
   const [trialEligible, setTrialEligible] = useState(false);
   const [claimingTrial, setClaimingTrial] = useState(false);
   const [order, setOrder] = useState<PendingOrder | null>(null);
@@ -34,13 +48,61 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState<{ message: string; license_key: string; expires_at: string } | null>(null);
 
+  async function openOrderForResubmit(
+    p: PaymentHistoryItem,
+    pp: { promptpay_id: string; receiver_name: string }
+  ) {
+    const nextOrder: PendingOrder = {
+      payment_id: p.id,
+      amount_thb: p.amount_thb,
+      plan_name: p.plans?.name || `แพ็กเกจ ${p.amount_thb} บาท`,
+      duration_days: p.plans?.duration_days || 0,
+      promptpay_id: pp.promptpay_id,
+      receiver_name: pp.receiver_name,
+    };
+    setOrder(nextOrder);
+    setSuccess(null);
+    setSlipFile(null);
+    setError(p.reject_reason ? `ตรวจสลิปครั้งก่อนไม่สำเร็จ: ${p.reject_reason} — กรุณาส่งสลิปใหม่` : "");
+    if (pp.promptpay_id) {
+      const payload = generatePromptPayPayload(pp.promptpay_id, p.amount_thb);
+      const url = await QRCode.toDataURL(payload, { width: 260, margin: 2 });
+      setQrDataUrl(url);
+    }
+    window.history.replaceState({}, "", `/topup?payment_id=${encodeURIComponent(p.id)}`);
+  }
+
+  async function loadInitial(keepCurrentOrder = false) {
+    try {
+      const res = await apiFetch<{
+        plans: Plan[];
+        trial_eligible: boolean;
+        payments?: PaymentHistoryItem[];
+        promptpay?: { promptpay_id: string; receiver_name: string };
+      }>("/api/license/me");
+      setPlans(res.plans || []);
+      setTrialEligible(Boolean(res.trial_eligible));
+      const pp = res.promptpay || { promptpay_id: "", receiver_name: "" };
+      setPromptpayCfg(pp);
+      const unpaid = (res.payments || []).filter((p) => p.status !== "paid");
+      setUnpaidOrders(unpaid);
+
+      if (!keepCurrentOrder) {
+        const targetPaymentId = new URLSearchParams(window.location.search).get("payment_id");
+        if (targetPaymentId) {
+          const matched = unpaid.find((p) => p.id === targetPaymentId);
+          if (matched) {
+            await openOrderForResubmit(matched, pp);
+          }
+        }
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   useEffect(() => {
-    apiFetch<{ plans: Plan[]; trial_eligible: boolean }>("/api/license/me")
-      .then((res) => {
-        setPlans(res.plans || []);
-        setTrialEligible(Boolean(res.trial_eligible));
-      })
-      .catch((e) => setError((e as Error).message));
+    loadInitial(false);
   }, []);
 
   async function handleClaimTrial() {
@@ -76,6 +138,8 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
       const payload = generatePromptPayPayload(created.promptpay_id, created.amount_thb);
       const url = await QRCode.toDataURL(payload, { width: 260, margin: 2 });
       setQrDataUrl(url);
+      window.history.replaceState({}, "", `/topup?payment_id=${encodeURIComponent(created.payment_id)}`);
+      await loadInitial(true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -99,8 +163,12 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
       setSuccess(res);
       setTrialEligible(false);
       setOrder(null);
+      window.history.replaceState({}, "", "/topup");
+      await loadInitial(true);
     } catch (err) {
       setError((err as Error).message);
+      setSlipFile(null);
+      await loadInitial(true);
     } finally {
       setVerifying(false);
     }
@@ -117,7 +185,62 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
 
       {error && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm text-red-300">
-          {error}
+          <div>{error}</div>
+          {order && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-red-200/90">
+              <span>สามารถเลือกรูปสลิปแล้วกดส่งใหม่ หรือเข้าผ่านลิงก์เดิมเพื่อส่งสลิปใหม่ได้:</span>
+              <a
+                href={`/topup?payment_id=${encodeURIComponent(order.payment_id)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setSlipFile(null);
+                  setError("");
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-red-500/20 px-2.5 py-1 font-semibold text-white ring-1 ring-red-400/40 hover:bg-red-500/35"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> ส่งสลิปใหม่สำหรับรายการนี้
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Pending / Failed Orders Quick Resume Box */}
+      {unpaidOrders.length > 0 && !success && (
+        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4">
+          <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            รายการที่รอตรวจสลิป / ตรวจสอบไม่สำเร็จ ({unpaidOrders.length} รายการ) — คลิกลิงก์เพื่อส่งสลิปใหม่ได้ทันที
+          </div>
+          <div className="mt-2.5 space-y-2">
+            {unpaidOrders.slice(0, 5).map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/20 bg-[#0e1118]/90 px-3.5 py-2.5 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-white">{item.plans?.name || `แพ็กเกจ ${item.amount_thb} บาท`}</span>{" "}
+                  <span className="text-emerald-300 font-bold">({item.amount_thb} ฿)</span>
+                  <span className="ml-2 text-slate-400">
+                    {new Date(item.created_at).toLocaleString("th-TH")}
+                  </span>
+                  {item.reject_reason && (
+                    <div className="mt-0.5 text-[11px] text-red-400">สาเหตุ: {item.reject_reason}</div>
+                  )}
+                </div>
+                <a
+                  href={`/topup?payment_id=${encodeURIComponent(item.id)}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openOrderForResubmit(item, promptpayCfg);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-blue-500"
+                >
+                  ส่งสลิปใหม่ →
+                </a>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -255,6 +378,9 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName) => void }) {
                   type="file"
                   accept="image/*"
                   className="hidden"
+                  onClick={(e) => {
+                    e.currentTarget.value = "";
+                  }}
                   onChange={(e) => setSlipFile(e.target.files?.[0] || null)}
                 />
               </label>

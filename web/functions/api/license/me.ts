@@ -25,6 +25,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ]);
 
     const origin = new URL(request.url).origin;
+    const cfg = getCfg(env);
     return jsonResponse({
       ok: true,
       profile: user,
@@ -32,8 +33,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       trial_eligible: licenses.length === 0,
       payments,
       plans,
+      promptpay: {
+        promptpay_id: cfg.promptpayId,
+        receiver_name: cfg.promptpayName,
+      },
       latest_release: normalizeRelease(latestRelease, origin),
-      hwid_cooldown_days: getCfg(env).hwidDays,
+      hwid_cooldown_days: cfg.hwidDays,
     });
   } catch (err) {
     return errorResponse(`โหลดข้อมูลสมาชิกไม่สำเร็จ: ${(err as Error).message}`, 500);

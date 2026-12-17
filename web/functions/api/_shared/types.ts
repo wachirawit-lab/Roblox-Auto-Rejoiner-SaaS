@@ -33,8 +33,8 @@ export function getCfg(env: Env) {
   return {
     supabaseUrl: (env.SB_URL || env.SUPABASE_URL || "").trim().replace(/\/+$/, ""),
     supabaseSecretKey: (env.SB_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim(),
-    slipokBranch: (env.SLIPOK_BRANCH || env.SLIPOK_BRANCH_ID || "").trim(),
-    slipokKey: (env.SLIPOK_KEY || env.SLIPOK_API_KEY || "").trim(),
+    slipokBranch: (env.SLIPOK_BRANCH || env.SLIPOK_BRANCH_ID || "").trim().replace(/^["']+|["']+$/g, "").trim(),
+    slipokKey: (env.SLIPOK_KEY || env.SLIPOK_API_KEY || "").trim().replace(/^["']+|["']+$/g, "").trim(),
     promptpayId: (env.PP_ID || env.PROMPTPAY_ID || "").trim(),
     promptpayName: (env.PP_NAME || env.PROMPTPAY_RECEIVER_NAME || "ผู้รับเงิน").trim(),
     promptpayMatch: (env.PP_MATCH || env.PROMPTPAY_MATCH_DIGITS || "").trim(),

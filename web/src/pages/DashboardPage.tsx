@@ -19,6 +19,7 @@ interface DashboardData {
     amount_thb: number;
     status: string;
     slip_trans_ref: string | null;
+    reject_reason: string | null;
     created_at: string;
     plans?: { name: string; duration_days: number };
   }>;
@@ -30,7 +31,7 @@ interface DashboardData {
   hwid_cooldown_days: number;
 }
 
-export function DashboardPage({ navigate }: { navigate: (r: RouteName) => void }) {
+export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -256,17 +257,34 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName) => void }
                     <td className="py-2.5 pr-4 font-semibold">{p.amount_thb} ฿</td>
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-400">{p.slip_trans_ref || "-"}</td>
                     <td className="py-2.5">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                          p.status === "paid"
-                            ? "bg-emerald-500/15 text-emerald-400"
-                            : p.status === "rejected"
-                              ? "bg-red-500/15 text-red-400"
-                              : "bg-slate-700 text-slate-300"
-                        }`}
-                      >
-                        {p.status === "paid" ? "สำเร็จ" : p.status === "rejected" ? "ไม่ผ่าน" : "รอตรวจสลิป"}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                            p.status === "paid"
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : p.status === "rejected"
+                                ? "bg-red-500/15 text-red-400"
+                                : "bg-slate-700 text-slate-300"
+                          }`}
+                        >
+                          {p.status === "paid" ? "สำเร็จ" : p.status === "rejected" ? "ไม่ผ่าน" : "รอตรวจสลิป"}
+                        </span>
+                        {p.status !== "paid" && (
+                          <a
+                            href={`/topup?payment_id=${encodeURIComponent(p.id)}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigate("topup", `?payment_id=${encodeURIComponent(p.id)}`);
+                            }}
+                            className="inline-flex items-center rounded-lg bg-blue-600/20 px-2.5 py-0.5 text-xs font-semibold text-blue-300 ring-1 ring-blue-500/40 transition hover:bg-blue-600 hover:text-white"
+                          >
+                            ส่งสลิปใหม่ →
+                          </a>
+                        )}
+                      </div>
+                      {p.status !== "paid" && p.reject_reason && (
+                        <div className="mt-1 text-[11px] text-red-400/90">{p.reject_reason}</div>
+                      )}
                     </td>
                   </tr>
                 ))}

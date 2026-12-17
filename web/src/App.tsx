@@ -27,9 +27,9 @@ export function App() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
-  function navigate(target: RouteName) {
+  function navigate(target: RouteName, search = "") {
     const path = target === "home" ? "/" : `/${target}`;
-    window.history.pushState({}, "", path);
+    window.history.pushState({}, "", `${path}${search}`);
     setRoute(target);
   }
 
