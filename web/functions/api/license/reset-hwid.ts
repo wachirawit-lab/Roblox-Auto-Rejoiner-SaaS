@@ -14,10 +14,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (auth instanceof Response) return auth;
     const { user, db } = auth;
 
-    const rows = await db.select<LicenseRow>(
-      "licenses",
-      `user_id=eq.${encodeURIComponent(user.id)}&select=id,hwid,hwid_reset_count,last_hwid_reset_at&order=expires_at.desc&limit=1`
-    );
+    let targetLicenseId = "";
+    try {
+      const body = (await request.json()) as { license_id?: string };
+      targetLicenseId = (body?.license_id || "").trim();
+    } catch {
+      // Optional body for backward compatibility
+    }
+
+    const filter = targetLicenseId
+      ? `id=eq.${encodeURIComponent(targetLicenseId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,hwid,hwid_reset_count,last_hwid_reset_at&limit=1`
+      : `user_id=eq.${encodeURIComponent(user.id)}&select=id,hwid,hwid_reset_count,last_hwid_reset_at&order=expires_at.desc&limit=1`;
+
+    const rows = await db.select<LicenseRow>("licenses", filter);
 
     if (!rows.length) {
       return errorResponse("คุณยังไม่มี License Key ในระบบ", 404);

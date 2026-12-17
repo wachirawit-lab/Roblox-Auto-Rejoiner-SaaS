@@ -11,11 +11,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const [licenses, payments, plans, latestRelease] = await Promise.all([
       db.select(
         "licenses",
-        `user_id=eq.${encodeURIComponent(user.id)}&select=id,license_key,hwid,expires_at,status,hwid_reset_count,last_hwid_reset_at,last_seen_at,app_version&order=expires_at.desc&limit=1`
+        `user_id=eq.${encodeURIComponent(user.id)}&select=id,license_key,hwid,expires_at,status,is_trial,hwid_reset_count,last_hwid_reset_at,last_seen_at,app_version,note,created_at&order=expires_at.desc`
       ),
       db.select(
         "payments",
-        `user_id=eq.${encodeURIComponent(user.id)}&select=id,amount_thb,status,slip_trans_ref,reject_reason,verified_at,created_at,plans(name,duration_days)&order=created_at.desc&limit=20`
+        `user_id=eq.${encodeURIComponent(user.id)}&select=id,license_id,amount_thb,status,slip_trans_ref,reject_reason,verified_at,created_at,plans(name,duration_days),licenses(license_key)&order=created_at.desc&limit=20`
       ),
       db.select(
         "plans",
@@ -30,6 +30,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       ok: true,
       profile: user,
       license: licenses[0] || null,
+      licenses,
       trial_eligible: licenses.length === 0,
       payments,
       plans,

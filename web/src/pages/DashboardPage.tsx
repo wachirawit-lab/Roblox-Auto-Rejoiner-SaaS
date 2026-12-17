@@ -1,27 +1,33 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, CreditCard, Download, ExternalLink, Info, KeyRound, Laptop, RefreshCw } from "lucide-react";
+import { Check, Copy, CreditCard, Download, ExternalLink, Info, KeyRound, Laptop, PlusCircle, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
+interface UserLicense {
+  id: string;
+  license_key: string;
+  hwid: string | null;
+  expires_at: string;
+  status: string;
+  is_trial?: boolean;
+  last_seen_at: string | null;
+  app_version: string | null;
+}
+
 interface DashboardData {
   profile: { id: string; email: string; display_name: string; role: string };
-  license: {
-    id: string;
-    license_key: string;
-    hwid: string | null;
-    expires_at: string;
-    status: string;
-    last_seen_at: string | null;
-    app_version: string | null;
-  } | null;
+  license: UserLicense | null;
+  licenses?: UserLicense[];
   payments: Array<{
     id: string;
+    license_id?: string | null;
     amount_thb: number;
     status: string;
     slip_trans_ref: string | null;
     reject_reason: string | null;
     created_at: string;
     plans?: { name: string; duration_days: number };
+    licenses?: { license_key: string } | null;
   }>;
   latest_release: {
     version: string;
@@ -35,9 +41,9 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
-  const [resetting, setResetting] = useState(false);
+  const [resettingId, setResettingId] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
@@ -56,25 +62,28 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
     load();
   }, []);
 
-  async function copyKey(key: string) {
+  async function copyKey(id: string, key: string) {
     await navigator.clipboard.writeText(key);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
   }
 
-  async function handleResetHwid() {
+  async function handleResetHwid(licenseId: string) {
     if (!confirm("ต้องการปลดล็อกเครื่องเดิม (HWID) เพื่อย้ายไปล็อกอินเครื่องใหม่ใช่หรือไม่?")) return;
-    setResetting(true);
+    setResettingId(licenseId);
     setMsg("");
     setError("");
     try {
-      const res = await apiFetch<{ message: string }>("/api/license/reset-hwid", { method: "POST" });
+      const res = await apiFetch<{ message: string }>("/api/license/reset-hwid", {
+        method: "POST",
+        body: JSON.stringify({ license_id: licenseId }),
+      });
       setMsg(res.message);
       await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setResetting(false);
+      setResettingId(null);
     }
   }
 
@@ -82,10 +91,7 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
     return <div className="mx-auto max-w-5xl px-4 py-12 text-center text-slate-400">กำลังโหลดข้อมูลสมาชิก...</div>;
   }
 
-  const lic = data?.license;
-  const expiresMs = lic ? new Date(lic.expires_at).getTime() : 0;
-  const isActive = Boolean(lic && lic.status === "active" && expiresMs > Date.now());
-  const daysLeft = isActive ? Math.max(0, Math.ceil((expiresMs - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+  const licenses = data?.licenses?.length ? data.licenses : data?.license ? [data.license] : [];
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
@@ -108,60 +114,102 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
       {/* License & Download Grid */}
       <div className="grid gap-5 md:grid-cols-2">
         <div className="rounded-2xl border border-slate-800 bg-[#151922] p-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-bold text-white">
               <KeyRound className="h-5 w-5 text-blue-400" /> License Key ของคุณ
+              {licenses.length > 0 && (
+                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300">
+                  {licenses.length} คีย์
+                </span>
+              )}
             </h2>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                isActive
-                  ? "bg-emerald-500/15 text-emerald-400"
-                  : "bg-amber-500/15 text-amber-300"
-              }`}
-            >
-              {isActive ? `ใช้งานได้ (เหลือ ${daysLeft} วัน)` : lic ? "หมดอายุ / ระงับ" : "ยังไม่มี License"}
-            </span>
+            {licenses.length > 0 ? (
+              <button
+                onClick={() => navigate("topup", "?mode=new")}
+                className="flex items-center gap-1 rounded-lg bg-emerald-600/20 px-2.5 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-600 hover:text-white cursor-pointer"
+              >
+                <PlusCircle className="h-3.5 w-3.5" /> ซื้อ Key ใหม่
+              </button>
+            ) : (
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-300">
+                ยังไม่มี License
+              </span>
+            )}
           </div>
 
-          {lic ? (
-            <div className="mt-4 space-y-4">
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0e1118] px-3.5 py-2.5">
-                <code className="text-sm font-bold tracking-wider text-cyan-300">{lic.license_key}</code>
-                <button
-                  onClick={() => copyKey(lic.license_key)}
-                  className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? "คัดลอกแล้ว" : "คัดลอก"}
-                </button>
-              </div>
+          {licenses.length > 0 ? (
+            <div className="mt-4 space-y-3">
+              {licenses.map((lic) => {
+                const expiresMs = new Date(lic.expires_at).getTime();
+                const isSuspended = lic.status === "suspended";
+                const isActive = lic.status === "active" && expiresMs > Date.now();
+                const daysLeft = isActive ? Math.max(0, Math.ceil((expiresMs - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+                const isCopied = copiedId === lic.id;
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl bg-[#0f131b] p-3">
-                  <div className="text-slate-400">วันหมดอายุ</div>
-                  <div className="mt-1 font-semibold text-white">
-                    {new Date(lic.expires_at).toLocaleString("th-TH")}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[#0f131b] p-3">
-                  <div className="text-slate-400">การผูกเครื่อง (HWID)</div>
-                  <div className="mt-1 font-semibold text-white">
-                    {lic.hwid ? `ผูกแล้ว (${lic.hwid.slice(0, 8)}...)` : "ยังไม่ผูกเครื่อง"}
-                  </div>
-                </div>
-              </div>
+                return (
+                  <div key={lic.id} className="space-y-3 rounded-xl border border-slate-800 bg-[#0e1118]/70 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          isSuspended
+                            ? "bg-red-500/15 text-red-400"
+                            : isActive
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : "bg-amber-500/15 text-amber-300"
+                        }`}
+                      >
+                        {isSuspended ? "ถูกระงับ" : isActive ? `ใช้งานได้ (เหลือ ${daysLeft} วัน)` : "หมดอายุ"}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {!isSuspended && (
+                          <button
+                            onClick={() => navigate("topup", `?renew_license_id=${encodeURIComponent(lic.id)}`)}
+                            className="rounded-lg bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-300 ring-1 ring-blue-500/40 hover:bg-blue-600 hover:text-white cursor-pointer"
+                          >
+                            ต่ออายุคีย์นี้
+                          </button>
+                        )}
+                        <button
+                          disabled={!lic.hwid || resettingId === lic.id}
+                          onClick={() => handleResetHwid(lic.id)}
+                          className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" /> รีเซ็ตเครื่อง
+                        </button>
+                      </div>
+                    </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <span className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <Laptop className="h-3.5 w-3.5" /> รีเซ็ตเครื่องเองได้ทุก {data?.hwid_cooldown_days} วัน
-                </span>
-                <button
-                  disabled={!lic.hwid || resetting}
-                  onClick={handleResetHwid}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> รีเซ็ตเครื่อง (HWID)
-                </button>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0e1118] px-3 py-2">
+                      <code className="text-xs sm:text-sm font-bold tracking-wider text-cyan-300">{lic.license_key}</code>
+                      <button
+                        onClick={() => copyKey(lic.id, lic.license_key)}
+                        className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer shrink-0"
+                      >
+                        {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                        {isCopied ? "คัดลอกแล้ว" : "คัดลอก"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="rounded-lg bg-[#0f131b] px-3 py-2">
+                        <div className="text-slate-400">วันหมดอายุ</div>
+                        <div className="mt-0.5 font-semibold text-white">
+                          {new Date(lic.expires_at).toLocaleString("th-TH")}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[#0f131b] px-3 py-2">
+                        <div className="text-slate-400">การผูกเครื่อง (HWID)</div>
+                        <div className="mt-0.5 font-semibold text-white">
+                          {lic.hwid ? `ผูกแล้ว (${lic.hwid.slice(0, 8)}...)` : "ยังไม่ผูกเครื่อง"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="flex items-center gap-1.5 pt-1 text-xs text-slate-400">
+                <Laptop className="h-3.5 w-3.5" /> รีเซ็ตเครื่องเองได้ทุก {data?.hwid_cooldown_days} วัน / คีย์ (1 คีย์ ใช้ได้ 1 เครื่อง)
               </div>
             </div>
           ) : (
@@ -253,7 +301,14 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
                 {data.payments.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 text-xs">{new Date(p.created_at).toLocaleString("th-TH")}</td>
-                    <td className="py-2.5 pr-4">{p.plans?.name || "-"}</td>
+                    <td className="py-2.5 pr-4">
+                      <div>{p.plans?.name || "-"}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {p.license_id
+                          ? `คีย์: ${p.licenses?.license_key || p.license_id}`
+                          : "ซื้อคีย์ใหม่"}
+                      </div>
+                    </td>
                     <td className="py-2.5 pr-4 font-semibold">{p.amount_thb} ฿</td>
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-400">{p.slip_trans_ref || "-"}</td>
                     <td className="py-2.5">

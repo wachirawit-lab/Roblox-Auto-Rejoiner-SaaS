@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { AlertCircle, CheckCircle2, Gift, QrCode, RefreshCw, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Gift, KeyRound, PlusCircle, QrCode, RefreshCw, Upload } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { generatePromptPayPayload } from "../lib/promptpay";
 import type { RouteName } from "../components/Navbar";
@@ -13,8 +13,20 @@ interface Plan {
   price_thb: number;
 }
 
+interface UserLicense {
+  id: string;
+  license_key: string;
+  hwid: string | null;
+  expires_at: string;
+  status: string;
+  is_trial?: boolean;
+}
+
 interface PendingOrder {
   payment_id: string;
+  mode?: "new" | "renew";
+  license_id?: string | null;
+  target_license_key?: string | null;
   amount_thb: number;
   plan_name: string;
   duration_days: number;
@@ -24,15 +36,20 @@ interface PendingOrder {
 
 interface PaymentHistoryItem {
   id: string;
+  license_id?: string | null;
   amount_thb: number;
   status: string;
   reject_reason: string | null;
   created_at: string;
   plans?: { name: string; duration_days: number };
+  licenses?: { license_key: string } | null;
 }
 
 export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [licenses, setLicenses] = useState<UserLicense[]>([]);
+  const [purchaseMode, setPurchaseMode] = useState<"renew" | "new">("new");
+  const [selectedLicenseId, setSelectedLicenseId] = useState<string>("");
   const [unpaidOrders, setUnpaidOrders] = useState<PaymentHistoryItem[]>([]);
   const [promptpayCfg, setPromptpayCfg] = useState<{ promptpay_id: string; receiver_name: string }>({
     promptpay_id: "",
@@ -52,8 +69,12 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
     p: PaymentHistoryItem,
     pp: { promptpay_id: string; receiver_name: string }
   ) {
+    const isRenew = Boolean(p.license_id);
     const nextOrder: PendingOrder = {
       payment_id: p.id,
+      mode: isRenew ? "renew" : "new",
+      license_id: p.license_id || null,
+      target_license_key: p.licenses?.license_key || null,
       amount_thb: p.amount_thb,
       plan_name: p.plans?.name || `แพ็กเกจ ${p.amount_thb} บาท`,
       duration_days: p.plans?.duration_days || 0,
@@ -61,6 +82,12 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
       receiver_name: pp.receiver_name,
     };
     setOrder(nextOrder);
+    if (isRenew && p.license_id) {
+      setPurchaseMode("renew");
+      setSelectedLicenseId(p.license_id);
+    } else {
+      setPurchaseMode("new");
+    }
     setSuccess(null);
     setSlipFile(null);
     setError(p.reject_reason ? `ตรวจสลิปครั้งก่อนไม่สำเร็จ: ${p.reject_reason} — กรุณาส่งสลิปใหม่` : "");
@@ -76,25 +103,60 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
     try {
       const res = await apiFetch<{
         plans: Plan[];
+        license?: UserLicense | null;
+        licenses?: UserLicense[];
         trial_eligible: boolean;
         payments?: PaymentHistoryItem[];
         promptpay?: { promptpay_id: string; receiver_name: string };
       }>("/api/license/me");
       setPlans(res.plans || []);
+      const userLicenses = res.licenses?.length ? res.licenses : res.license ? [res.license] : [];
+      setLicenses(userLicenses);
       setTrialEligible(Boolean(res.trial_eligible));
       const pp = res.promptpay || { promptpay_id: "", receiver_name: "" };
       setPromptpayCfg(pp);
       const unpaid = (res.payments || []).filter((p) => p.status !== "paid");
       setUnpaidOrders(unpaid);
 
+      const renewable = userLicenses.filter((l) => l.status !== "suspended");
+
       if (!keepCurrentOrder) {
-        const targetPaymentId = new URLSearchParams(window.location.search).get("payment_id");
+        const params = new URLSearchParams(window.location.search);
+        const targetPaymentId = params.get("payment_id");
+        const renewLicenseId = params.get("renew_license_id");
+        const urlMode = params.get("mode");
+
+        if (renewLicenseId) {
+          const matchedLic = renewable.find((l) => l.id === renewLicenseId);
+          if (matchedLic) {
+            setPurchaseMode("renew");
+            setSelectedLicenseId(matchedLic.id);
+          } else if (renewable.length > 0) {
+            setPurchaseMode("renew");
+            setSelectedLicenseId(renewable[0].id);
+          } else {
+            setPurchaseMode("new");
+            setSelectedLicenseId("");
+          }
+        } else if (urlMode === "new" || renewable.length === 0) {
+          setPurchaseMode("new");
+          setSelectedLicenseId(renewable[0]?.id || "");
+        } else {
+          setPurchaseMode("renew");
+          setSelectedLicenseId(renewable[0].id);
+        }
+
         if (targetPaymentId) {
           const matched = unpaid.find((p) => p.id === targetPaymentId);
           if (matched) {
             await openOrderForResubmit(matched, pp);
           }
         }
+      } else {
+        setSelectedLicenseId((prev) => {
+          if (prev && renewable.some((l) => l.id === prev)) return prev;
+          return renewable[0]?.id || "";
+        });
       }
     } catch (e) {
       setError((e as Error).message);
@@ -124,7 +186,38 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
     }
   }
 
+  function handleSwitchMode(nextMode: "renew" | "new") {
+    setPurchaseMode(nextMode);
+    if (nextMode === "renew" && !selectedLicenseId) {
+      const firstValid = licenses.find((l) => l.status !== "suspended");
+      if (firstValid) setSelectedLicenseId(firstValid.id);
+    }
+    if (order) {
+      setOrder(null);
+      setQrDataUrl("");
+      setSlipFile(null);
+      setError("");
+      window.history.replaceState({}, "", "/topup");
+    }
+  }
+
+  function handleSelectLicense(licenseId: string) {
+    setPurchaseMode("renew");
+    setSelectedLicenseId(licenseId);
+    if (order) {
+      setOrder(null);
+      setQrDataUrl("");
+      setSlipFile(null);
+      setError("");
+      window.history.replaceState({}, "", "/topup");
+    }
+  }
+
   async function selectPlan(planId: string) {
+    if (purchaseMode === "renew" && !selectedLicenseId) {
+      setError("กรุณาเลือก License Key ที่ต้องการต่ออายุก่อนเลือกแพ็กเกจ");
+      return;
+    }
     setLoading(true);
     setError("");
     setSuccess(null);
@@ -132,7 +225,11 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
     try {
       const created = await apiFetch<PendingOrder>("/api/payment/create", {
         method: "POST",
-        body: JSON.stringify({ plan_id: planId }),
+        body: JSON.stringify({
+          plan_id: planId,
+          mode: purchaseMode,
+          license_id: purchaseMode === "renew" ? selectedLicenseId : null,
+        }),
       });
       setOrder(created);
       const payload = generatePromptPayPayload(created.promptpay_id, created.amount_thb);
@@ -221,6 +318,17 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
                 <div>
                   <span className="font-semibold text-white">{item.plans?.name || `แพ็กเกจ ${item.amount_thb} บาท`}</span>{" "}
                   <span className="text-emerald-300 font-bold">({item.amount_thb} ฿)</span>
+                  <span
+                    className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                      item.license_id
+                        ? "bg-blue-500/20 text-blue-300"
+                        : "bg-emerald-500/20 text-emerald-300"
+                    }`}
+                  >
+                    {item.license_id
+                      ? `ต่ออายุ: ${item.licenses?.license_key || "คีย์เดิม"}`
+                      : "ซื้อ License ใหม่"}
+                  </span>
                   <span className="ml-2 text-slate-400">
                     {new Date(item.created_at).toLocaleString("th-TH")}
                   </span>
@@ -264,6 +372,111 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
           >
             ไปที่แดชบอร์ดเพื่อคัดลอก Key & ดาวน์โหลด
           </button>
+        </div>
+      )}
+
+      {/* Purchase Target Selector (shown when user already has >= 1 license) */}
+      {licenses.length > 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-[#151922] p-5 space-y-4">
+          <div>
+            <h2 className="text-sm font-bold text-white">1. เลือกรูปแบบการสั่งซื้อ</h2>
+            <p className="text-xs text-slate-400">
+              คุณมี License อยู่แล้ว {licenses.length} คีย์ — เลือกได้ว่าต้องการต่ออายุคีย์เดิมที่มีอยู่ หรือซื้อ Key ใหม่สำหรับอีกเครื่อง
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={!licenses.some((l) => l.status !== "suspended")}
+              onClick={() => handleSwitchMode("renew")}
+              className={`rounded-xl border p-4 text-left transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                purchaseMode === "renew"
+                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/40"
+                  : "border-slate-800 bg-[#0e1118] hover:border-slate-700"
+              }`}
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <KeyRound className="h-4 w-4 text-blue-400" />
+                ต่ออายุ License เดิมที่มีอยู่
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                บวกวันใช้งานเพิ่มเข้าใน Key เดิม (ใช้ Key เดิมต่อในโปรแกรมได้เลย)
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSwitchMode("new")}
+              className={`rounded-xl border p-4 text-left transition cursor-pointer ${
+                purchaseMode === "new"
+                  ? "border-emerald-500 bg-emerald-950/35 ring-1 ring-emerald-500/40"
+                  : "border-slate-800 bg-[#0e1118] hover:border-slate-700"
+              }`}
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <PlusCircle className="h-4 w-4 text-emerald-400" />
+                ซื้อ License Key ใหม่
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                สร้าง Key ชุดใหม่แยกต่างหาก (1 คีย์ / 1 เครื่อง เหมาะสำหรับเพิ่มเครื่องใหม่)
+              </p>
+            </button>
+          </div>
+
+          {purchaseMode === "renew" && (
+            <div className="space-y-2 pt-1">
+              <div className="text-xs font-semibold text-slate-300">
+                เลือก License Key ที่ต้องการต่ออายุ:
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {licenses.map((lic) => {
+                  const expMs = new Date(lic.expires_at).getTime();
+                  const isSuspended = lic.status === "suspended";
+                  const isActive = lic.status === "active" && expMs > Date.now();
+                  const daysLeft = isActive ? Math.max(0, Math.ceil((expMs - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+                  const isSelected = selectedLicenseId === lic.id;
+
+                  return (
+                    <button
+                      key={lic.id}
+                      type="button"
+                      disabled={isSuspended}
+                      onClick={() => handleSelectLicense(lic.id)}
+                      className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        isSelected
+                          ? "border-cyan-400 bg-cyan-950/30 ring-1 ring-cyan-400/40"
+                          : "border-slate-800 bg-[#0e1118] hover:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <code className="text-xs font-bold tracking-wider text-cyan-300">
+                          {lic.license_key}
+                        </code>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            isSuspended
+                              ? "bg-red-500/20 text-red-300"
+                              : isActive
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-amber-500/15 text-amber-300"
+                          }`}
+                        >
+                          {isSuspended ? "ถูกระงับ" : isActive ? `เหลือ ${daysLeft} วัน` : "หมดอายุแล้ว"}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span>
+                          {lic.hwid ? `เครื่อง: ${lic.hwid.slice(0, 8)}...` : "ยังไม่ผูกเครื่อง"}
+                        </span>
+                        <span>หมดอายุ: {new Date(lic.expires_at).toLocaleDateString("th-TH")}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -367,6 +580,27 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
               <p className="mt-1 text-xs text-slate-400">
                 แพ็กเกจ: <strong className="text-slate-200">{order.plan_name}</strong> (+{order.duration_days} วัน)
               </p>
+              <div className="mt-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                    order.license_id
+                      ? "bg-blue-500/15 text-blue-300 ring-1 ring-blue-500/30"
+                      : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                  }`}
+                >
+                  {order.license_id ? (
+                    <>
+                      <KeyRound className="h-3.5 w-3.5" />
+                      ต่ออายุคีย์เดิม: {order.target_license_key || licenses.find((l) => l.id === order.license_id)?.license_key || order.license_id}
+                    </>
+                  ) : (
+                    <>
+                      <PlusCircle className="h-3.5 w-3.5" />
+                      ซื้อ License Key ใหม่ (สร้างคีย์ชุดใหม่)
+                    </>
+                  )}
+                </span>
+              </div>
 
               <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-700 bg-[#0e1118] p-6 text-center transition hover:border-blue-500">
                 <Upload className="h-7 w-7 text-blue-400" />

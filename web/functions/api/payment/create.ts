@@ -20,10 +20,36 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return errorResponse("ระบบยังไม่ได้ตั้งค่า PP_ID (เบอร์พร้อมเพย์) บน Cloudflare Environment", 500);
     }
 
-    const body = (await request.json()) as { plan_id?: string };
+    const body = (await request.json()) as {
+      plan_id?: string;
+      mode?: "new" | "renew";
+      license_id?: string | null;
+    };
     const planId = (body.plan_id || "").trim();
     if (!planId) {
       return errorResponse("กรุณาเลือกแพ็กเกจที่ต้องการสั่งซื้อ", 400);
+    }
+
+    const requestedMode: "new" | "renew" =
+      body.mode === "renew" || (body.mode !== "new" && Boolean(body.license_id)) ? "renew" : "new";
+    const requestedLicenseId = (body.license_id || "").trim();
+
+    let targetLicense: { id: string; license_key: string; expires_at: string; status: string } | null = null;
+    if (requestedMode === "renew") {
+      if (!requestedLicenseId) {
+        return errorResponse("กรุณาเลือก License Key ที่ต้องการต่ออายุ", 400);
+      }
+      const licRows = await db.select<{ id: string; license_key: string; expires_at: string; status: string }>(
+        "licenses",
+        `id=eq.${encodeURIComponent(requestedLicenseId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,license_key,expires_at,status&limit=1`
+      );
+      if (!licRows.length) {
+        return errorResponse("ไม่พบ License Key ที่ต้องการต่ออายุ", 404);
+      }
+      if (licRows[0].status === "suspended") {
+        return errorResponse("License Key นี้ถูกระงับการใช้งาน ไม่สามารถต่ออายุได้", 400);
+      }
+      targetLicense = licRows[0];
     }
 
     const plans = await db.select<PlanRow>(
@@ -40,6 +66,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       {
         user_id: user.id,
         plan_id: plan.id,
+        license_id: targetLicense ? targetLicense.id : null,
         amount_thb: plan.price_thb,
         status: "pending",
       }
@@ -49,6 +76,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({
       ok: true,
       payment_id: payment.id,
+      mode: targetLicense ? "renew" : "new",
+      license_id: targetLicense?.id || null,
+      target_license_key: targetLicense?.license_key || null,
+      target_expires_at: targetLicense?.expires_at || null,
       amount_thb: plan.price_thb,
       plan_name: plan.name,
       duration_days: plan.duration_days,

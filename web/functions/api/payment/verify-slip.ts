@@ -1,11 +1,12 @@
 import { requireAuth } from "../_shared/auth";
-import { generateLicenseKey } from "../_shared/crypto";
+import { grantOrExtendLicense } from "../_shared/licenseGrant";
 import { errorResponse, getCfg, jsonResponse, type Env } from "../_shared/types";
 
 interface PaymentWithPlan {
   id: string;
   user_id: string;
   plan_id: string;
+  license_id: string | null;
   amount_thb: number;
   status: string;
   plans: {
@@ -13,13 +14,6 @@ interface PaymentWithPlan {
     duration_days: number;
     price_thb: number;
   };
-}
-
-interface LicenseRow {
-  id: string;
-  license_key: string;
-  expires_at: string;
-  status: string;
 }
 
 interface SlipOkResponse {
@@ -89,7 +83,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     // 1. Load user's pending payment
     const payments = await db.select<PaymentWithPlan>(
       "payments",
-      `id=eq.${encodeURIComponent(paymentId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,user_id,plan_id,amount_thb,status,plans(name,duration_days,price_thb)`
+      `id=eq.${encodeURIComponent(paymentId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,user_id,plan_id,license_id,amount_thb,status,plans(name,duration_days,price_thb)`
     );
     if (!payments.length) {
       return errorResponse("ไม่พบรายการชำระเงินนี้", 404);
@@ -168,40 +162,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return errorResponse("สลิปนี้ถูกใช้งานไปแล้ว ไม่สามารถใช้ซ้ำได้", 409);
     }
 
-    // 6. Create or extend user's License Key
-    const existingLicenses = await db.select<LicenseRow>(
-      "licenses",
-      `user_id=eq.${encodeURIComponent(user.id)}&select=id,license_key,expires_at,status&order=expires_at.desc&limit=1`
+    // 6. Create new License Key OR extend the selected existing License Key
+    const { license: activeLicense, action } = await grantOrExtendLicense(
+      db,
+      user.id,
+      payment.plans.duration_days,
+      payment.license_id
     );
-
-    const addMs = payment.plans.duration_days * 24 * 60 * 60 * 1000;
-    let activeLicense: LicenseRow;
-
-    if (existingLicenses.length) {
-      const lic = existingLicenses[0];
-      const baseTime = Math.max(Date.now(), new Date(lic.expires_at).getTime());
-      const newExpiry = new Date(baseTime + addMs).toISOString();
-      const updated = await db.update<LicenseRow>(
-        "licenses",
-        `id=eq.${encodeURIComponent(lic.id)}`,
-        {
-          expires_at: newExpiry,
-          status: "active",
-          is_trial: false,
-        }
-      );
-      activeLicense = updated[0];
-    } else {
-      const newExpiry = new Date(Date.now() + addMs).toISOString();
-      const created = await db.insert<LicenseRow>("licenses", {
-        user_id: user.id,
-        license_key: generateLicenseKey("RAMX"),
-        expires_at: newExpiry,
-        status: "active",
-        is_trial: false,
-      });
-      activeLicense = created[0];
-    }
 
     // 7. Mark payment as paid (UNIQUE constraint on slip_trans_ref enforces atomicity)
     await db.update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
@@ -214,9 +181,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       verified_at: new Date().toISOString(),
     });
 
+    const msg =
+      action === "renew"
+        ? `ต่ออายุ License เดิมสำเร็จ +${payment.plans.duration_days} วัน!`
+        : `ซื้อ License Key ใหม่สำเร็จ +${payment.plans.duration_days} วัน!`;
+
     return jsonResponse({
       ok: true,
-      message: `เติมวันใช้งานสำเร็จ +${payment.plans.duration_days} วัน!`,
+      action_type: action,
+      message: msg,
       license_key: activeLicense.license_key,
       expires_at: activeLicense.expires_at,
       trans_ref: transRef,

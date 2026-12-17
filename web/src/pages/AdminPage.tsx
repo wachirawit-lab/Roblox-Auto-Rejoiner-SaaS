@@ -362,7 +362,7 @@ export function AdminPage() {
               <tr>
                 <th className="py-2 pr-3">เวลา</th>
                 <th className="py-2 pr-3">สมาชิก</th>
-                <th className="py-2 pr-3">แพ็กเกจ</th>
+                <th className="py-2 pr-3">แพ็กเกจ / เป้าหมาย</th>
                 <th className="py-2 pr-3">ยอด</th>
                 <th className="py-2 pr-3">TransRef</th>
                 <th className="py-2 pr-3">สถานะ</th>
@@ -374,7 +374,14 @@ export function AdminPage() {
                 <tr key={p.id}>
                   <td className="py-2.5 pr-3">{new Date(p.created_at).toLocaleString("th-TH")}</td>
                   <td className="py-2.5 pr-3">{p.profiles?.email || "-"}</td>
-                  <td className="py-2.5 pr-3">{p.plans?.name || "-"}</td>
+                  <td className="py-2.5 pr-3">
+                    <div>{p.plans?.name || "-"}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {p.license_id
+                        ? `คีย์: ${p.licenses?.license_key || p.license_id}`
+                        : "ซื้อคีย์ใหม่"}
+                    </div>
+                  </td>
                   <td className="py-2.5 pr-3 font-bold">{p.amount_thb} ฿</td>
                   <td className="py-2.5 pr-3 font-mono text-slate-400">{p.slip_trans_ref || "-"}</td>
                   <td className="py-2.5 pr-3">{p.status}</td>
