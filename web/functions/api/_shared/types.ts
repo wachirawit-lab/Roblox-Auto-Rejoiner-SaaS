@@ -97,11 +97,14 @@ export function getCfg(env: Env) {
     promptpayMatch: (env.PP_MATCH || env.PROMPTPAY_MATCH_DIGITS || "").trim(),
     hmacSecret: (env.HMAC_SECRET || env.LICENSE_HMAC_SECRET || "").trim(),
     hwidDays: Math.max(0, Number(env.HWID_DAYS || env.HWID_RESET_COOLDOWN_DAYS || "7")),
-    resendApiKey: (env.RESEND_API_KEY || "").trim(),
-    brevoApiKey: (env.BREVO_API_KEY || "").trim(),
-    emailFrom: (env.EMAIL_FROM || "").trim(),
-    emailWebhookUrl: (env.EMAIL_WEBHOOK_URL || env.GAS_EMAIL_URL || "").trim(),
-    emailWebhookSecret: (env.EMAIL_WEBHOOK_SECRET || "").trim(),
+    resendApiKey: (env.RESEND_API_KEY || "").trim().replace(/^["']+|["']+$/g, "").trim(),
+    brevoApiKey: (env.BREVO_API_KEY || "").trim().replace(/^["']+|["']+$/g, "").trim(),
+    emailFrom: (env.EMAIL_FROM || "").trim().replace(/^["']+|["']+$/g, "").trim(),
+    emailWebhookUrl: (env.EMAIL_WEBHOOK_URL || env.GAS_EMAIL_URL || "")
+      .trim()
+      .replace(/^["']+|["']+$/g, "")
+      .trim(),
+    emailWebhookSecret: (env.EMAIL_WEBHOOK_SECRET || "").trim().replace(/^["']+|["']+$/g, "").trim(),
   };
 }
 

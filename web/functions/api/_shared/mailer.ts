@@ -22,7 +22,18 @@ export async function sendSiteEmail(env: Env, payload: EmailPayload): Promise<vo
   const cfg = getCfg(env);
 
   if (cfg.emailWebhookUrl) {
-    const res = await fetch(cfg.emailWebhookUrl, {
+    const webhookUrl = cfg.emailWebhookUrl.replace(
+      /^(https:\/\/script\.google\.com)\/macros\/u\/\d+\/s\//,
+      "$1/macros/s/"
+    );
+    const isGoogleScript = webhookUrl.includes("script.google.com");
+    if (isGoogleScript && !/\/macros\/(?:a\/[^/]+\/)?s\/[^/]+\/exec(\?|$)/.test(webhookUrl)) {
+      throw new Error(
+        "EMAIL_WEBHOOK_URL ของ Google Apps Script ไม่ถูกต้อง ต้องเป็นลิงก์ Web App ที่ลงท้ายด้วย /exec (ไม่ใช่หน้า /edit หรือ /dev)"
+      );
+    }
+
+    const res = await fetch(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -33,9 +44,18 @@ export async function sendSiteEmail(env: Env, payload: EmailPayload): Promise<vo
         text: payload.text,
       }),
     });
+    const resText = await res.text().catch(() => "");
     if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`ส่งอีเมลผ่าน Webhook ไม่สำเร็จ (${res.status}): ${txt}`);
+      if (isGoogleScript && res.status === 401) {
+        throw new Error(
+          "Google Apps Script ปฏิเสธการเข้าถึง (401): กรุณาตั้งค่า Deploy → Manage deployments → Who has access (ผู้ที่มีสิทธิ์เข้าถึง) เป็น 'Anyone (ทุกคน)' และ Execute as เป็น 'Me (ตัวฉัน)'"
+        );
+      }
+      const cleanSnippet = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+      throw new Error(`ส่งอีเมลผ่าน Webhook ไม่สำเร็จ (${res.status}): ${cleanSnippet}`);
+    }
+    if (isGoogleScript && resText.trim() === "Unauthorized") {
+      throw new Error("EMAIL_WEBHOOK_SECRET ใน Cloudflare ไม่ตรงกับรหัสลับใน Google Apps Script");
     }
     return;
   }
