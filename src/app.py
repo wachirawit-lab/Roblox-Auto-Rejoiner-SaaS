@@ -5257,7 +5257,7 @@ class RobloxRejoinerApp:
     def minimize_windows_now(self) -> None:
         def _worker() -> None:
             # Never minimize a Roblox window that is currently awaiting human Security verification
-            skip = set(self._security_popups.keys())
+            skip = self._get_security_protected_pids()
             count = self.monitor.minimize_all_roblox_windows(exclude_pids=skip)
             if count > 0:
                 self.log(f"🗕 พับหน้าต่าง Roblox ลง Taskbar แล้ว {count} จอ (ช่วยลดโหลดการ์ดจอและ VRAM)", "success")
@@ -7102,13 +7102,13 @@ class RobloxRejoinerApp:
                 )
 
         if cfg.auto_minimize_windows and not self.stop_event.is_set():
-            skip = set(self._security_popups.keys())
+            skip = self._get_security_protected_pids()
             min_cnt = self.monitor.minimize_all_roblox_windows(exclude_pids=skip)
             if min_cnt > 0:
                 self.log(f"🗕 พับจอ Roblox ลง Taskbar อัตโนมัติแล้ว {min_cnt} จอ", "info")
 
         if cfg.stealth_hide_windows and not self.stop_event.is_set():
-            skip = set(self._security_popups.keys())
+            skip = self._get_security_protected_pids()
             hid = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
             if hid > 0:
                 self.log(f"🫥 ซ่อนจอ Roblox แบบไม่เห็นแล้ว {hid} จอ (ยังรันอยู่เบื้องหลัง)", "info")
@@ -7650,18 +7650,33 @@ class RobloxRejoinerApp:
         finally:
             self._set_controls_running(False)
 
+    def _get_security_protected_pids(self) -> Set[int]:
+        """Return PIDs currently awaiting Human Verification so they are never hidden/minimized."""
+        pids: Set[int] = set(self._security_popups.keys())
+        try:
+            for st in list(self.tracked_states.values()):
+                if st.pid and (st.awaiting_verification or st.status == "verify"):
+                    pids.add(int(st.pid))
+        except Exception:
+            pass
+        return pids
+
     def hide_windows_now(self) -> None:
         def _worker() -> None:
-            skip = set(self._security_popups.keys())
+            skip = self._get_security_protected_pids()
             n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
             self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ", "info")
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def show_windows_now(self) -> None:
+        if self.var_stealth_hide.get():
+            self.var_stealth_hide.set(False)
+            self._save_current_config()
+
         def _worker() -> None:
             n = self.monitor.uncloak_all_roblox_windows()
-            self.log(f"👁 แสดงจอ Roblox กลับมาแล้ว {n} จอ", "info")
+            self.log(f"👁 แสดงจอ Roblox กลับมาแล้ว {n} จอ (ปิดโหมดซ่อนจออัตโนมัติแล้ว)", "info")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -7671,7 +7686,7 @@ class RobloxRejoinerApp:
             if self.var_stealth_hide.get():
                 def _w() -> None:
                     try:
-                        skip = set(self._security_popups.keys())
+                        skip = self._get_security_protected_pids()
                         self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
                     except Exception:
                         pass
@@ -7683,7 +7698,7 @@ class RobloxRejoinerApp:
     def _on_stealth_toggle(self) -> None:
         def _worker() -> None:
             if self.var_stealth_hide.get():
-                skip = set(self._security_popups.keys())
+                skip = self._get_security_protected_pids()
                 n = self.monitor.cloak_all_roblox_windows(exclude_pids=skip)
                 self.log(f"🫥 ซ่อนจอ Roblox แล้ว {n} จอ", "info")
             else:

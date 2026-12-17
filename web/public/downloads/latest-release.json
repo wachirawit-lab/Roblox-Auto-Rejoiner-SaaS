@@ -1,8 +1,8 @@
 {
-  "version": "1.2.3",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.3.exe",
-  "sha256": "4e94e8828023358c65e708ffa50885f19d8e1a17e0821e3aca3c38421af4b76e",
-  "changelog": "1) เพิ่มปุ่ม ซ่อนจอทันที / แสดงจอกลับ 2) ซ่อนจอ Roblox ที่ค้างหลังยืนยัน Human Verification อัตโนมัติ (กวาดทุก 6 วินาทีเมื่อเปิดโหมดซ่อนจอ)",
+  "version": "1.2.4",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.4.exe",
+  "sha256": "a8a8be1e96291859f24b801d6d01383cf0c974952c5ceabdfce2c00c02717eba",
+  "changelog": "1) ย้ายหน้าต่าง Human Verification มากลางจออัตโนมัติ (ขนาดไม่น้อยกว่า 800x600) และไม่ถูกซ่อนระหว่างกดยืนยัน 2) แก้ปัญหาหน้าต่างยืนยันเป็นสีดำ โดยเปลี่ยนวิธีซ่อนจอเป็น Off-screen + WS_EX_TOOLWINDOW และสั่ง RedrawWindow ทุกครั้ง 3) กด 👁 แสดงจอกลับ แล้วจะปลดโหมดซ่อนจออัตโนมัติไม่ให้ซ่อนกลับลงไปเองอีก",
   "is_mandatory": false,
-  "published_at": "2026-12-17T11:36:22Z"
+  "published_at": "2026-12-17T12:40:57Z"
 }

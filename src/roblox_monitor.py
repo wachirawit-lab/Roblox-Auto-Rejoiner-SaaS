@@ -361,7 +361,7 @@ class RobloxMonitor:
 
     def __init__(self) -> None:
         self._tray_cache: Dict[int, bool] = {}
-        self._cloaked_windows: Dict[int, int] = {}
+        self._cloaked_windows: Dict[int, Tuple[int, int, int, int, int]] = {}
         self._log_cache: Dict[int, Path] = {}
         self._crash_handler_cache: Dict[int, int] = {}
         self._pid_userid_cache: Dict[int, str] = {}
@@ -615,47 +615,114 @@ class RobloxMonitor:
         return trimmed
 
     def _cloak_hwnd(self, hwnd: int) -> bool:
-        """Make a window fully transparent, click-through and hidden from Taskbar/Alt-Tab (still running)."""
+        """Move window off-screen and mark as TOOLWINDOW (hides from screen, Taskbar, Alt-Tab) without WS_EX_LAYERED so DirectX/WebView2 never turns black."""
         user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
         user32.GetWindowLongW.restype = ctypes.c_long
         user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
         user32.SetWindowLongW.restype = ctypes.c_long
-        user32.SetLayeredWindowAttributes.argtypes = [
-            wintypes.HWND, wintypes.DWORD, ctypes.c_ubyte, wintypes.DWORD
-        ]
-        user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+
         cur = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK)) & 0xFFFFFFFF
+        rc = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return False
+
+        # Already off-screen & toolwindow
+        if rc.left <= -16000 and (cur & WS_EX_TOOLWINDOW_CLOAK) and not (cur & WS_EX_APPWINDOW_CLOAK):
+            if hwnd not in self._cloaked_windows:
+                self._cloaked_windows[hwnd] = (cur & ~WS_EX_TOOLWINDOW_CLOAK, 80, 80, 800, 600)
+            return False
+
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+            user32.GetWindowRect(hwnd, ctypes.byref(rc))
+
+        ox = rc.left if rc.left > -16000 else 80
+        oy = rc.top if rc.top > -16000 else 80
+        ow = max(320, rc.right - rc.left)
+        oh = max(240, rc.bottom - rc.top)
+
         if hwnd not in self._cloaked_windows:
-            self._cloaked_windows[hwnd] = cur
-        elif (cur & WS_EX_LAYERED_CLOAK) and (cur & WS_EX_TRANSPARENT_CLOAK):
-            return False  # already cloaked
-        new_ex = (cur & ~WS_EX_APPWINDOW_CLOAK) | WS_EX_LAYERED_CLOAK | WS_EX_TOOLWINDOW_CLOAK | WS_EX_TRANSPARENT_CLOAK
-        user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, ctypes.c_long(new_ex - (1 << 32) if new_ex >= (1 << 31) else new_ex).value)
-        user32.SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA_CLOAK)
+            self._cloaked_windows[hwnd] = (cur, ox, oy, ow, oh)
+
+        new_ex = (cur & ~(WS_EX_APPWINDOW_CLOAK | WS_EX_LAYERED_CLOAK | WS_EX_TRANSPARENT_CLOAK)) | WS_EX_TOOLWINDOW_CLOAK
+        signed_ex = new_ex - (1 << 32) if new_ex >= (1 << 31) else new_ex
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, ctypes.c_long(signed_ex).value)
         user32.SetWindowPos(
-            hwnd, None, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x0020,  # FRAMECHANGED
+            hwnd,
+            None,
+            -32000,
+            -32000,
+            ow,
+            oh,
+            SWP_NOZORDER | SWP_NOACTIVATE | 0x0020,  # FRAMECHANGED
         )
         return True
 
+    def _force_redraw_hwnd(self, hwnd: int) -> None:
+        try:
+            user32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+            user32.RedrawWindow.restype = wintypes.BOOL
+            # RDW_INVALIDATE (0x1) | RDW_ERASE (0x4) | RDW_ALLCHILDREN (0x80) | RDW_UPDATENOW (0x100)
+            user32.RedrawWindow(hwnd, None, None, 0x0185)
+        except Exception:
+            pass
+
     def _uncloak_hwnd(self, hwnd: int) -> bool:
         saved = self._cloaked_windows.pop(hwnd, None)
-        if saved is None:
-            return False
         try:
-            user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA_CLOAK)
-            val = saved - (1 << 32) if saved >= (1 << 31) else saved
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, val)
+            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetWindowLongW.restype = ctypes.c_long
+            user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+            user32.SetWindowLongW.restype = ctypes.c_long
+            cur = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK)) & 0xFFFFFFFF
+            rc = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rc))
+            is_offscreen = rc.left <= -16000 or rc.top <= -16000
+            has_cloak_flags = bool(cur & (WS_EX_LAYERED_CLOAK | WS_EX_TOOLWINDOW_CLOAK | WS_EX_TRANSPARENT_CLOAK))
+
+            if saved is None and not is_offscreen and not has_cloak_flags:
+                return False
+
+            if saved is not None:
+                saved_ex, ox, oy, ow, oh = saved
+                target_ex = saved_ex & ~(WS_EX_LAYERED_CLOAK | WS_EX_TOOLWINDOW_CLOAK | WS_EX_TRANSPARENT_CLOAK)
+            else:
+                target_ex = (cur & ~(WS_EX_LAYERED_CLOAK | WS_EX_TOOLWINDOW_CLOAK | WS_EX_TRANSPARENT_CLOAK)) | WS_EX_APPWINDOW_CLOAK
+                ox, oy, ow, oh = 100, 100, max(800, rc.right - rc.left), max(600, rc.bottom - rc.top)
+
+            if cur & WS_EX_LAYERED_CLOAK:
+                user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA_CLOAK)
+            signed_ex = target_ex - (1 << 32) if target_ex >= (1 << 31) else target_ex
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE_CLOAK, ctypes.c_long(signed_ex).value)
+
+            if is_offscreen or ox <= -16000 or oy <= -16000:
+                wa = wintypes.RECT()
+                if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(wa), 0):
+                    wa_w = max(400, wa.right - wa.left)
+                    wa_h = max(300, wa.bottom - wa.top)
+                    ow = min(wa_w, max(ow, 800))
+                    oh = min(wa_h, max(oh, 600))
+                    ox = wa.left + (wa_w - ow) // 2
+                    oy = wa.top + (wa_h - oh) // 2
+                else:
+                    ox, oy = 100, 100
+
             user32.SetWindowPos(
-                hwnd, None, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | 0x0020 | SWP_SHOWWINDOW,
+                hwnd,
+                None,
+                ox,
+                oy,
+                ow,
+                oh,
+                SWP_NOZORDER | SWP_NOACTIVATE | 0x0020 | SWP_SHOWWINDOW,
             )
+            self._force_redraw_hwnd(hwnd)
         except Exception:
             return False
         return True
 
     def cloak_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
-        """Hide all Roblox game windows invisibly (not on screen/Taskbar) while they keep running."""
+        """Hide all Roblox game windows off-screen & out of Taskbar/Alt-Tab while they keep running."""
         exclude = exclude_pids or set()
         procs = self.list_game_processes(refresh_metadata=True, include_tray=False)
         count = 0
@@ -671,9 +738,15 @@ class RobloxMonitor:
 
     def uncloak_all_roblox_windows(self) -> int:
         count = 0
+        seen: Set[int] = set()
         for hwnd in list(self._cloaked_windows.keys()):
+            seen.add(hwnd)
             if self._uncloak_hwnd(hwnd):
                 count += 1
+        for proc in self.list_game_processes(refresh_metadata=True, include_tray=False):
+            if proc.hwnd and proc.hwnd not in seen:
+                if self._uncloak_hwnd(proc.hwnd):
+                    count += 1
         return count
 
     def minimize_all_roblox_windows(self, exclude_pids: Optional[Set[int]] = None) -> int:
@@ -893,10 +966,29 @@ class RobloxMonitor:
                 attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
             if target_tid and target_tid != cur_tid:
                 attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
-            # Briefly toggle TOPMOST -> NOTOPMOST to reliably surface window on Windows 11
-            flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
-            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
-            user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+            # Center window in desktop work area (and ensure comfortable size for Security verification)
+            wa = wintypes.RECT()
+            rc = wintypes.RECT()
+            has_wa = bool(user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(wa), 0))
+            has_rc = bool(user32.GetWindowRect(hwnd, ctypes.byref(rc)))
+            if has_wa and has_rc:
+                wa_w = max(400, wa.right - wa.left)
+                wa_h = max(300, wa.bottom - wa.top)
+                cur_w = max(320, rc.right - rc.left)
+                cur_h = max(240, rc.bottom - rc.top)
+                nw = min(wa_w, max(cur_w, 800))
+                nh = min(wa_h, max(cur_h, 600))
+                cx = wa.left + (wa_w - nw) // 2
+                cy = wa.top + (wa_h - nh) // 2
+                user32.SetWindowPos(hwnd, HWND_TOPMOST, cx, cy, nw, nh, SWP_SHOWWINDOW)
+                user32.SetWindowPos(hwnd, HWND_NOTOPMOST, cx, cy, nw, nh, SWP_SHOWWINDOW)
+                self._force_redraw_hwnd(hwnd)
+            else:
+                # Briefly toggle TOPMOST -> NOTOPMOST to reliably surface window on Windows 11
+                flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+                user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+                user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+                self._force_redraw_hwnd(hwnd)
             user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
         finally:
