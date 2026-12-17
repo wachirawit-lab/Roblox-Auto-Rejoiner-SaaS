@@ -1236,7 +1236,7 @@ class AccountHubDialog:
         up_card.pack(fill="x", padx=6, pady=(0, 10))
         tk.Label(
             up_card,
-            text="⬆ อัปโหลดการตั้งค่าปัจจุบันขึ้น Cloud (เก็บประวัติย้อนหลังให้ 5 เวอร์ชัน)",
+            text="⬆ อัปโหลดการตั้งค่าปัจจุบันขึ้น Cloud (เก็บประวัติย้อนหลังให้ 3 เวอร์ชัน)",
             font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,

@@ -1,8 +1,8 @@
 {
-  "version": "1.4.5",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.5.exe",
-  "sha256": "5b4c4b96d8c429d14dde5edd3fb01b788318816f0596dbc9f773cbe9b9323d58",
-  "changelog": "ปรับข้อความระบบความปลอดภัยบนหน้าเว็บและในโปรแกรมให้อ่านเข้าใจง่ายขึ้น (เปลี่ยนคำว่า Zero-Knowledge เป็น เข้ารหัส E2EE / เข้ารหัสความปลอดภัยสูง)",
+  "version": "1.4.6",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.6.exe",
+  "sha256": "3e29cc560600ab61572c4de977d82f875ab4482cbc67cd37dcf7756aa330c89b",
+  "changelog": "ปรับระบบ Live Farm Monitor ให้ประหยัดโควต้า Supabase รองรับ 1,000+ เครื่อง (ส่งทันทีเมื่อสถานะเปลี่ยน + เช็กชีพจรทุก 15 นาทีแบบ Opt-in, เปลี่ยนหน้าเว็บเป็น Smart Polling + Delta Check ไม่ใช้ select(*) และหยุดดึงอัตโนมัติเมื่อพับแท็บ, ลดประวัติ Cloud Backup เหลือ 3 เวอร์ชัน/Slot)",
   "is_mandatory": false,
-  "published_at": "2026-12-17T19:28:22Z"
+  "published_at": "2026-12-17T19:59:04Z"
 }

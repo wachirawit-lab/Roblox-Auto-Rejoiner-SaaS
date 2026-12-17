@@ -178,6 +178,7 @@ class RobloxRejoinerApp:
         self._farm_push_busy: bool = False
         self._last_farm_push_at: float = 0.0
         self._last_farm_sig: str = ""
+        self._farm_heartbeat_jitter_sec: float = random.uniform(-30.0, 30.0)
         self._farm_table_missing: bool = False
         self._pid_start_wall_cache: Dict[int, float] = {}
 
@@ -1384,10 +1385,10 @@ class RobloxRejoinerApp:
             tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=(UI_FONT, 8, "bold"), padx=8, pady=2
         ).grid(row=1, column=2, pady=2)
 
-        self.var_live_monitor = tk.BooleanVar(value=True)
+        self.var_live_monitor = tk.BooleanVar(value=False)
         self._make_check(
             inner,
-            "📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard อัตโนมัติ (ไม่ใช้ Executor — ปลอดภัย 100%)",
+            "📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard (ส่งทันทีเมื่อสถานะเปลี่ยน / เช็กทุก 15 นาที)",
             self.var_live_monitor,
             command=self._on_live_monitor_toggle,
         ).pack(anchor="w", pady=(3, 0))
@@ -9344,8 +9345,33 @@ class RobloxRejoinerApp:
         if self.var_live_monitor.get():
             self._farm_table_missing = False
             self._last_farm_push_at = 0.0
-            self.log("📡 เปิดส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard แบบเรียลไทม์แล้ว", "info")
+            self._last_farm_sig = ""
+            self.log(
+                "📡 เปิดส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard แล้ว (อัปเดตทันทีเมื่อสถานะเปลี่ยน + เช็กชีพจรทุก 15 นาที)",
+                "info",
+            )
         else:
+            if (
+                self.account_client.is_logged_in
+                and self._last_farm_push_at > 0.0
+                and not self._farm_table_missing
+            ):
+                try:
+                    accounts_snap = [a.username for a in self.accounts]
+                    payload, _ = self._build_farm_telemetry_snapshot(
+                        accounts_snap,
+                        self.config.selected_game_name or "",
+                        self.var_ram_place_id.get().strip() or self.config.ram_place_id or "",
+                        run_mode_override="offline",
+                    )
+                    threading.Thread(
+                        target=lambda p=payload: self.account_client.push_farm_heartbeat(p),
+                        daemon=True,
+                    ).start()
+                except Exception:
+                    pass
+            self._last_farm_push_at = 0.0
+            self._last_farm_sig = ""
             self.log("📡 ปิดการส่งสถานะฟาร์มขึ้นหน้าเว็บแล้ว", "info")
 
     def _build_farm_telemetry_snapshot(
@@ -9405,11 +9431,11 @@ class RobloxRejoinerApp:
                     "username": u[:64],
                     "userid": uid[:32],
                     "status": status,
-                    "detail": detail,
+                    "detail": detail[:80],
                     "pid": pid,
                     "rejoin_count": rj,
                     "online_since_ts": online_since_ts,
-                    "mem_mb": mem_mb,
+                    "mem_mb": int(round(mem_mb)) if mem_mb else 0,
                 }
             )
             sig_parts.append(f"{u}:{status}:{pid or 0}:{rj}")
@@ -9439,8 +9465,9 @@ class RobloxRejoinerApp:
 
     def _schedule_live_telemetry(self) -> None:
         """
-        Event-driven + 60s heartbeat directly to Supabase RLS (0 Cloudflare Worker requests).
-        Pushes within 6s on status transitions, or once every 60s while steady.
+        Event-driven + 15-minute steady heartbeat directly to Supabase RLS (0 Cloudflare Worker requests).
+        Pushes within ~15s on status/PID/rejoin changes, or once every 15m (±30s jitter) while steady
+        so 1,000+ active PCs fit comfortably within Supabase Free Egress & compute quotas.
         """
         try:
             if (
@@ -9453,7 +9480,7 @@ class RobloxRejoinerApp:
                 game_name = self.config.selected_game_name or ""
                 place_id = self.var_ram_place_id.get().strip() or self.config.ram_place_id
                 now = time.monotonic()
-                if now - self._last_farm_push_at >= 6.0:
+                if self._last_farm_push_at == 0.0 or (now - self._last_farm_push_at) >= 15.0:
                     self._farm_push_busy = True
 
                     def _bg() -> None:
@@ -9463,12 +9490,14 @@ class RobloxRejoinerApp:
                             )
                             now_bg = time.monotonic()
                             changed = sig != self._last_farm_sig
-                            due_periodic = (now_bg - self._last_farm_push_at) >= 60.0
+                            steady_interval = 900.0 + self._farm_heartbeat_jitter_sec
+                            due_periodic = (now_bg - self._last_farm_push_at) >= steady_interval
                             if changed or due_periodic or self._last_farm_push_at == 0.0:
                                 ok, reason = self.account_client.push_farm_heartbeat(payload)
                                 if ok:
                                     self._last_farm_push_at = time.monotonic()
                                     self._last_farm_sig = sig
+                                    self._farm_heartbeat_jitter_sec = random.uniform(-30.0, 30.0)
                                 elif reason == "migration_required":
                                     self._farm_table_missing = True
                         except Exception:
@@ -9479,7 +9508,7 @@ class RobloxRejoinerApp:
                     threading.Thread(target=_bg, daemon=True).start()
         except Exception:
             pass
-        self.root.after(5000, self._schedule_live_telemetry)
+        self.root.after(10000, self._schedule_live_telemetry)
 
     def _on_close(self) -> None:
         try:

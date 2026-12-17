@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.4.6"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -166,7 +166,7 @@ class AppConfig:
     # SaaS License / Auto-Updater / Web Live Farm Monitor
     license_key: str = ""
     license_api_url: str = "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev"
-    live_monitor_enabled: bool = True
+    live_monitor_enabled: bool = False  # Opt-in: saves Supabase Free quota at 1,000+ users
 
     # Learned mapping of Roblox Username -> numeric UserID (prevents duplicate launches)
     username_userids: dict = field(default_factory=dict)

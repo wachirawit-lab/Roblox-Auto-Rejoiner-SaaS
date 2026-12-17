@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -32,7 +32,6 @@ interface FarmAccountRow {
 
 interface FarmNodeRow {
   id: string;
-  user_id: string;
   device_id: string;
   device_label: string;
   app_version: string;
@@ -52,11 +51,16 @@ interface FarmNodeRow {
   last_heartbeat_at: string;
 }
 
+const FARM_NODE_COLUMNS =
+  "id,device_id,device_label,app_version,run_mode,game_name,place_id,ram_used_gb,ram_total_gb,total_accounts,online_count,verify_count,disconnected_count,banned_count,total_rejoins,session_started_at,accounts,last_heartbeat_at";
+
 type Lang = "th" | "en";
 type StatusFilter = "all" | "online" | "verify" | "disconnected" | "banned";
 
 const PAGE_SIZE = 25;
-const STALE_NODE_MS = 95_000;
+const STALE_NODE_MS = 25 * 60_000; // 25 min (> 15m desktop steady heartbeat + jitter)
+const SMART_POLL_MS = 60_000; // Poll every 60s only while tab is visible & user is active
+const IDLE_PAUSE_MS = 5 * 60_000; // Auto-pause polling after 5 min of inactivity
 
 function formatDuration(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "-";
@@ -90,35 +94,118 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [realtimeLive, setRealtimeLive] = useState(false);
+  const [syncPaused, setSyncPaused] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastFetchAtRef = useRef<number>(0);
+  const isVisibleRef = useRef<boolean>(typeof document !== "undefined" ? !document.hidden : true);
+  const syncPausedRef = useRef<boolean>(false);
+  const nodesRef = useRef<FarmNodeRow[]>([]);
+
+  const isMissingTableErr = (sbErr: { code?: string; message?: string }) => {
+    const msg = `${sbErr.code || ""} ${sbErr.message || ""}`;
+    return (
+      sbErr.code === "PGRST205" ||
+      sbErr.code === "42P01" ||
+      msg.includes("Could not find the table") ||
+      msg.includes("farm_nodes")
+    );
+  };
+
   const fetchNodes = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+    if (!silent) {
+      setLoading(true);
+      lastActivityRef.current = Date.now();
+      syncPausedRef.current = false;
+      setSyncPaused(false);
+    }
     setError("");
     try {
+      // Delta check on silent polls: fetch only tiny (id, last_heartbeat_at) headers first (~50B/PC)
+      // and download the heavier accounts JSONB only for machines that actually changed.
+      if (silent && nodesRef.current.length > 0) {
+        const { data: metaRows, error: metaErr } = await supabase
+          .from("farm_nodes")
+          .select("id,last_heartbeat_at")
+          .order("last_heartbeat_at", { ascending: false });
+
+        if (metaErr) {
+          if (isMissingTableErr(metaErr)) {
+            setTableMissing(true);
+            nodesRef.current = [];
+            setNodes([]);
+            return;
+          }
+          throw new Error(metaErr.message);
+        }
+
+        const metaList = (metaRows || []) as Array<{ id: string; last_heartbeat_at: string }>;
+        const existingMap = new Map(nodesRef.current.map((n) => [n.id, n]));
+        const metaIds = new Set(metaList.map((m) => m.id));
+        const changedIds: string[] = [];
+
+        for (const m of metaList) {
+          const cur = existingMap.get(m.id);
+          if (!cur || cur.last_heartbeat_at !== m.last_heartbeat_at) {
+            changedIds.push(m.id);
+          }
+        }
+
+        const removedAny = nodesRef.current.some((n) => !metaIds.has(n.id));
+        if (changedIds.length === 0) {
+          if (removedAny) {
+            const kept = nodesRef.current.filter((n) => metaIds.has(n.id));
+            nodesRef.current = kept;
+            setNodes(kept);
+          }
+          setTableMissing(false);
+          lastFetchAtRef.current = Date.now();
+          return;
+        }
+
+        const { data: updatedRows, error: updErr } = await supabase
+          .from("farm_nodes")
+          .select(FARM_NODE_COLUMNS)
+          .in("id", changedIds);
+
+        if (updErr) {
+          throw new Error(updErr.message);
+        }
+
+        const updatedMap = new Map(((updatedRows || []) as FarmNodeRow[]).map((r) => [r.id, r]));
+        const merged: FarmNodeRow[] = [];
+        for (const m of metaList) {
+          const fresh = updatedMap.get(m.id) || existingMap.get(m.id);
+          if (fresh) merged.push(fresh);
+        }
+        setTableMissing(false);
+        nodesRef.current = merged;
+        setNodes(merged);
+        lastFetchAtRef.current = Date.now();
+        return;
+      }
+
       const { data, error: sbErr } = await supabase
         .from("farm_nodes")
-        .select("*")
+        .select(FARM_NODE_COLUMNS)
         .order("last_heartbeat_at", { ascending: false });
 
       if (sbErr) {
-        const msg = `${sbErr.code || ""} ${sbErr.message || ""}`;
-        if (
-          sbErr.code === "PGRST205" ||
-          sbErr.code === "42P01" ||
-          msg.includes("Could not find the table") ||
-          msg.includes("farm_nodes")
-        ) {
+        if (isMissingTableErr(sbErr)) {
           setTableMissing(true);
+          nodesRef.current = [];
           setNodes([]);
           return;
         }
         throw new Error(sbErr.message);
       }
 
+      const nextNodes = (data || []) as FarmNodeRow[];
       setTableMissing(false);
-      setNodes((data || []) as FarmNodeRow[]);
+      nodesRef.current = nextNodes;
+      setNodes(nextNodes);
+      lastFetchAtRef.current = Date.now();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -129,28 +216,79 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
   useEffect(() => {
     fetchNodes(false);
 
-    const channel = supabase
-      .channel("farm_nodes_live")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "farm_nodes" },
-        () => {
+    let lastMouseMark = 0;
+    const markActive = () => {
+      const now = Date.now();
+      lastActivityRef.current = now;
+      if (syncPausedRef.current) {
+        syncPausedRef.current = false;
+        setSyncPaused(false);
+        if (now - lastFetchAtRef.current >= 20_000) {
           fetchNodes(true);
         }
-      )
-      .subscribe((status) => {
-        setRealtimeLive(status === "SUBSCRIBED");
-      });
+      }
+    };
 
-    // Lightweight 30s fallback refresh directly via Supabase (0 Cloudflare Worker requests)
-    const pollId = window.setInterval(() => fetchNodes(true), 30_000);
-    // 1-second local clock tick for live Uptime counters
-    const tickId = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const onMouseMove = () => {
+      const now = Date.now();
+      if (now - lastMouseMark >= 15_000) {
+        lastMouseMark = now;
+        markActive();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      const visible = !document.hidden;
+      isVisibleRef.current = visible;
+      if (visible) {
+        setNowMs(Date.now());
+        lastActivityRef.current = Date.now();
+        if (syncPausedRef.current) {
+          syncPausedRef.current = false;
+          setSyncPaused(false);
+        }
+        if (Date.now() - lastFetchAtRef.current >= 20_000) {
+          fetchNodes(true);
+        }
+      }
+    };
+
+    window.addEventListener("pointerdown", markActive, { passive: true });
+    window.addEventListener("keydown", markActive, { passive: true });
+    window.addEventListener("scroll", markActive, { passive: true });
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    // Smart 60s direct-to-Supabase polling (0 Realtime connections, 0 Cloudflare Worker requests)
+    // Automatically pauses when the browser tab is hidden or idle for 5 minutes.
+    const pollId = window.setInterval(() => {
+      if (!isVisibleRef.current) return;
+      const now = Date.now();
+      if (now - lastActivityRef.current >= IDLE_PAUSE_MS) {
+        if (!syncPausedRef.current) {
+          syncPausedRef.current = true;
+          setSyncPaused(true);
+        }
+        return;
+      }
+      fetchNodes(true);
+    }, SMART_POLL_MS);
+
+    // 1-second local clock tick for live Uptime counters (only while tab is visible)
+    const tickId = window.setInterval(() => {
+      if (isVisibleRef.current) {
+        setNowMs(Date.now());
+      }
+    }, 1000);
 
     return () => {
       window.clearInterval(pollId);
       window.clearInterval(tickId);
-      supabase.removeChannel(channel);
+      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("keydown", markActive);
+      window.removeEventListener("scroll", markActive);
+      window.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [fetchNodes]);
 
@@ -165,7 +303,11 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
     try {
       const { error: delErr } = await supabase.from("farm_nodes").delete().eq("id", node.id);
       if (delErr) throw new Error(delErr.message);
-      setNodes((prev) => prev.filter((n) => n.id !== node.id));
+      setNodes((prev) => {
+        const next = prev.filter((n) => n.id !== node.id);
+        nodesRef.current = next;
+        return next;
+      });
       if (selectedDevice === node.device_id) setSelectedDevice("all");
     } catch (e) {
       setError((e as Error).message);
@@ -370,13 +512,23 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
-              <Radio className={`h-6 w-6 ${realtimeLive ? "text-emerald-400 animate-pulse" : "text-blue-400"}`} />
+              <Radio className={`h-6 w-6 ${syncPaused ? "text-amber-400" : "text-emerald-400 animate-pulse"}`} />
               {t.title}
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {realtimeLive ? "Realtime Live" : "Direct RLS Sync"}
-            </span>
+            {syncPaused ? (
+              <button
+                onClick={() => fetchNodes(false)}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 transition hover:bg-amber-500/25 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" />
+                {lang === "th" ? "พักซิงก์ (คลิกเพื่ออัปเดต)" : "Auto-sync paused (click to refresh)"}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {lang === "th" ? "Smart Sync (60 วิ)" : "Smart Sync (60s)"}
+              </span>
+            )}
           </div>
           <p className="mt-1 text-sm text-slate-400">{t.sub}</p>
         </div>
@@ -654,8 +806,8 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
             </p>
             <p className="mt-1.5 text-xs text-slate-500">
               {lang === "th"
-                ? "เปิดโปรแกรม Roblox Auto Rejoiner v1.4.4+ แล้วกด '👤 เข้าสู่ระบบ' ด้วยอีเมลเดียวกัน — ระบบจะซิงก์สถานะอัตโนมัติทันที (ไม่ใช้ Executor ปลอดภัย 100%)"
-                : "Sign into the same account in Roblox Auto Rejoiner v1.4.4+ desktop app to stream live status automatically."}
+                ? "เปิดโปรแกรม Roblox Auto Rejoiner แล้วกด '👤 เข้าสู่ระบบ' ด้วยอีเมลเดียวกัน จากนั้นติ๊กถูก '📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard' (ส่งทันทีเมื่อสถานะเปลี่ยน + เช็กทุก 15 นาที • ไม่ใช้ Executor ปลอดภัย 100%)"
+                : "Sign into the same account in Roblox Auto Rejoiner desktop app and enable 'Send farm status to Web Dashboard' (event-driven + 15m heartbeat, 0% Executor)."}
             </p>
             {enrichedNodes.length === 0 && (
               <button

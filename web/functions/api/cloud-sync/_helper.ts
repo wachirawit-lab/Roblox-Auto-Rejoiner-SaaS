@@ -2,7 +2,7 @@ import type { SupabaseAdmin } from "../_shared/supabaseAdmin";
 import { errorResponse } from "../_shared/types";
 
 export const MAX_CIPHERTEXT_B64_LEN = 700_000; // ~512 KB ciphertext
-export const MAX_SNAPSHOTS_PER_SLOT = 5;
+export const MAX_SNAPSHOTS_PER_SLOT = 3; // Keep newest 3 snapshots per slot to stay within Supabase Free 500 MB DB
 export const SLOT_NAME_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

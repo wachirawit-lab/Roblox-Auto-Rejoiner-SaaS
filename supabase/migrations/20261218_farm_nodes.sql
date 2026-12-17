@@ -51,10 +51,11 @@ create policy "farm_nodes_delete_own"
     on public.farm_nodes for delete
     using (auth.uid() = user_id);
 
+-- Keep farm_nodes out of supabase_realtime publication to avoid 200-connection / 2M-message limits & WAL overhead at 1,000+ PCs
 do $$
 begin
-    alter publication supabase_realtime add table public.farm_nodes;
+    alter publication supabase_realtime drop table public.farm_nodes;
 exception
-    when duplicate_object then null;
     when undefined_object then null;
+    when object_not_in_prerequisite_state then null;
 end $$;
