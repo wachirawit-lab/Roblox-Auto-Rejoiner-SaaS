@@ -11,7 +11,7 @@ from typing import List, Optional
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -125,8 +125,12 @@ class AppConfig:
     # Learned mapping of Roblox Username -> numeric UserID (prevents duplicate launches)
     username_userids: dict = field(default_factory=dict)
 
-    # Recently picked / searched Roblox games [{"name": "...", "place_id": "..."}]
+    # Recently picked / user-added Roblox games [{"name": "...", "place_id": "..."}]
     saved_games: List[dict] = field(default_factory=list)
+    # Cached Top-20 most played Roblox games [{"name": "...", "place_id": "...", "player_count": ..., "rank": 1}]
+    top_games_cache: List[dict] = field(default_factory=list)
+    # Explicitly remembered selected game name paired with ram_place_id
+    selected_game_name: str = ""
 
 
 def load_config() -> AppConfig:
@@ -224,7 +228,24 @@ def load_config() -> AppConfig:
                 if g_name and g_pid and g_pid not in seen_g:
                     seen_g.add(g_pid)
                     valid_games.append({"name": g_name, "place_id": g_pid})
-            cfg.saved_games = valid_games[:30]
+            cfg.saved_games = valid_games[:50]
+        if isinstance(raw.get("top_games_cache"), list):
+            seen_t = set()
+            valid_top: List[dict] = []
+            for idx, item in enumerate(raw["top_games_cache"], start=1):
+                if not isinstance(item, dict):
+                    continue
+                g_name = str(item.get("name") or "").strip()
+                g_pid = sanitize_place_id(str(item.get("place_id") or ""))
+                p_cnt = int(item.get("player_count") or 0)
+                if g_name and g_pid and g_pid not in seen_t:
+                    seen_t.add(g_pid)
+                    valid_top.append(
+                        {"name": g_name, "place_id": g_pid, "player_count": p_cnt, "rank": int(item.get("rank") or idx)}
+                    )
+            cfg.top_games_cache = valid_top[:20]
+        if isinstance(raw.get("selected_game_name"), str):
+            cfg.selected_game_name = raw["selected_game_name"].strip()
         if isinstance(raw.get("ram_github_repo"), str) and raw["ram_github_repo"].strip():
             cfg.ram_github_repo = raw["ram_github_repo"].strip()
         if isinstance(raw.get("ram_hidden_mode"), bool):

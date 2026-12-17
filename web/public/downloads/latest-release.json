@@ -1,8 +1,8 @@
 {
-  "version": "1.1.1",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.1.exe",
-  "sha256": "c1cabf47d2b4e0b4815278d74fc0f4a77e4670700282ce35d14fcf275c355f15",
-  "changelog": "1) ปรับหน้าต่างโปรแกรมให้เปิดแบบเต็มจอ (Maximize) อัตโนมัติ และจัดปุ่มเมนูด้านบนเป็น 2 แถว เห็นครบทุกปุ่มแม้จอเล็ก 2) แก้ Popup Setup Pagefile ให้คำนวณขนาดพอดีทุกความละเอียดหน้าจอ/DPI + เพิ่ม Scrollbar และจัดเรียงไดรฟ์แบบขึ้นบรรทัดใหม่ ไม่ตกขอบแน่นอน",
+  "version": "1.1.2",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.1.2.exe",
+  "sha256": "f8e4cae7af205ebe3d50aced236781543cf47ff5b74e6c79e22503e2bc3b08bf",
+  "changelog": "1) โหลด 20 อันดับเกม Roblox ที่มีคนเล่นมากที่สุดอัปเดตสดใน Dropdown อัตโนมัติ (+ ปุ่ม 🔥 Top 20) 2) เพิ่มปุ่ม '+ เพิ่มเกม' เพื่อเพิ่ม/ลบ List เกมและ Place ID เอง (พร้อมปุ่มดึงชื่อเกมจาก Place ID/ลิงก์) และจำเกมที่เลือกไว้ถาวร 3) อัปเดตคู่มือในโปรแกรมและหน้าเว็บไซต์ให้ตรงกับ v1.1.2 ครบทุกฟีเจอร์",
   "is_mandatory": false,
-  "published_at": "2026-12-17T08:11:15Z"
+  "published_at": "2026-12-17T08:21:27Z"
 }

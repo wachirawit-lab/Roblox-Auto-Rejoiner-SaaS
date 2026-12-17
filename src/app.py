@@ -40,6 +40,7 @@ from roblox_games import (
     POPULAR_ROBLOX_GAMES,
     extract_place_id_from_text,
     fetch_game_name_by_place_id,
+    fetch_top_playing_games,
     format_game_choice,
     search_roblox_games,
 )
@@ -145,6 +146,9 @@ class RobloxRejoinerApp:
         self._schedule_security_scan()
         self._schedule_ram_trim()
         self._schedule_license_heartbeat()
+        import sys
+        if "--check" not in sys.argv:
+            self.root.after(900, lambda: self._refresh_top_games_async(silent=True))
 
     def _setup_window(self) -> None:
         self.root.title(f"Roblox Auto Rejoiner v{APP_VERSION} — Standalone")
@@ -852,19 +856,43 @@ class RobloxRejoinerApp:
 
         self.btn_search_game = self._make_btn(
             game_row,
-            "🔍 ค้นหาเกม",
+            "🔍 ค้นหา",
             lambda: self._search_games_online_now(open_dropdown=True),
             bg=BG_INPUT,
             hover=ACCENT_BLUE,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
+            padx=7,
             pady=2,
         )
-        self.btn_search_game.pack(side="left")
+        self.btn_search_game.pack(side="left", padx=(0, 3))
+
+        self.btn_top_games = self._make_btn(
+            game_row,
+            "🔥 Top 20",
+            lambda: self._refresh_top_games_async(silent=False, open_dropdown=True),
+            bg="#4A2B18",
+            hover=ACCENT_AMBER,
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        )
+        self.btn_top_games.pack(side="left", padx=(0, 3))
+
+        self.btn_manage_games = self._make_btn(
+            game_row,
+            "+ เพิ่มเกม",
+            self.open_manage_games_dialog,
+            bg=ACCENT_TEAL,
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+        )
+        self.btn_manage_games.pack(side="left")
 
         self.lbl_game_hint = tk.Label(
             inner,
-            text="💡 พิมพ์ชื่อเกมเพื่อ Search หรือกดลูกศร ▼ เลือกจากรายการเกมยอดนิยม (เติม Place ID ให้อัตโนมัติ)",
+            text="💡 พิมพ์ชื่อเกมเพื่อ Search | กด ▼ เลือก 20 เกมฮิต (อัปเดตสด) | กด '+ เพิ่มเกม' เพื่อเพิ่ม List เกมเอง",
             font=("Segoe UI", 7),
             fg=FG_MUTED,
             bg=BG_CARD,
@@ -1449,7 +1477,16 @@ class RobloxRejoinerApp:
         self.var_main_account.set(self.config.main_account_username)
         self.var_ram_place_id.set(self.config.ram_place_id)
         self._refresh_game_dropdown()
-        self._sync_game_display_from_place_id(self.config.ram_place_id, resolve_remote=bool(self.config.ram_place_id))
+        if self.config.ram_place_id and self.config.selected_game_name:
+            saved_lbl = format_game_choice(
+                self.config.selected_game_name,
+                self.config.ram_place_id,
+                is_custom=any(g.get("place_id") == self.config.ram_place_id for g in self.config.saved_games),
+            )
+            self._game_dropdown_map[saved_lbl] = (self.config.selected_game_name, self.config.ram_place_id)
+            self.var_game_search.set(saved_lbl)
+        else:
+            self._sync_game_display_from_place_id(self.config.ram_place_id, resolve_remote=bool(self.config.ram_place_id))
         self.var_ram_job_id.set(self.config.ram_job_id)
         self.var_click_mode.set(self.config.click_mode)
         self.var_delay_accounts.set(str(self.config.delay_between_accounts))
@@ -1568,6 +1605,8 @@ class RobloxRejoinerApp:
             license_api_url=self.config.license_api_url,
             username_userids=dict(self.config.username_userids),
             saved_games=list(self.config.saved_games),
+            top_games_cache=list(self.config.top_games_cache),
+            selected_game_name=self.config.selected_game_name,
         )
 
     def _save_current_config(self) -> None:
@@ -1588,20 +1627,28 @@ class RobloxRejoinerApp:
         extracted = extract_place_id_from_text(raw)
         return sanitize_place_id(extracted)
 
-    def _remember_saved_game(self, name: str, place_id: str) -> None:
+    def _remember_saved_game(self, name: str, place_id: str, set_selected: bool = True) -> None:
         clean_pid = self._sanitize_place_id(place_id)
         clean_name = " ".join((name or "").split()).strip()
         if not clean_pid or not clean_name:
             return
         rest = [g for g in self.config.saved_games if g.get("place_id") != clean_pid]
-        self.config.saved_games = [{"name": clean_name, "place_id": clean_pid}, *rest][:30]
+        self.config.saved_games = [{"name": clean_name, "place_id": clean_pid}, *rest][:50]
+        if set_selected:
+            self.config.ram_place_id = clean_pid
+            self.config.selected_game_name = clean_name
         save_config(self.config)
 
     def _all_known_games(self) -> List[Dict[str, object]]:
         merged: List[Dict[str, object]] = []
         seen = set()
-        for source in (self._game_online_results, self.config.saved_games, POPULAR_ROBLOX_GAMES):
-            for item in source:
+        for source_type, source in (
+            ("online", self._game_online_results),
+            ("custom", self.config.saved_games),
+            ("top", self.config.top_games_cache),
+            ("preset", POPULAR_ROBLOX_GAMES),
+        ):
+            for idx_item, item in enumerate(source, start=1):
                 pid = str(item.get("place_id") or "").strip()
                 name = str(item.get("name") or "").strip()
                 if not pid or not name or pid in seen:
@@ -1612,6 +1659,8 @@ class RobloxRejoinerApp:
                         "name": name,
                         "place_id": pid,
                         "player_count": int(item.get("player_count") or 0),
+                        "rank": int(item.get("rank") or idx_item) if source_type == "top" else 0,
+                        "is_custom": source_type == "custom",
                     }
                 )
         return merged
@@ -1625,7 +1674,11 @@ class RobloxRejoinerApp:
             name = str(item["name"])
             pid = str(item["place_id"])
             pcount = int(item.get("player_count") or 0)
-            label = format_game_choice(name, pid, pcount if pcount > 0 else None)
+            rank = int(item.get("rank") or 0)
+            is_custom = bool(item.get("is_custom"))
+            label = format_game_choice(
+                name, pid, player_count=pcount if pcount > 0 else None, rank=rank if rank > 0 else None, is_custom=is_custom
+            )
             if not q or q in name.lower() or q in pid or q in label.lower():
                 values.append(label)
                 mapping[label] = (name, pid)
@@ -1633,6 +1686,253 @@ class RobloxRejoinerApp:
         self._game_dropdown_map.update(mapping)
         self.cmb_game_search["values"] = values
         return values
+
+    def _refresh_top_games_async(self, silent: bool = False, open_dropdown: bool = False) -> None:
+        if not silent:
+            self.lbl_game_hint.configure(
+                text="🔥 กำลังโหลด 20 อันดับเกมที่มีคนเล่นมากที่สุดจาก Roblox...",
+                fg=ACCENT_AMBER,
+            )
+
+        def _worker() -> None:
+            try:
+                top_list = fetch_top_playing_games(limit=20)
+                err_msg = ""
+            except Exception as exc:
+                top_list = []
+                err_msg = str(exc)
+
+            def _apply() -> None:
+                if err_msg or not top_list:
+                    if not silent:
+                        self.lbl_game_hint.configure(
+                            text=f"โหลด Top 20 ไม่สำเร็จ ({err_msg[:50]})",
+                            fg=ACCENT_AMBER,
+                        )
+                    return
+                self.config.top_games_cache = top_list
+                save_config(self.config)
+                cur_q = self.var_game_search.get().strip()
+                if cur_q in self._game_dropdown_map or not cur_q:
+                    vals = self._refresh_game_dropdown("")
+                else:
+                    vals = self._refresh_game_dropdown(cur_q)
+                if not silent:
+                    self.lbl_game_hint.configure(
+                        text=f"🔥 อัปเดต 20 อันดับเกมคนเล่นมากที่สุดแล้ว (รวมทั้งหมด {len(vals)} เกมใน Dropdown)",
+                        fg=ACCENT_GREEN_HOVER,
+                    )
+                    if open_dropdown:
+                        try:
+                            self.cmb_game_search.focus_set()
+                            self.cmb_game_search.event_generate("<Down>")
+                        except Exception:
+                            pass
+
+            self.root.after(0, _apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def open_manage_games_dialog(self) -> None:
+        """Let user add custom Roblox games (Name + Place ID / URL) and manage their saved list."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("เพิ่ม & จัดการรายชื่อเกม Roblox ของคุณ")
+        dlg.configure(bg=BG_CARD)
+        dlg.resizable(True, True)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        w, h = 580, 500
+        sw, sh = max(640, dlg.winfo_screenwidth()), max(520, dlg.winfo_screenheight())
+        w, h = min(w, sw - 40), min(h, sh - 70)
+        rx = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+        ry = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
+        dlg.geometry(f"{w}x{h}+{max(20, rx)}+{max(20, ry)}")
+
+        body = tk.Frame(dlg, bg=BG_CARD)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        tk.Label(
+            body,
+            text="🎮 เพิ่มรายชื่อเกม Roblox & Place ID เอง",
+            font=("Segoe UI", 12, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text="เพิ่มเกมโปรดหรือเกมเปิดใหม่ที่ต้องการได้เอง พร้อมปุ่มดึงชื่อเกมอัตโนมัติจาก Place ID หรือลิงก์ Roblox",
+            font=("Segoe UI", 8),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(2, 10))
+
+        add_box = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        add_box.pack(fill="x", pady=(0, 10))
+        add_grid = tk.Frame(add_box, bg=BG_MAIN)
+        add_grid.pack(fill="x", padx=12, pady=10)
+        add_grid.grid_columnconfigure(1, weight=1)
+
+        tk.Label(add_grid, text="Place ID / ลิงก์เกม:", font=("Segoe UI", 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).grid(
+            row=0, column=0, sticky="w", pady=3
+        )
+        var_new_pid = tk.StringVar(value=self.var_ram_place_id.get().strip())
+        ent_new_pid = tk.Entry(
+            add_grid, textvariable=var_new_pid, bg=BG_INPUT, fg="#7DD3FC", insertbackground=FG_TEXT, relief="flat", font=("Consolas", 9)
+        )
+        ent_new_pid.grid(row=0, column=1, sticky="ew", padx=(8, 6), pady=3, ipady=3)
+
+        def _fetch_name_btn() -> None:
+            pid = self._sanitize_place_id(var_new_pid.get())
+            if not pid:
+                messagebox.showwarning("Place ID ไม่ถูกต้อง", "กรุณากรอก Place ID หรือลิงก์ roblox.com/games/...", parent=dlg)
+                return
+            var_new_pid.set(pid)
+            lbl_add_st.configure(text=f"กำลังดึงชื่อเกมของ Place ID {pid} ...", fg=ACCENT_AMBER)
+
+            def _w() -> None:
+                try:
+                    nm = fetch_game_name_by_place_id(pid)
+                except Exception:
+                    nm = None
+
+                def _done() -> None:
+                    if not dlg.winfo_exists():
+                        return
+                    if nm:
+                        var_new_name.set(nm)
+                        lbl_add_st.configure(text=f"✅ พบชื่อเกม: {nm}", fg=ACCENT_GREEN_HOVER)
+                    else:
+                        lbl_add_st.configure(text="⚠ ดึงชื่อไม่สำเร็จ (กรุณาพิมพ์ชื่อเกมเองด้านล่าง)", fg=ACCENT_AMBER)
+
+                self.root.after(0, _done)
+
+            threading.Thread(target=_w, daemon=True).start()
+
+        self._make_btn(
+            add_grid, "ดึงชื่อจาก Roblox", _fetch_name_btn, bg=BG_INPUT, hover=ACCENT_BLUE, font=("Segoe UI", 8, "bold"), padx=8, pady=3
+        ).grid(row=0, column=2, pady=3)
+
+        tk.Label(add_grid, text="ชื่อเกม (ตั้งเองได้):", font=("Segoe UI", 8, "bold"), fg=FG_TEXT, bg=BG_MAIN).grid(
+            row=1, column=0, sticky="w", pady=3
+        )
+        var_new_name = tk.StringVar(value="")
+        tk.Entry(
+            add_grid, textvariable=var_new_name, bg=BG_INPUT, fg=FG_TEXT, insertbackground=FG_TEXT, relief="flat", font=("Segoe UI", 9)
+        ).grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3, ipady=3)
+
+        lbl_add_st = tk.Label(add_box, text="", font=("Segoe UI", 8), fg=FG_MUTED, bg=BG_MAIN, anchor="w")
+        lbl_add_st.pack(fill="x", padx=12, pady=(0, 4))
+
+        def _render_saved_list() -> None:
+            for ch in list_frame.winfo_children():
+                ch.destroy()
+            if not self.config.saved_games:
+                tk.Label(
+                    list_frame,
+                    text="ยังไม่มีเกมที่บันทึกไว้เอง (เพิ่มด้านบนหรือเลือกจากรายการหลัก)",
+                    font=("Segoe UI", 9),
+                    fg=FG_MUTED,
+                    bg=BG_MAIN,
+                ).pack(pady=30)
+                return
+
+            for idx_g, g in enumerate(self.config.saved_games):
+                g_name = str(g.get("name") or "")
+                g_pid = str(g.get("place_id") or "")
+                rbg = "#1D2027" if idx_g % 2 == 0 else "#181A1F"
+                r = tk.Frame(list_frame, bg=rbg)
+                r.pack(fill="x", padx=4, pady=2)
+                tk.Label(
+                    r,
+                    text=f"⭐ {g_name}   ({g_pid})",
+                    font=("Segoe UI", 9),
+                    fg=FG_TEXT,
+                    bg=rbg,
+                    anchor="w",
+                ).pack(side="left", fill="x", expand=True, padx=8, pady=5)
+
+                def _use_game(nm: str = g_name, pid_u: str = g_pid) -> None:
+                    self.var_ram_place_id.set(pid_u)
+                    self._remember_saved_game(nm, pid_u, set_selected=True)
+                    self._refresh_game_dropdown()
+                    lbl_sel = format_game_choice(nm, pid_u, is_custom=True)
+                    self._game_dropdown_map[lbl_sel] = (nm, pid_u)
+                    self.var_game_search.set(lbl_sel)
+                    self.lbl_game_hint.configure(text=f"✅ เลือกเกม '{nm}' (Place ID: {pid_u}) แล้ว", fg=ACCENT_GREEN_HOVER)
+                    self._on_place_job_changed(resolve_game_name=False)
+                    dlg.destroy()
+
+                def _del_game(pid_d: str = g_pid) -> None:
+                    self.config.saved_games = [x for x in self.config.saved_games if x.get("place_id") != pid_d]
+                    save_config(self.config)
+                    self._refresh_game_dropdown()
+                    _render_saved_list()
+
+                self._make_btn(
+                    r, "ลบ", _del_game, bg="#4A2323", hover=ACCENT_RED, font=("Segoe UI", 8), padx=8, pady=2
+                ).pack(side="right", padx=(3, 6), pady=4)
+                self._make_btn(
+                    r, "เลือกใช้", _use_game, bg=ACCENT_BLUE, hover=ACCENT_BLUE_HOVER, font=("Segoe UI", 8, "bold"), padx=9, pady=2
+                ).pack(side="right", padx=(4, 2), pady=4)
+
+        def _save_new_game() -> None:
+            pid = self._sanitize_place_id(var_new_pid.get())
+            nm = " ".join(var_new_name.get().split()).strip()
+            if not pid:
+                messagebox.showwarning("Place ID ไม่ถูกต้อง", "กรุณากรอก Place ID หรือลิงก์เกม Roblox ให้ถูกต้อง", parent=dlg)
+                return
+            if not nm:
+                nm = f"Custom Game ({pid})"
+            var_new_pid.set(pid)
+            self._remember_saved_game(nm, pid, set_selected=True)
+            self.var_ram_place_id.set(pid)
+            self._refresh_game_dropdown()
+            lbl_sel = format_game_choice(nm, pid, is_custom=True)
+            self._game_dropdown_map[lbl_sel] = (nm, pid)
+            self.var_game_search.set(lbl_sel)
+            self.lbl_game_hint.configure(text=f"✅ เพิ่มและเลือก '{nm}' (Place ID: {pid}) แล้ว", fg=ACCENT_GREEN_HOVER)
+            self._on_place_job_changed(resolve_game_name=False)
+            var_new_name.set("")
+            lbl_add_st.configure(text=f"💾 เพิ่ม '{nm}' ลงใน List เรียบร้อยแล้ว!", fg=ACCENT_GREEN_HOVER)
+            _render_saved_list()
+
+        self._make_btn(
+            add_box,
+            "➕ เพิ่มเกมนี้ลงรายการ & เลือกใช้งานทันที",
+            _save_new_game,
+            bg=ACCENT_GREEN,
+            hover=ACCENT_GREEN_HOVER,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=5,
+        ).pack(anchor="w", padx=12, pady=(0, 10))
+
+        tk.Label(
+            body,
+            text="รายชื่อเกมของฉัน (แสดงอยู่ด้านบนสุดใน Dropdown & จำค่าไว้ตลอด):",
+            font=("Segoe UI", 9, "bold"),
+            fg=FG_TEXT,
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 4))
+
+        list_wrap = tk.Frame(body, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
+        list_wrap.pack(fill="both", expand=True, pady=(0, 10))
+        c = tk.Canvas(list_wrap, bg=BG_MAIN, highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(list_wrap, orient="vertical", command=c.yview)
+        list_frame = tk.Frame(c, bg=BG_MAIN)
+        list_frame.bind("<Configure>", lambda _e: c.configure(scrollregion=c.bbox("all")))
+        win_id = c.create_window((0, 0), window=list_frame, anchor="nw")
+        c.bind("<Configure>", lambda e: c.itemconfig(win_id, width=e.width))
+        c.configure(yscrollcommand=sb.set)
+        c.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        _render_saved_list()
+
+        self._make_btn(
+            body, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, font=("Segoe UI", 9), padx=14, pady=5
+        ).pack(anchor="e")
 
     def _sync_game_display_from_place_id(self, place_id: str, resolve_remote: bool = False) -> None:
         clean_pid = self._sanitize_place_id(place_id)
@@ -1659,9 +1959,9 @@ class RobloxRejoinerApp:
             def _apply() -> None:
                 if self._sanitize_place_id(self.var_ram_place_id.get()) != clean_pid:
                     return
-                self._remember_saved_game(name, clean_pid)
+                self._remember_saved_game(name, clean_pid, set_selected=True)
                 self._refresh_game_dropdown()
-                label = format_game_choice(name, clean_pid)
+                label = format_game_choice(name, clean_pid, is_custom=True)
                 self._game_dropdown_map[label] = (name, clean_pid)
                 self.var_game_search.set(label)
 
@@ -1688,9 +1988,9 @@ class RobloxRejoinerApp:
         if not pid:
             return
         self.var_ram_place_id.set(pid)
-        self._remember_saved_game(name, pid)
+        self._remember_saved_game(name, pid, set_selected=True)
         self._refresh_game_dropdown()
-        clean_label = format_game_choice(name, pid)
+        clean_label = format_game_choice(name, pid, is_custom=True)
         self._game_dropdown_map[clean_label] = (name, pid)
         self.var_game_search.set(clean_label)
         self.lbl_game_hint.configure(
@@ -4550,52 +4850,55 @@ class RobloxRejoinerApp:
 
         sections = [
             (
-                "1. การเตรียมโปรแกรม Roblox Account Manager (RAM)",
-                "• โปรแกรมนี้ทำงานร่วมกับ Roblox Account Manager (RAM) — ดาวน์โหลดได้จาก GitHub ทางการด้านล่าง\n"
-                "• แตกไฟล์ RAM ไว้ในโฟลเดอร์ที่ต้องการ (เช่น D:\\Roblox.Account.Manager)\n"
-                "• ในโปรแกรม Roblox Auto Rejoiner กดปุ่ม 'Browse...' ด้านบน แล้วเลือกโฟลเดอร์ที่มีไฟล์ Roblox Account Manager.exe\n"
-                "• ติ๊กถูก 'เปิด RAM อัตโนมัติ' เพื่อให้โปรแกรมเปิด RAM ให้เองทุกครั้ง",
+                "1. ติดตั้ง & ควบคุม RAM ใน Auto Rejoiner ตัวเดียว (Managed RAM Engine)",
+                "• ไม่ต้องโหลดแยกเอง: กดปุ่ม 'โหลด/อัปเดต RAM' (หรือเมนู ตั้งค่า → ติดตั้ง/อัปเดต RAM จาก GitHub) โปรแกรมจะดาวน์โหลดและติดตั้ง Roblox Account Manager (ic3w0lf22/roblox-account-manager) ให้ทันที หรือเปลี่ยนเป็น Repo/Fork อื่นได้เอง\n"
+                "• อัปเดต RAM ได้ปลอดภัย 100%: ระบบจะสำรองไฟล์บัญชี (AccountData.json) และค่าเดิม (RAMSettings.ini) ไว้ครบไม่สูญหาย\n"
+                "• กดปุ่ม '⚙ ตั้งค่า RAM' ด้านบนเพื่อปรับแต่ง Multi-Roblox, Cookie Refresh, Unlock FPS, Delay, และเปิดใช้ RAM Local WebServer API\n"
+                "• สามารถติ๊ก 'ซ่อนหน้าต่าง RAM' (หรือกดปุ่ม '👁 ซ่อน RAM / แสดง RAM') เพื่อให้ Auto Rejoiner คุม RAM อยู่เบื้องหลังได้ในหน้าต่างเดียว",
             ),
             (
-                "2. การใส่ License Key & ตรวจสอบวันหมดอายุ (1 คีย์ = 1 เครื่อง)",
-                "• สมัครสมาชิกบนเว็บไซต์เพื่อรับสิทธิ์ทดลองใช้งานฟรี 7 วัน หรือเติมแพ็กเกจ PromptPay อัตโนมัติ\n"
-                "• คัดลอก License Key จากหน้าแดชบอร์ด แล้วกดปุ่ม 'วาง Key' (หรือกด Ctrl+V / คลิกขวา → วาง) ที่แถบด้านบน\n"
-                "• กดปุ่ม 'ยืนยัน Key' ระบบจะผูกเครื่อง (HWID) และแสดงจำนวนวันคงเหลือ + วันเวลาหมดอายุให้ทันที\n"
-                "• หากต้องการย้ายเครื่อง สามารถกด 'รีเซ็ตเครื่อง (HWID)' ได้เองบนหน้าแดชบอร์ดเว็บไซต์",
+                "2. สมัครสมาชิก & License Key (1 คีย์ = 1 เครื่อง)",
+                "• สมัครสมาชิกบนเว็บไซต์ได้ทั้งอีเมลทั่วไปและปุ่มเข้าสู่ระบบด้วย Gmail (Google)\n"
+                "• กดรับสิทธิ์ทดลองใช้งานฟรี 7 วัน หรือเติมแพ็กเกจ PromptPay อัตโนมัติ (เลือกได้ว่า 'ต่ออายุคีย์เดิม' หรือ 'ซื้อ License Key ใหม่' สำหรับอีกเครื่อง)\n"
+                "• คัดลอก License Key → กด 'วาง Key' (รองรับ Ctrl+V และคลิกขวาแม้เปิดคีย์บอร์ดภาษาไทย) → กด 'ยืนยัน Key'\n"
+                "• กดปุ่ม 'อัปเดต' ข้างช่อง Key เพื่อตรวจเวอร์ชันและติดตั้งอัปเดต Auto Rejoiner อัตโนมัติใน 1 คลิก",
             ),
             (
-                "3. การตั้งค่า Multi-Roblox ไม่ให้เปิดจอใหม่แล้วจอเก่าเด้งออก",
-                "• ก่อนเริ่มเปิดหลายจอ แนะนำให้กดปุ่ม 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้ง\n"
-                "• ระบบจะปิด Roblox ค้าง (รวม Tray), ปิดตัวเลือก AutoCloseLastProcess และเปิด EnableMultiRbx ใน RAMSettings.ini แล้วเปิด RAM ใหม่ให้อัตโนมัติ\n"
-                "• ใน Roblox Account Manager ตรวจสอบให้แน่ใจว่าใส่ Place ID / Job ID หรือตั้งค่าปุ่ม Join Server เรียบร้อยแล้ว",
+                "3. เลือกเกม (Search / Top 20 / เพิ่มเอง), Private Server และโหมด Follow",
+                "• ช่อง 'เลือก/ค้นหาเกม': กด ▼ เพื่อเลือกจาก Top 20 เกมที่มีคนเล่นมากที่สุดบน Roblox (อัปเดตสดอัตโนมัติ / กด '🔥 Top 20' เพื่อรีเฟรช), พิมพ์ชื่อเกมเพื่อ Search ออนไลน์, หรือวางลิงก์ roblox.com/games/...\n"
+                "• กดปุ่ม '+ เพิ่มเกม' เพื่อเพิ่มรายชื่อเกม & Place ID เก็บไว้ในรายการของคุณเอง (ระบบจำเกมที่เลือกไว้ให้ทุกครั้งที่เปิดโปรแกรม)\n"
+                "• ใส่ Private Server Link (เช่น https://www.roblox.com/share?code=...) ในช่อง Job ID / VIP Link แล้วกด 'ใส่ลง RAM' เพื่อบันทึกลง RAMSettings.ini ถาวร\n"
+                "• แนะนำโหมด 'ตัวหลัก Join Server + ตัวอื่น Follow' โดยเลือกบัญชีตัวหลัก แล้วให้ไอดีรองทั้งหมด Follow ตามเข้าเซิร์ฟเดียวกันอัตโนมัติ",
             ),
             (
-                "4. การเปิดหลายจอให้เสถียร & ประหยัด RAM (โหมด 100 จอ)",
-                "• กดปุ่ม 'คำนวณจอสูงสุด' ด้านบน เพื่อวิเคราะห์สเปคเครื่อง (RAM, Pagefile, CPU, การ์ดจอ) ว่าเครื่องนี้เปิดได้กี่จอ\n"
-                "• เลื่อนแผงด้านขวาลงมาที่หัวข้อ '5. ประหยัด RAM & โหมดเปิดหลายจอ'\n"
-                "• กดปุ่ม 'Setup Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)' เพื่อขยายหน่วยความจำเสมือนบน SSD (แนะนำ 32 GB หรือ 64 GB แล้ว Restart เครื่อง 1 ครั้งหลังปรับเสร็จ)\n"
-                "• กดปุ่ม 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' เพื่อปรับกราฟิก Roblox ต่ำสุดอัตโนมัติ (มีผลกับจอที่เปิดใหม่)\n"
-                "• แนะนำให้ติ๊กถูก 'ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ' และ 'พับจอ Roblox ลง Taskbar อัตโนมัติ' เพื่อลดโหลดการ์ดจอ\n"
-                "• ตั้งค่า 'หน่วงระหว่างไอดี' ประมาณ 10–15 วินาที เพื่อไม่ให้ CPU พุ่ง 100% ตอนเปิดพร้อมกัน",
+                "4. จัดการไอดี Roblox & แก้ไขเมื่อหลุดล็อกอิน (Invalid Authentication Ticket)",
+                "• กดปุ่ม '+ เพิ่มไอดี' ด้านบนรายชื่อ เพื่อเปิดหน้าเพิ่มบัญชี Roblox จากใน Auto Rejoiner ได้ทันที\n"
+                "• ที่แถวของแต่ละไอดี มีปุ่ม '🌐' (เปิด Browser ของไอดีนั้น) และ '▶ Rejoin' — รวมถึงสามารถ คลิกขวา ที่ชื่อไอดีเพื่อเลือก Rejoin / เปิด Browser / Login ใหม่ / ลบไอดีออกจาก RAM ได้เลย\n"
+                "• หาก RAM เด้งแจ้งเตือน 'Invalid Authentication Ticket / Roblox signed you out' ระบบจะกดปิดกล่องเตือนให้อัตโนมัติ, ดึงหน้าต่าง RAM + กด Add Account เปิดหน้า Login ใหม่, และเด้งปุ่ม 'Login เสร็จแล้ว → Rejoin' ให้กดต่อทันที",
             ),
             (
-                "5. การใช้งานโหมดเฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)",
-                "• ติ๊กเลือก Username ที่ต้องการในฝั่งซ้าย (หรือกด 'เลือกทั้งหมด')\n"
-                "• หากมีจอ Roblox รันอยู่แล้วก่อนเปิดโปรแกรม ระบบจะตรวจจับสถานะ 'ออนไลน์ (PID ...)' ให้อัตโนมัติโดยไม่เปิดซ้ำ\n"
-                "• กดปุ่ม 'เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)' — ระบบจะตรวจจับหลุด/แครช/AFK 278/Error 273 และ Rejoin ให้อัตโนมัติ\n"
-                "• หากไอดีใดขึ้นหน้ายืนยันความเป็นมนุษย์ (Security) โปรแกรมจะหยุดรอ + เด้งแจ้งเตือนให้คุณกดค้างด้วยตัวเอง เมื่อผ่านแล้วระบบจะทำงานต่ออัตโนมัติ",
+                "5. โหมด 100 จอ, คำนวณจอสูงสุด, Pagefile และปิดเสียงทุกจอ",
+                "• กดปุ่ม 'คำนวณจอสูงสุด' เพื่อวิเคราะห์ RAM, Pagefile, CPU และ VRAM ว่าเครื่องนี้เปิดได้กี่จอ\n"
+                "• กดปุ่ม 'Setup Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)' เพื่อขยาย Virtual RAM บน SSD (หน้าต่างปรับขนาดพอดีจอและเลื่อนดูได้ทุกเครื่อง — แนะนำให้ Restart 1 ครั้งหลังปรับเสร็จ)\n"
+                "• กดปุ่ม 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' + ติ๊ก 'ปิดเสียงทุกหน้าต่าง Roblox อัตโนมัติ' (ปิดทั้งเสียงเพลงและเอฟเฟกต์ผ่าน Volume Mixer ทุกจอ)\n"
+                "• เปิด 'ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ' และ 'พับจอ Roblox ลง Taskbar อัตโนมัติ' เพื่อลดโหลดการ์ดจอสูงสุด",
             ),
             (
-                "6. การตั้งค่าแจ้งเตือน Telegram ราย ID",
-                "• สร้างบอทจาก @BotFather ใน Telegram เพื่อรับ Bot Token และนำบอทเข้ากลุ่มเพื่อรับ Chat ID\n"
-                "• กรอก Bot Token และ Chat ID ในหัวข้อ '6. แจ้งเตือน Telegram' (หรือเมนู ตั้งค่า → ตั้งค่า Telegram)\n"
-                "• กด 'ทดสอบส่ง' เพื่อยืนยันการเชื่อมต่อ จากนั้นทุกเหตุการณ์ (เข้าเกม / หลุด / Rejoin / Security) จะส่งเข้ามือถือทันที",
+                "6. เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect) & หน้าต่าง Security",
+                "• หากเปิดจอ Roblox ไว้ก่อนแล้ว โปรแกรมจะผูก PID + UserID ให้อัตโนมัติโดยไม่เปิดซ้ำ\n"
+                "• กด 'เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)' เพื่อตรวจจับหลุด/แครช/Error 267/273/276/278/529 แยกจากการ Teleport ย้ายแมพ (ตั้งเวลา 'รอ PID / เข้าเกมสูงสุด' ได้เอง ค่าเริ่มต้น 60 วิ)\n"
+                "• เมื่อเจอหน้าต่าง Security ยืนยันความเป็นมนุษย์ โปรแกรมจะหยุดรอจออื่นไม่ให้เปิดชนกัน พร้อมดึงจอที่ติด Security ขึ้นมาให้กดยืนยัน และแจ้งเตือนผ่านเสียง + Telegram",
             ),
             (
-                "7. การแก้ปัญหาที่พบบ่อย",
-                "• เปิดจอใหม่แล้วจอเก่าปิด: กด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้งแล้วเริ่มใหม่\n"
-                "• RAM เต็ม / เกมแครชเมื่อเปิดหลายจอ: ขยาย Windows Pagefile บน SSD เป็น 32–64 GB + เปิด 'โหมด 100 จอ' + พับจอลง Taskbar\n"
-                "• Windows ขึ้นจอฟ้า SmartScreen ตอนติดตั้ง: กด More info → Run anyway (เป็นเรื่องปกติของไฟล์ติดตั้งที่ยังไม่ได้เซ็นใบรับรอง)",
+                "7. แจ้งเตือน Telegram (เลือกได้ 3 ระดับ)",
+                "• สร้างบอทจาก @BotFather → ใส่ Bot Token & Chat ID ในหัวข้อ 6 (หรือเมนู ตั้งค่า → ตั้งค่า Telegram)\n"
+                "• เลือกระดับแจ้งเตือนได้ 3 แบบ: (1) แจ้งเตือนทุก Action, (2) แจ้งเตือนเฉพาะ Error & Human Verification, หรือ (3) แจ้งเตือนเฉพาะ Human Verification",
+            ),
+            (
+                "8. การแก้ปัญหาที่พบบ่อย (FAQ)",
+                "• เปิดจอใหม่แล้วจอเก่าปิด: กด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้ง หรือตรวจใน '⚙ ตั้งค่า RAM' ให้เปิด Multi Roblox และปิด Auto Close Last Process\n"
+                "• RAM เต็ม / แครชเมื่อเปิดหลายจอ: ขยาย Windows Pagefile 32–64 GB + เปิด 'โหมด 100 จอ'\n"
+                "• Windows SmartScreen ตอนติดตั้ง: กด More info → Run anyway",
             ),
         ]
 
@@ -4607,13 +4910,13 @@ class RobloxRejoinerApp:
         foot = tk.Frame(dlg, bg=BG_CARD)
         foot.pack(fill="x", padx=18, pady=(0, 14))
 
-        import webbrowser
         self._make_btn(
             foot,
-            "ดาวน์โหลด Roblox Account Manager",
-            lambda: webbrowser.open("https://github.com/ic3w0lf22/roblox-account-manager/releases"),
-            bg=BG_INPUT,
-            hover=ACCENT_BLUE,
+            "📦 ติดตั้ง / อัปเดต RAM ในโปรแกรม",
+            lambda: (dlg.destroy(), self.open_ram_updater_dialog()),
+            bg="#155E63",
+            hover=ACCENT_TEAL_HOVER,
+            font=("Segoe UI", 9, "bold"),
             padx=10,
             pady=6,
         ).pack(side="left")

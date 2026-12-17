@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2, Cpu, Download, ExternalLink, Gift, ShieldCheck, Zap } from "lucide-react";
+import { Bell, CheckCircle2, Cpu, Download, ExternalLink, Gamepad2, Gift, Layers, ShieldCheck, Zap } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import type { RouteName } from "../components/Navbar";
@@ -19,6 +19,7 @@ interface LandingProps {
 
 export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [latestVer, setLatestVer] = useState<string>("");
   const [trialEligible, setTrialEligible] = useState<boolean | null>(null);
   const [claimingTrial, setClaimingTrial] = useState(false);
   const [trialError, setTrialError] = useState("");
@@ -33,6 +34,12 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
       .then(({ data }) => {
         if (data) setPlans(data as Plan[]);
       });
+    fetch("/api/releases/latest")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { release?: { version?: string } } | null) => {
+        if (d?.release?.version) setLatestVer(d.release.version);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -75,24 +82,34 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
 
   const features = [
     {
-      icon: <ShieldCheck className="h-5 w-5 text-emerald-400" />,
-      title: "เฝ้าระวังหลุด & กันเปิดซ้ำ Error 273",
-      desc: "ผูก PID + UserID รายไอดี ตรวจจับหลุด/แครช/AFK 278 อัตโนมัติ แยกการ Teleport ย้ายแมพออกจากหลุดจริง",
+      icon: <Layers className="h-5 w-5 text-blue-400" />,
+      title: "Managed RAM Engine (คุมครบจบในตัวเดียว)",
+      desc: "ติดตั้ง/อัปเดต RAM จาก GitHub อัตโนมัติ, ปรับตั้งค่า RAMSettings.ini, ซ่อนหน้าต่าง RAM เบื้องหลัง, เพิ่ม/ลบ/เปิด Browser ไอดีได้ในโปรแกรมเดียว",
     },
     {
-      icon: <Cpu className="h-5 w-5 text-cyan-400" />,
-      title: "รีด RAM & GPU เปิดได้ 10–16 จอ",
-      desc: "โหมดกราฟิกต่ำสุด 15 FPS + ปิดเสียง + ล้าง RAM อัตโนมัติทุก 60 วิ + พับจอและจัดเรียงแถวละ 5–10 จอ",
+      icon: <Gamepad2 className="h-5 w-5 text-cyan-300" />,
+      title: "ค้นหาเกม / Top 20 / VIP Link + โหมด Follow",
+      desc: "ดึง Top 20 เกมฮิตอัปเดตสด, พิมพ์ค้นหาเกมหรือเพิ่ม List เกมเอง, จำ Place ID & VIP Link อัตโนมัติ พร้อมโหมดตัวหลัก Join แล้วตัวอื่น Follow ตาม",
+    },
+    {
+      icon: <ShieldCheck className="h-5 w-5 text-emerald-400" />,
+      title: "Watchdog กันหลุด & แก้ Auth Ticket / Security",
+      desc: "ผูก PID + UserID รายไอดี ตรวจจับหลุด/Error 273/276/529 แยกจาก Teleport, ดึงจอติด Security ให้กดยืนยัน และช่วย Re-login ทันทีเมื่อ Cookie หลุด",
+    },
+    {
+      icon: <Cpu className="h-5 w-5 text-purple-400" />,
+      title: "โหมด 100 จอ, คำนวณจอสูงสุด & Setup Pagefile",
+      desc: "กราฟิกต่ำสุด 15 FPS + ปิดเสียง Roblox ทุกจอผ่าน Volume Mixer + ล้าง RAM อัตโนมัติ + จัดเรียงหน้าต่าง + ขยาย Pagefile 16/32/64 GB",
     },
     {
       icon: <Bell className="h-5 w-5 text-sky-400" />,
-      title: "แจ้งเตือน Telegram ทุก Action ราย ID",
-      desc: "รู้ทันทีจากมือถือเมื่อไอดีหลุด, Auto-Rejoin สำเร็จ, หรือขึ้นหน้ายืนยัน Security",
+      title: "แจ้งเตือน Telegram 3 ระดับ + Auto-Update 1 คลิก",
+      desc: "เลือกแจ้งเตือนได้ 3 แบบ (ทุก Action / Error & Security / เฉพาะ Security) และกดอัปเดตเวอร์ชันใหม่ได้ในตัวโปรแกรม",
     },
     {
       icon: <Zap className="h-5 w-5 text-amber-400" />,
-      title: "เติมวัน PromptPay อัตโนมัติ 24 ชม.",
-      desc: "สแกนจ่ายพร้อมเพย์ อัปโหลดสลิป ตรวจสอบผ่าน SlipOK และรับ License Key ใช้งานได้ทันทีภายใน 3 วินาที",
+      title: "Login Gmail, PromptPay อัตโนมัติ & หลายคีย์ได้",
+      desc: "เข้าสู่ระบบด้วย Gmail หรืออีเมล, ตรวจสลิป SlipOK ภายใน 3 วินาที, และเลือกได้ว่าจะซื้อ Key ใหม่หรือต่ออายุ Key เดิมที่มีอยู่",
     },
   ];
 
@@ -101,17 +118,18 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
       {/* Hero */}
       <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#161b26] via-[#131722] to-[#0f131c] p-8 text-center sm:p-14">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
-          🎁 สมัครสมาชิกวันนี้ ทดลองใช้งานฟรี 7 วันทันที! • รองรับ Windows 10 / 11
+          🎁 สมัครสมาชิกวันนี้ ทดลองใช้งานฟรี 7 วันทันที! • Windows 10 / 11
+          {latestVer ? ` • เวอร์ชันล่าสุด v${latestVer}` : ""}
         </span>
         <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
           ระบบฟาร์ม Roblox หลายจออัตโนมัติ
           <span className="block bg-gradient-to-r from-blue-400 to-cyan-300 bg-clip-text text-transparent">
-            เสถียร ประหยัด RAM ไม่กลัวหลุด
+            คุมครบทุกอย่างในโปรแกรมเดียว รองรับ 100 จอ
           </span>
         </h1>
         <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
-          ทำงานร่วมกับ Roblox Account Manager โดยตรง ปิดจอเก่าก่อน Rejoin, ตรวจจับหลุด/แครชแบบ Teleport-Safe,
-          ล้าง RAM อัตโนมัติ, จัดเรียงหน้าต่าง และส่งแจ้งเตือน Telegram ครบทุกไอดี
+          ผสาน Roblox Account Manager ไว้ในตัวเดียว: โหลด/อัปเดต RAM จาก GitHub, ค้นหาเกม Top 20, ตัวหลัก Join + ตัวอื่น Follow,
+          โหมด 100 จอ + Setup Pagefile, ปิดเสียงทุกจอ, ตรวจจับหลุด/Security และแจ้งเตือน Telegram ครบจบในหน้าต่างเดียว
         </p>
 
         {trialError && (

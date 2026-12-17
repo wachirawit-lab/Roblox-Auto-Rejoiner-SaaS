@@ -271,7 +271,7 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
                   <strong className="text-white">Run anyway</strong> (เป็นเรื่องปกติของโปรแกรมที่เพิ่งเปิดตัว)
                 </li>
                 <li>
-                  ติดตั้งเสร็จแล้วเปิดโปรแกรม → กด <strong>Browse...</strong> เลือกโฟลเดอร์ Roblox Account Manager → วาง{" "}
+                  ติดตั้งเสร็จแล้วเปิดโปรแกรม → กด <strong>โหลด/อัปเดต RAM</strong> เพื่อติดตั้ง RAM อัตโนมัติจาก GitHub (หรือกด <strong>Browse...</strong> เลือกโฟลเดอร์ RAM ที่มีอยู่) → วาง{" "}
                   <strong>License Key</strong> ด้านซ้ายแล้วกด <strong>ยืนยัน Key</strong>
                 </li>
               </ul>
