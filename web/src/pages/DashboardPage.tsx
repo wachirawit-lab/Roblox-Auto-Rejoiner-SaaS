@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, CreditCard, Download, ExternalLink, Info, KeyRound, Laptop, PlusCircle, RefreshCw } from "lucide-react";
+import { Check, Copy, CreditCard, Download, Info, KeyRound, Laptop, PlusCircle, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
@@ -249,15 +249,6 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
                 <Download className="h-4 w-4" /> ดาวน์โหลดตัวติดตั้ง Setup.exe
               </a>
             )}
-            <a
-              href="https://github.com/ic3w0lf22/roblox-account-manager/releases"
-              target="_blank"
-              rel="noreferrer"
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-blue-500/60 hover:bg-slate-800 hover:text-white"
-            >
-              <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
-              ดาวน์โหลด Roblox Account Manager (GitHub)
-            </a>
 
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100/90">
               <div className="flex items-center gap-1.5 font-bold text-amber-300">

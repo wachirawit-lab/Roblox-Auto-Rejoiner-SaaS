@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Cpu,
   Download,
-  ExternalLink,
   Gamepad2,
   KeyRound,
   Layers,
@@ -64,15 +63,6 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
             <Download className="h-3.5 w-3.5" />
             {isLoggedIn ? "ไปหน้าแดชบอร์ด & คัดลอก Key" : "สมัครรับฟรี 7 วัน (รองรับ Gmail)"}
           </button>
-          <a
-            href="https://github.com/ic3w0lf22/roblox-account-manager/releases"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-blue-500/60 hover:text-white"
-          >
-            <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
-            GitHub Roblox Account Manager
-          </a>
         </div>
       ),
     },
