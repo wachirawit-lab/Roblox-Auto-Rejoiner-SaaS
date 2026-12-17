@@ -1693,21 +1693,159 @@ class RobloxMonitor:
             return True  # fail-safe: don't false-trigger disconnect if OS API failed
         return pid in active
 
+    def get_active_shm_owner_pids(self) -> set[int]:
+        """
+        Inspect live Roblox SingleInstanceGuard shared memory sections (*RobloxPlayerBeta.exe.shm)
+        and return any active PIDs currently registered there so we never kill their Tray owner.
+        """
+        pids: set[int] = set()
+        try:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            nt = ctypes.WinDLL("ntdll")
+            k32.OpenFileMappingW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+            k32.OpenFileMappingW.restype = wintypes.HANDLE
+            k32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+            k32.MapViewOfFile.restype = ctypes.c_void_p
+            k32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+
+            sid = wintypes.DWORD(0)
+            k32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid))
+
+            class _UNICODE_STRING(ctypes.Structure):
+                _fields_ = [
+                    ("Length", wintypes.USHORT),
+                    ("MaximumLength", wintypes.USHORT),
+                    ("Buffer", wintypes.LPWSTR),
+                ]
+
+            class _OBJECT_ATTRIBUTES(ctypes.Structure):
+                _fields_ = [
+                    ("Length", wintypes.ULONG),
+                    ("RootDirectory", wintypes.HANDLE),
+                    ("ObjectName", ctypes.POINTER(_UNICODE_STRING)),
+                    ("Attributes", wintypes.ULONG),
+                    ("SecurityDescriptor", ctypes.c_void_p),
+                    ("SecurityQualityOfService", ctypes.c_void_p),
+                ]
+
+            class _OBJECT_DIRECTORY_INFORMATION(ctypes.Structure):
+                _fields_ = [("Name", _UNICODE_STRING), ("TypeName", _UNICODE_STRING)]
+
+            dir_path = f"\\Sessions\\{sid.value}\\BaseNamedObjects"
+            us = _UNICODE_STRING(len(dir_path) * 2, (len(dir_path) + 1) * 2, dir_path)
+            oa = _OBJECT_ATTRIBUTES(ctypes.sizeof(_OBJECT_ATTRIBUTES), None, ctypes.pointer(us), 0, None, None)
+            hdir = wintypes.HANDLE()
+            if nt.NtOpenDirectoryObject(ctypes.byref(hdir), 0x0001, ctypes.byref(oa)) != 0:
+                return pids
+
+            shm_names: List[str] = []
+            try:
+                buf = ctypes.create_string_buffer(65536)
+                ctx = wintypes.ULONG(0)
+                ret_len = wintypes.ULONG(0)
+                restart = True
+                while True:
+                    st2 = nt.NtQueryDirectoryObject(
+                        hdir, buf, len(buf), False, restart, ctypes.byref(ctx), ctypes.byref(ret_len)
+                    )
+                    restart = False
+                    if st2 not in (0, 0x00000105):
+                        break
+                    arr = ctypes.cast(buf, ctypes.POINTER(_OBJECT_DIRECTORY_INFORMATION))
+                    idx = 0
+                    while arr[idx].Name.Buffer:
+                        nm = arr[idx].Name.Buffer
+                        if "robloxplayerbeta.exe.shm" in nm.lower():
+                            shm_names.append(nm)
+                        idx += 1
+                    if st2 == 0:
+                        break
+            finally:
+                k32.CloseHandle(hdir)
+
+            import struct
+
+            for nm in shm_names:
+                hf = k32.OpenFileMappingW(0x0004, False, nm)
+                if not hf:
+                    continue
+                try:
+                    ptr = k32.MapViewOfFile(hf, 0x0004, 0, 0, 16)
+                    if ptr:
+                        try:
+                            raw16 = ctypes.string_at(ptr, 16)
+                            _hwnd, owner_pid, _flag = struct.unpack("<QII", raw16)
+                            if owner_pid and self.is_pid_alive(owner_pid):
+                                pids.add(int(owner_pid))
+                        finally:
+                            k32.UnmapViewOfFile(ptr)
+                finally:
+                    k32.CloseHandle(hf)
+        except Exception:
+            pass
+        return pids
+
+    @staticmethod
+    def detect_recent_single_instance_crash(since_epoch: float) -> Optional[str]:
+        """
+        Detect Roblox's `SingleInstanceGuard.cpp(146) Invalid window handle / error: 1400`
+        instant startup crash (~1.3 KB log) caused by a stale `ROBLOX_singletonEvent` + `.shm`.
+        """
+        log_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
+        if not log_dir.is_dir():
+            return None
+        try:
+            small_recent: List[Tuple[float, Path]] = []
+            for p in log_dir.glob("*_last.log"):
+                try:
+                    st = p.stat()
+                    if st.st_mtime >= since_epoch - 2.0 and 0 < st.st_size <= 32_768:
+                        small_recent.append((st.st_mtime, p))
+                except Exception:
+                    continue
+            small_recent.sort(key=lambda x: x[0], reverse=True)
+            candidates = [p for _, p in small_recent[:12]]
+        except Exception:
+            return None
+
+        for p in candidates:
+            try:
+                txt = p.read_text(encoding="utf-8", errors="ignore")
+                if (
+                    "SingleInstanceGuard.cpp" in txt
+                    and (
+                        "Invalid window handle" in txt
+                        or "Failed to send message ID" in txt
+                        or "error: 1400" in txt
+                    )
+                ) or (
+                    "RBXCRASH: UnhandledException" in txt
+                    and "ReadyForFlagFetch completed" in txt
+                ):
+                    return f"Roblox แครชทันทีตอนเปิด (SingleInstanceGuard / ROBLOX_singletonEvent ค้าง ใน {p.name})"
+            except Exception:
+                continue
+        return None
+
     def cleanup_hidden_tray_zombies(self, min_age_seconds: float = 30.0) -> int:
         """
         Close hidden zombie `--launch-to-tray` RobloxPlayerBeta processes (no visible window
-        and no active game UDP socket) that waste RAM/CPU and exhaust Roblox's log file slots.
+        and no active game UDP socket), NEVER killing any active SingleInstanceGuard `.shm` owner
+        while other Roblox clients are running (which would break future launches with error 1400).
         """
         self._refresh_process_metadata(force=True)
         raw = self._snapshot_roblox_pids()
         active_udp = self.get_pids_with_active_game_udp()
         if active_udp is None:
             return 0
+        shm_owners = self.get_active_shm_owner_pids()
 
         now_ft = time.time()
         closed = 0
         for pid, _exe in raw:
             if not self._tray_cache.get(pid, False):
+                continue
+            if pid in shm_owners:
                 continue
             if pid in active_udp:
                 continue

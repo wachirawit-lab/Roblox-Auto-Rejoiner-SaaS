@@ -1,8 +1,8 @@
 {
-  "version": "1.2.0",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.0.exe",
-  "sha256": "f623dc50b6e9cc6b6048235b3c62e3f8c00fe45069b406b0d4a2dc6a68ba21fe",
-  "changelog": "1) ระบบเข้าสู่ระบบสมาชิกในโปรแกรมโดยตรง (อีเมล/รหัสผ่าน, สมัครใหม่, ลืมรหัสผ่าน และเข้าสู่ระบบด้วย Gmail) พร้อมเก็บ Session ด้วย Windows DPAPI Vault 2) ระบบเติมวันใช้งาน & ซื้อคีย์ PromptPay QR + แนบสลิป SlipOK ตรวจอัตโนมัติในตัวโปรแกรม (+ กดรับ Trial 7 วัน และรีเซ็ต HWID ย้ายเครื่อง) 3) ระบบ Cloud Sync แบบ Zero-Knowledge E2EE (AES-256-GCM + PBKDF2 600,000 รอบ + AAD Binding + SHA-256) สำรอง/กู้คืนการตั้งค่า Auto Rejoiner, RAMSettings.ini และ AccountData.json (Opt-in) ย้อนหลังได้ 5 เวอร์ชัน",
+  "version": "1.2.1",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.2.1.exe",
+  "sha256": "3bfb793a9d8b4e3de37f08de81da40e6c848e0187f7e9aba97f7e68587c6436b",
+  "changelog": "1) ให้ขึ้นหน้าเตือน Login ใหม่ใน RAM เพียงครั้งเดียวต่อไอดี/เซสชัน หากผู้ใช้ข้ามหรือ Login แล้วยังเข้าเกมไม่สำเร็จ จะถือว่าบัญชีโดนแบน/ระงับและข้ามให้อัตโนมัติทันทีโดยไม่เด้งถามซ้ำอีก 2) ป้องกันและแก้ปัญหาเปิด Roblox ไม่ขึ้นตอนซ่อน RAM (Roblox SingleInstanceGuard Error 1400 / ROBLOX_singletonEvent ค้างจาก Tray): ห้ามปิดโปรเซส Tray เจ้าของ .shm ขณะจออื่นเปิดอยู่ และตรวจจับแครชตอนเปิดเพื่อรีเซ็ต Multi-Roblox ให้อัตโนมัติ",
   "is_mandatory": false,
-  "published_at": "2026-12-17T09:19:06Z"
+  "published_at": "2026-12-17T09:44:16Z"
 }

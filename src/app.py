@@ -94,6 +94,10 @@ class _RAMAuthExpiredError(RAMError):
         )
 
 
+class _SingleInstanceCrashError(_SingletonConflict):
+    """Raised when Roblox crashes in 0.2s at startup due to poisoned SingleInstanceGuard (.shm/Event)."""
+
+
 class _RAMBannedError(RAMError):
     """Raised when RAM or Roblox shows the account itself is banned or terminated."""
 
@@ -138,6 +142,7 @@ class RobloxRejoinerApp:
         self._relogin_popup: Optional[tk.Toplevel] = None
         self._ram_dialog_lock = threading.Lock()
         self._session_banned_accounts: Dict[str, str] = {}
+        self._login_prompted_once: set[str] = set()
         self._sec_scan_busy = False
         self._idle_sync_busy = False
         self._license_verify_busy = False
@@ -3445,14 +3450,22 @@ class RobloxRejoinerApp:
                     self._sec_scan_busy = False
                 if idle_ban_msgs:
                     self._mark_account_banned_for_session(idle_auth_user, idle_ban_msgs[0])
-                elif idle_auth_msgs:
-                    st = self.tracked_states.get(idle_auth_user) if idle_auth_user else None
-                    self._handle_ram_auth_expired(
-                        idle_auth_user,
-                        st,
-                        wait_for_user=False,
-                        raw_message=idle_auth_msgs[0],
-                    )
+                elif idle_auth_msgs and idle_auth_user:
+                    if self._is_account_banned_for_session(idle_auth_user):
+                        pass
+                    elif idle_auth_user in self._login_prompted_once:
+                        self._mark_account_banned_for_session(
+                            idle_auth_user,
+                            f"Login ใหม่แล้วไม่สำเร็จ ({idle_auth_msgs[0]})",
+                        )
+                    elif not (self._relogin_popup and self._relogin_popup.winfo_exists()):
+                        st = self.tracked_states.get(idle_auth_user)
+                        self._handle_ram_auth_expired(
+                            idle_auth_user,
+                            st,
+                            wait_for_user=False,
+                            raw_message=idle_auth_msgs[0],
+                        )
                 self.root.after(0, lambda: self._handle_global_security_scan(found))
 
             threading.Thread(target=_scan, daemon=True).start()
@@ -3697,6 +3710,8 @@ class RobloxRejoinerApp:
             self._relogin_popup = None
             if popup.winfo_exists():
                 popup.destroy()
+            if self.config.ram_hidden_mode:
+                self.controller.set_main_window_visible(False)
             if done_evt is not None and choice_holder is not None:
                 choice_holder[:] = ["rejoin"]
                 done_evt.set()
@@ -3707,6 +3722,14 @@ class RobloxRejoinerApp:
             self._relogin_popup = None
             if popup.winfo_exists():
                 popup.destroy()
+            if self.config.ram_hidden_mode:
+                self.controller.set_main_window_visible(False)
+            if username and not self._is_account_banned_for_session(username):
+                self._mark_account_banned_for_session(
+                    username,
+                    "ไม่ได้ Login ใหม่ / ข้ามบัญชี (ถือว่าโดนแบน/ระงับ — ข้ามจนเปิดโปรแกรมใหม่)",
+                    notify=False,
+                )
             if done_evt is not None and choice_holder is not None:
                 choice_holder[:] = ["skip"]
                 done_evt.set()
@@ -3773,6 +3796,15 @@ class RobloxRejoinerApp:
             if username in banned_hit:
                 self._mark_account_banned_for_session(username, banned_hit[username])
                 return "skip"
+            if username in self._login_prompted_once:
+                self._mark_account_banned_for_session(
+                    username,
+                    f"ขึ้นหน้า Login แล้วแต่ยังไม่สำเร็จ ({raw_message or 'คาดว่าบัญชีโดนแบน/ระงับ'})",
+                )
+                return "skip"
+            self._login_prompted_once.add(username)
+        elif self._relogin_popup and self._relogin_popup.winfo_exists():
+            return "skip"
         label = username or "RAM"
         if state is not None:
             state.auth_expired = True
@@ -3823,9 +3855,19 @@ class RobloxRejoinerApp:
                     if self._relogin_popup and self._relogin_popup.winfo_exists():
                         self._relogin_popup.destroy()
                     self._relogin_popup = None
+                    if self.config.ram_hidden_mode:
+                        self.controller.set_main_window_visible(False)
 
                 self.root.after(0, _close_pop)
                 return "stop"
+            if self.config.ram_hidden_mode:
+                self.controller.set_main_window_visible(False)
+            if choice_holder[0] == "skip" and username and not self._is_account_banned_for_session(username):
+                self._mark_account_banned_for_session(
+                    username,
+                    "ไม่ได้ Login ใหม่ / ข้ามบัญชี (ถือว่าโดนแบน/ระงับ)",
+                    notify=False,
+                )
             return choice_holder[0]
         return "skip"
 
@@ -5889,6 +5931,7 @@ class RobloxRejoinerApp:
 
         self._check_ram_error_dialogs()
         before_pids = self.monitor.get_all_roblox_pids()
+        launch_wall_ts = time.time()
         eff_click_mode = "background" if self.config.ram_hidden_mode else cfg.click_mode
 
         ws_launched = False
@@ -6026,6 +6069,10 @@ class RobloxRejoinerApp:
                         raise _RAMBannedError(username, ban_err_hits[0])
                     if auth_err_hits:
                         raise _RAMAuthExpiredError(username, auth_err_hits[0])
+            if proc is None and not self.stop_event.is_set():
+                si_crash = self.monitor.detect_recent_single_instance_crash(launch_wall_ts)
+                if si_crash:
+                    raise _SingleInstanceCrashError(si_crash)
             if proc and proc.pid in self._other_tracked_pids(username):
                 proc = None
             if proc:
@@ -6195,6 +6242,14 @@ class RobloxRejoinerApp:
                         return
                 self.log(f"เลือก '{username}' -> กด '{cfg.action}' สำเร็จ", "success")
                 self._set_run_banner("สถานะ: เสร็จสิ้น", f"Rejoin {username} เรียบร้อยแล้ว", ACCENT_GREEN_HOVER)
+            except _SingleInstanceCrashError as exc:
+                self.log(f"⛔ [{username}] {exc} — แนะนำกด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้ง", "error")
+                self.telegram.notify("❌", "Roblox แครชตอนเปิด (SingleInstanceGuard)", str(exc), username=username, category="error")
+                self._set_run_banner(
+                    "⛔ Roblox แครชตอนเปิด (Tray ค้าง)",
+                    "กด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้งเพื่อเคลียร์ ROBLOX_singletonEvent",
+                    ACCENT_RED_HOVER,
+                )
             except _RAMBannedError as exc:
                 self._mark_account_banned_for_session(exc.username, exc.raw_message)
                 self._set_run_banner(
@@ -6900,13 +6955,29 @@ class RobloxRejoinerApp:
                 if not need_retry:
                     break
                 if retry_attempt >= 2:
-                    self.log(f"❌ [{username}] ลองปิดและเปิดใหม่ครบ 2 ครั้งแล้วยังค้าง — ข้ามไปไอดีถัดไป (Watchdog จะคอยเปิดซ้ำให้อีก)", "error")
+                    if username in self._login_prompted_once and (state is None or state.status != "online"):
+                        self._mark_account_banned_for_session(
+                            username,
+                            "ขึ้นหน้า Login แล้วแต่ยังเข้าเกมไม่สำเร็จ — ถือว่าบัญชีโดนแบน/ระงับ",
+                        )
+                    else:
+                        self.log(f"❌ [{username}] ลองปิดและเปิดใหม่ครบ 2 ครั้งแล้วยังค้าง — ข้ามไปไอดีถัดไป (Watchdog จะคอยเปิดซ้ำให้อีก)", "error")
                     break
                 self.log(f"🔄 [{username}] ปิดตัวค้างแล้วกำลังเปิดใหม่อัตโนมัติ...", "info")
                 self._sleep_interruptible(1.5)
 
             if self.stop_event.is_set():
                 return False
+            if (
+                username in self._login_prompted_once
+                and not self._is_account_banned_for_session(username)
+                and (state is None or state.status != "online")
+            ):
+                self._mark_account_banned_for_session(
+                    username,
+                    "ขึ้นหน้า Login แล้วแต่ยังเข้าเกมไม่สำเร็จ — ถือว่าบัญชีโดนแบน/ระงับ",
+                )
+                continue
 
             if before_live:
                 kicked = self.monitor.detect_singleton_kicks(before_live)
@@ -7148,6 +7219,10 @@ class RobloxRejoinerApp:
                 self.log(f"[{u}] ยังไม่ได้เปิดเกม -> กำลังเปิดให้...", "warn")
                 try:
                     self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
+                except _SingleInstanceCrashError as exc:
+                    self.log(f"⛔ [{u}] {exc}", "error")
+                    if self._auto_reset_multi_roblox_blocking(str(exc)):
+                        break
                 except _RAMBannedError as exc:
                     self._mark_account_banned_for_session(u, exc.raw_message)
                 except _RAMAuthExpiredError as exc:
@@ -7159,7 +7234,10 @@ class RobloxRejoinerApp:
                         try:
                             self._launch_and_track_account(u, cfg, capture_timeout=15.0, close_own_old=False)
                         except RAMError as retry_exc:
-                            self.log(f"[{u}] เปิดเกมหลัง Login ใหม่ไม่สำเร็จ: {retry_exc}", "error")
+                            self._mark_account_banned_for_session(
+                                u,
+                                f"หลัง Login แล้วยังเปิดเกมไม่สำเร็จ ({retry_exc}) — ถือว่าโดนแบน/ระงับ",
+                            )
                 except RAMError as exc:
                     self.log(f"[{u}] เปิดเกมไม่สำเร็จ: {exc}", "error")
 
@@ -7394,6 +7472,12 @@ class RobloxRejoinerApp:
                         f"PID ใหม่: {st.pid or '-'}",
                         username=username,
                     )
+                except _SingleInstanceCrashError as exc:
+                    self.log(f"⛔ [{username}] {exc}", "error")
+                    if self._auto_reset_multi_roblox_blocking(str(exc)):
+                        just_reset_multi = True
+                        break
+                    st.last_rejoin_at = time.monotonic()
                 except _RAMBannedError as exc:
                     self._mark_account_banned_for_session(username, exc.raw_message)
                     st.last_rejoin_at = time.monotonic()
@@ -7410,7 +7494,10 @@ class RobloxRejoinerApp:
                             st.last_rejoin_at = time.monotonic()
                         except RAMError as retry_exc:
                             st.last_rejoin_at = time.monotonic()
-                            self.log(f"[{username}] Auto-Rejoin หลัง Login ใหม่ไม่สำเร็จ: {retry_exc}", "error")
+                            self._mark_account_banned_for_session(
+                                username,
+                                f"หลัง Login แล้วยัง Rejoin ไม่สำเร็จ ({retry_exc}) — ถือว่าโดนแบน/ระงับ",
+                            )
                     else:
                         st.last_rejoin_at = time.monotonic()
                 except RAMError as exc:
