@@ -181,6 +181,9 @@ class RobloxRejoinerApp:
         self._farm_heartbeat_jitter_sec: float = random.uniform(-30.0, 30.0)
         self._farm_table_missing: bool = False
         self._pid_start_wall_cache: Dict[int, float] = {}
+        self._manual_rejoin_lock = threading.Lock()
+        self._manual_rejoin_queue: List[str] = []
+        self._manual_rejoin_event = threading.Event()
 
         self._setup_window()
         self._build_ui()
@@ -6691,6 +6694,32 @@ class RobloxRejoinerApp:
             row = tk.Frame(self.acc_list_frame, bg=row_bg)
             row.pack(fill="x", padx=4, pady=2)
 
+            # Pack right-side action buttons FIRST so long usernames/status text never clip or hide ▶ Rejoin
+            btn_one = self._make_btn(
+                row,
+                "▶ Rejoin",
+                lambda u=acc.username: self.run_single_account(u),
+                bg=BG_INPUT,
+                hover=ACCENT_BLUE,
+                font=(UI_FONT, 8, "bold"),
+                padx=8,
+                pady=3,
+            )
+            btn_one.pack(side="right", padx=(3, 8), pady=6)
+            self.single_run_buttons.append(btn_one)
+
+            btn_browser = self._make_btn(
+                row,
+                "🌐",
+                lambda u=acc.username: self.open_ram_browser_for_account(u),
+                bg=BG_INPUT,
+                hover="#0EA5E9",
+                font=(UI_FONT, 8),
+                padx=6,
+                pady=3,
+            )
+            btn_browser.pack(side="right", padx=(2, 0), pady=6)
+
             left_col = tk.Frame(row, bg=row_bg)
             left_col.pack(side="left", fill="x", expand=True, padx=(6, 4), pady=4)
 
@@ -6752,33 +6781,6 @@ class RobloxRejoinerApp:
             )
             lbl_st.pack(anchor="w", padx=(22, 0))
             self.account_status_labels[acc.username] = lbl_st
-
-            btn_one = self._make_btn(
-                row,
-                "▶ Rejoin",
-                lambda u=acc.username: self.run_single_account(u),
-                bg=BG_INPUT,
-                hover=ACCENT_BLUE,
-                font=(UI_FONT, 8, "bold"),
-                padx=8,
-                pady=3,
-            )
-            btn_one.pack(side="right", padx=(3, 8), pady=6)
-            if self.is_running:
-                btn_one.configure(state="disabled")
-            self.single_run_buttons.append(btn_one)
-
-            btn_browser = self._make_btn(
-                row,
-                "🌐",
-                lambda u=acc.username: self.open_ram_browser_for_account(u),
-                bg=BG_INPUT,
-                hover="#0EA5E9",
-                font=(UI_FONT, 8),
-                padx=6,
-                pady=3,
-            )
-            btn_browser.pack(side="right", padx=(2, 0), pady=6)
 
             def _popup_acc_menu(event: tk.Event, u: str = acc.username) -> None:
                 m = tk.Menu(self.root, tearoff=0)
@@ -7470,15 +7472,91 @@ class RobloxRejoinerApp:
             self.btn_start_loop.configure(state=state_idle)
             self.btn_watchdog.configure(state=state_idle)
             self.btn_stop.configure(state=state_run)
+            # Keep per-account ▶ Rejoin buttons clickable even while Watchdog / Loop is active
             for b in self.single_run_buttons:
                 if b.winfo_exists():
-                    b.configure(state=state_idle)
+                    b.configure(state="normal")
 
         self.root.after(0, _apply)
 
+    def _clear_manual_rejoin_queue(self) -> None:
+        with self._manual_rejoin_lock:
+            self._manual_rejoin_queue.clear()
+            self._manual_rejoin_event.clear()
+
+    def _enqueue_manual_rejoin(self, username: str) -> bool:
+        with self._manual_rejoin_lock:
+            if username in self._manual_rejoin_queue:
+                self._manual_rejoin_event.set()
+                return False
+            self._manual_rejoin_queue.append(username)
+            self._manual_rejoin_event.set()
+            return True
+
+    def _pop_manual_rejoin(self) -> Optional[str]:
+        with self._manual_rejoin_lock:
+            if not self._manual_rejoin_queue:
+                self._manual_rejoin_event.clear()
+                return None
+            u = self._manual_rejoin_queue.pop(0)
+            if not self._manual_rejoin_queue:
+                self._manual_rejoin_event.clear()
+            return u
+
+    def _process_manual_rejoin_queue(self, cfg: AppConfig) -> int:
+        """Execute queued single-account ▶ Rejoin requests safely on the active worker thread."""
+        done_count = 0
+        while not self.stop_event.is_set():
+            username = self._pop_manual_rejoin()
+            if not username:
+                break
+            if self._is_account_banned_for_session(username):
+                self.log(
+                    f"⛔ ข้ามคำสั่ง Rejoin '{username}': บัญชีติดสถานะโดนแบน (ติ๊กเลือกใหม่เพื่อลองเข้า)",
+                    "warn",
+                )
+                continue
+            try:
+                if not self._preflight_check_banned_accounts([username], log_summary=False):
+                    self.log(f"⛔ [{username}] ตรวจพบว่าบัญชีโดนแบน — ข้ามการ Rejoin", "warn")
+                    continue
+                self.log(f"⚡ [{username}] กำลัง Rejoin ทันทีตามคำสั่ง (ไม่หยุดโหมดปัจจุบัน)...", "info")
+                self._set_run_banner(
+                    f"⚡ กำลัง Rejoin ทันที: {username}",
+                    "ปิดจอเก่าของไอดีนี้ (ถ้ามี) แล้วเปิดเข้าเกมใหม่...",
+                    ACCENT_BLUE_HOVER,
+                )
+                st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
+                st.auth_expired = False
+                st.pending_disconnect_at = None
+                st.hung_since = None
+                self._launch_and_track_account(
+                    username=username,
+                    cfg=cfg,
+                    capture_timeout=12.0,
+                    close_own_old=bool(cfg.close_old_before_rejoin),
+                )
+                st.rejoin_count += 1
+                done_count += 1
+                self.log(f"⚡ [{username}] Rejoin ทันทีสำเร็จ (ระบบเฝ้าระวัง/วนลูปยังทำงานต่อตามปกติ)", "success")
+            except _SingleInstanceCrashError as exc:
+                self.log(f"⛔ [{username}] {exc} — แนะนำกด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้ง", "error")
+            except _RAMBannedError as exc:
+                self._mark_account_banned_for_session(exc.username, exc.raw_message)
+            except _RAMAuthExpiredError as exc:
+                self._handle_ram_auth_expired(
+                    exc.username,
+                    self.tracked_states.get(exc.username),
+                    wait_for_user=False,
+                    raw_message=exc.raw_message,
+                )
+            except RAMError as exc:
+                self.log(f"ผิดพลาดขณะ Rejoin ({username}): {exc}", "error")
+            except Exception as exc:
+                self.log(f"ผิดพลาดขณะ Rejoin ({username}): {exc}", "error")
+        return done_count
+
     def run_single_account(self, username: str) -> None:
-        if self.is_running:
-            return
         if self._is_account_banned_for_session(username):
             self.log(
                 f"⛔ ข้าม '{username}': บัญชีติดสถานะโดนแบน (หากต้องการลองเข้าใหม่ ให้ติ๊กเลือกช่องหน้าชื่อไอดีนี้ก่อน)",
@@ -7490,6 +7568,21 @@ class RobloxRejoinerApp:
                 ACCENT_RED_HOVER,
             )
             return
+
+        # If Watchdog / Loop / Run-Once is already running, queue this account to run immediately
+        # on the active worker thread without stopping automation or colliding over RAM clicks.
+        if self.is_running:
+            added = self._enqueue_manual_rejoin(username)
+            if added:
+                self._update_account_badge(username, "joining", "⚡ รอคิว Rejoin ทันที...")
+                self.log(
+                    f"⚡ [{username}] รับคำสั่ง Rejoin ทันทีแล้ว — กำลังสลับมาเปิดไอดีนี้โดยไม่หยุดโหมดปัจจุบัน",
+                    "info",
+                )
+            else:
+                self.log(f"⚡ [{username}] อยู่ในคิว Rejoin ทันทีแล้ว กำลังรอทำรายการ", "info")
+            return
+
         if not self._ensure_valid_license_for_run():
             return
         if not self._ensure_roblox_player_installed():
@@ -7505,6 +7598,7 @@ class RobloxRejoinerApp:
             cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id, cfg.telegram_notify_mode
         )
         self.stop_event.clear()
+        self._clear_manual_rejoin_queue()
         self._set_controls_running(True)
 
         def _worker() -> None:
@@ -7579,7 +7673,12 @@ class RobloxRejoinerApp:
                 self.log(f"ผิดพลาด ({username}): {exc}", "error")
                 self.telegram.notify("❌", f"กด {cfg.action} ไม่สำเร็จ", str(exc).splitlines()[0], username=username, category="error")
                 self._set_run_banner("สถานะ: เกิดข้อผิดพลาด", str(exc).splitlines()[0], ACCENT_RED_HOVER)
+            except Exception as exc:
+                self.log(f"ผิดพลาด ({username}): {exc}", "error")
+                self._set_run_banner("สถานะ: เกิดข้อผิดพลาด", str(exc).splitlines()[0], ACCENT_RED_HOVER)
             finally:
+                if not self.stop_event.is_set() and self._manual_rejoin_event.is_set():
+                    self._process_manual_rejoin_queue(cfg)
                 self._set_controls_running(False)
 
         self.worker_thread = threading.Thread(target=_worker, daemon=True)
@@ -7618,6 +7717,7 @@ class RobloxRejoinerApp:
             cfg.telegram_enabled, cfg.telegram_bot_token, cfg.telegram_chat_id, cfg.telegram_notify_mode
         )
         self.stop_event.clear()
+        self._clear_manual_rejoin_queue()
         self.round_count = 0
         self._current_run_mode = mode
         self._session_started_at_wall = time.time()
@@ -7844,17 +7944,28 @@ class RobloxRejoinerApp:
     def stop_work(self) -> None:
         if not self.is_running:
             return
+        self._clear_manual_rejoin_queue()
         self.stop_event.set()
         self.skip_verify_event.set()
         self.log("กำลังหยุดการทำงานตามคำสั่ง...", "warn")
         self._set_run_banner("สถานะ: กำลังหยุด...", "รอจบขั้นตอนปัจจุบัน", ACCENT_AMBER)
 
-    def _sleep_interruptible(self, seconds: float, title: str = "", countdown_prefix: str = "") -> bool:
+    def _sleep_interruptible(
+        self,
+        seconds: float,
+        title: str = "",
+        countdown_prefix: str = "",
+        manual_rejoin_cfg: Optional[AppConfig] = None,
+    ) -> bool:
         if seconds <= 0:
             return not self.stop_event.is_set()
 
         end_time = time.monotonic() + seconds
         while not self.stop_event.is_set():
+            if manual_rejoin_cfg is not None and self._manual_rejoin_event.is_set():
+                self._process_manual_rejoin_queue(manual_rejoin_cfg)
+                if self.stop_event.is_set():
+                    return False
             remaining = end_time - time.monotonic()
             if remaining <= 0:
                 return True
@@ -8057,7 +8168,10 @@ class RobloxRejoinerApp:
     def _execute_one_round(self, cfg: AppConfig) -> bool:
         for attempt in range(2):
             try:
-                return self._execute_one_round_inner(cfg)
+                ok = self._execute_one_round_inner(cfg)
+                if ok and not self.stop_event.is_set() and self._manual_rejoin_event.is_set():
+                    self._process_manual_rejoin_queue(cfg)
+                return ok
             except _SingletonConflict as exc:
                 self.log(f"⛔ {exc}", "error")
                 if attempt == 0 and self._auto_reset_multi_roblox_blocking(str(exc)):
@@ -8828,6 +8942,10 @@ class RobloxRejoinerApp:
         total_rejoins = 0
         singleton_conflict_detected = False
         while not self.stop_event.is_set():
+            if self._manual_rejoin_event.is_set():
+                total_rejoins += self._process_manual_rejoin_queue(cfg)
+                if self.stop_event.is_set():
+                    break
             # Always reconcile live windows to their true UserID owner before checking disconnects
             self._sync_all_states_by_userid()
             online_count = 0
@@ -8836,6 +8954,10 @@ class RobloxRejoinerApp:
             for username in usernames:
                 if self.stop_event.is_set():
                     break
+                if self._manual_rejoin_event.is_set():
+                    total_rejoins += self._process_manual_rejoin_queue(cfg)
+                    if self.stop_event.is_set():
+                        break
                 st = self.tracked_states.setdefault(username, AccountMonitorState(username=username))
                 if self._is_account_banned_for_session(username) or st.banned_in_session:
                     if not self._is_account_banned_for_session(username):
@@ -9202,7 +9324,15 @@ class RobloxRejoinerApp:
                 f"เช็คทุก ~{int(wait_iv)} วิ | Auto-Rejoin ไปแล้ว {total_rejoins} ครั้ง (กด Esc เพื่อหยุด)",
                 ACCENT_AMBER if verify_count else ACCENT_TEAL_HOVER,
             )
-            self.stop_event.wait(wait_iv)
+            wait_end = time.monotonic() + wait_iv
+            while not self.stop_event.is_set():
+                if self._manual_rejoin_event.is_set():
+                    total_rejoins += self._process_manual_rejoin_queue(cfg)
+                    break
+                rem = wait_end - time.monotonic()
+                if rem <= 0:
+                    break
+                self.stop_event.wait(min(0.25, rem))
 
         if not singleton_conflict_detected:
             self._set_run_banner(
@@ -9255,6 +9385,7 @@ class RobloxRejoinerApp:
                     max(1, first_wait),
                     title="สถานะ: รอเริ่มรอบแรก (Auto Loop)",
                     countdown_prefix="เริ่มรอบแรกในอีก:",
+                    manual_rejoin_cfg=cfg,
                 ):
                     self._set_run_banner("สถานะ: หยุดการทำงานแล้ว", "ยกเลิกโหมดวนลูปแล้ว", ACCENT_AMBER)
                     return
@@ -9267,6 +9398,7 @@ class RobloxRejoinerApp:
                     max(1, loop_wait),
                     title=f"สถานะ: รอเริ่มรอบถัดไป (เสร็จแล้ว {self.round_count} รอบ)",
                     countdown_prefix="รอบถัดไปในอีก:",
+                    manual_rejoin_cfg=cfg,
                 ):
                     break
 

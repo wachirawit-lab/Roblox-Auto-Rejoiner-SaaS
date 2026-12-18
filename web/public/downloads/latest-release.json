@@ -1,8 +1,8 @@
 {
-  "version": "1.4.6",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.6.exe",
-  "sha256": "3e29cc560600ab61572c4de977d82f875ab4482cbc67cd37dcf7756aa330c89b",
-  "changelog": "ปรับระบบ Live Farm Monitor ให้ประหยัดโควต้า Supabase รองรับ 1,000+ เครื่อง (ส่งทันทีเมื่อสถานะเปลี่ยน + เช็กชีพจรทุก 15 นาทีแบบ Opt-in, เปลี่ยนหน้าเว็บเป็น Smart Polling + Delta Check ไม่ใช้ select(*) และหยุดดึงอัตโนมัติเมื่อพับแท็บ, ลดประวัติ Cloud Backup เหลือ 3 เวอร์ชัน/Slot)",
+  "version": "1.4.7",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.7.exe",
+  "sha256": "eccdab1e00f9393be8402898a11e5ba6b72800359e5c1b6b12d14acf8cdb4650",
+  "changelog": "ปลดล็อกปุ่ม ▶ Rejoin รายไอดีให้กดได้ทันทีแม้ขณะเปิดโหมด Watchdog หรือวนลูปตั้งเวลาอยู่ (ทำงานผ่านคิวปลอดภัยโดยไม่ต้องหยุดระบบ) และแก้บั๊กปุ่ม ▶ Rejoin โดนข้อความสถานะยาวดันตกขอบขวา",
   "is_mandatory": false,
-  "published_at": "2026-12-17T19:59:04Z"
+  "published_at": "2026-12-18T02:50:54Z"
 }
