@@ -104,7 +104,8 @@ async function handleLinkCodeConsume(
   db: SupabaseAdmin,
   discordUser: { id: string; username: string },
   rawCode: string,
-  origin: string
+  origin: string,
+  waitUntil?: (p: Promise<unknown>) => void
 ): Promise<Response> {
   const code = rawCode.trim().toUpperCase();
   if (!/^[A-Z0-9]{6,12}$/.test(code)) {
@@ -126,22 +127,22 @@ async function handleLinkCodeConsume(
     return ephemeralMsg("⌛ รหัสนี้หมดอายุแล้ว (มีอายุ 10 นาที) กรุณากดสร้างรหัสใหม่ที่หน้าแดชบอร์ดครับ");
   }
 
-  // Atomically claim the code
-  const claimed = await db.update<{ code: string }>(
-    "discord_link_codes",
-    `code=eq.${encodeURIComponent(code)}&used_at=is.null`,
-    { used_at: new Date().toISOString() }
-  );
+  const [claimed, profRows] = await Promise.all([
+    db.update<{ code: string }>(
+      "discord_link_codes",
+      `code=eq.${encodeURIComponent(code)}&used_at=is.null`,
+      { used_at: new Date().toISOString() }
+    ),
+    db.select<ProfileRow>(
+      "profiles",
+      `id=eq.${encodeURIComponent(rec.user_id)}&select=id,email,display_name,role,is_banned,vip_expires_at,discord_user_id&limit=1`
+    ),
+  ]);
   if (!claimed.length) {
     return ephemeralMsg("⚠️ รหัสนี้ถูกใช้งานไปแล้ว");
   }
-
-  const profRows = await db.select<ProfileRow>(
-    "profiles",
-    `id=eq.${encodeURIComponent(rec.user_id)}&select=id,email,display_name,role,is_banned,vip_expires_at,discord_user_id&limit=1`
-  );
   const prof = profRows[0];
-  return finishDiscordAccountLink(env, db, discordUser, prof, origin);
+  return finishDiscordAccountLink(env, db, discordUser, prof, origin, waitUntil);
 }
 
 async function finishDiscordAccountLink(
@@ -149,7 +150,8 @@ async function finishDiscordAccountLink(
   db: SupabaseAdmin,
   discordUser: { id: string; username: string },
   prof: ProfileRow | undefined,
-  origin: string
+  origin: string,
+  waitUntil?: (p: Promise<unknown>) => void
 ): Promise<Response> {
   if (!prof) {
     return ephemeralMsg("❌ ไม่พบข้อมูลบัญชี SAAS นี้");
@@ -158,34 +160,40 @@ async function finishDiscordAccountLink(
     return ephemeralMsg("⛔ บัญชีนี้ถูกระงับการใช้งาน");
   }
 
-  // Clear any old profile that previously held this discord_user_id (if re-linking)
+  // Clear any old profile that previously held this discord_user_id, then bind new one
   await db
-    .update("profiles", `discord_user_id=eq.${encodeURIComponent(discordUser.id)}`, {
+    .update("profiles", `discord_user_id=eq.${encodeURIComponent(discordUser.id)}&id=neq.${encodeURIComponent(prof.id)}`, {
       discord_user_id: null,
       discord_username: null,
       discord_alert_thread_id: null,
     })
     .catch(() => undefined);
 
-  await db.update("profiles", `id=eq.${encodeURIComponent(prof.id)}`, {
-    discord_user_id: discordUser.id,
-    discord_username: discordUser.username.slice(0, 64),
-    discord_linked_at: new Date().toISOString(),
-  });
-
-  const activeLic = await db
-    .select<{ id: string }>(
-      "licenses",
-      `user_id=eq.${encodeURIComponent(prof.id)}&status=eq.active&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=id&limit=1`
-    )
-    .catch(() => []);
+  const [, activeLic] = await Promise.all([
+    db.update("profiles", `id=eq.${encodeURIComponent(prof.id)}`, {
+      discord_user_id: discordUser.id,
+      discord_username: discordUser.username.slice(0, 64),
+      discord_linked_at: new Date().toISOString(),
+    }),
+    db
+      .select<{ id: string }>(
+        "licenses",
+        `user_id=eq.${encodeURIComponent(prof.id)}&status=eq.active&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=id&limit=1`
+      )
+      .catch(() => []),
+  ]);
 
   const vipOn = isUserVip(prof);
-  await syncDiscordRoles(env, discordUser.id, {
+  const roleJob = syncDiscordRoles(env, discordUser.id, {
     isMember: true,
     isCustomer: activeLic.length > 0,
     isVip: vipOn,
-  });
+  }).catch(() => undefined);
+  if (waitUntil) {
+    waitUntil(roleJob);
+  } else {
+    await roleJob;
+  }
 
   return ephemeralMsg(
     "",
@@ -218,7 +226,8 @@ async function handleLinkWithWebCredentials(
   discordUser: { id: string; username: string },
   emailRaw: string,
   passwordRaw: string,
-  origin: string
+  origin: string,
+  waitUntil?: (p: Promise<unknown>) => void
 ): Promise<Response> {
   const email = emailRaw.trim().toLowerCase();
   const password = passwordRaw;
@@ -248,7 +257,7 @@ async function handleLinkWithWebCredentials(
     "profiles",
     `id=eq.${encodeURIComponent(uid)}&select=id,email,display_name,role,is_banned,vip_expires_at,discord_user_id&limit=1`
   );
-  return finishDiscordAccountLink(env, db, discordUser, profRows[0], origin);
+  return finishDiscordAccountLink(env, db, discordUser, profRows[0], origin, waitUntil);
 }
 
 async function renderFarmStatus(db: SupabaseAdmin, profile: ProfileRow, origin: string): Promise<Response> {
@@ -602,7 +611,7 @@ async function handleOpenTicket(
   return ephemeralMsg(`✅ เปิดห้อง Ticket เรียบร้อยแล้ว: <#${chId}>`);
 }
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const pubKey = (env.DISCORD_PUBLIC_KEY || "").trim();
   if (!pubKey) {
     return new Response("Missing DISCORD_PUBLIC_KEY", { status: 500 });
@@ -644,14 +653,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (body.type === 5 && body.data?.custom_id === "link_modal_submit") {
     const codeVal =
       body.data.components?.[0]?.components?.find((c) => c.custom_id === "link_code_input")?.value || "";
-    return handleLinkCodeConsume(env, db, dUser, codeVal, origin);
+    return handleLinkCodeConsume(env, db, dUser, codeVal, origin, waitUntil);
   }
   if (body.type === 5 && body.data?.custom_id === "link_email_modal_submit") {
     const emailVal =
       body.data.components?.[0]?.components?.find((c) => c.custom_id === "link_email_input")?.value || "";
     const passVal =
       body.data.components?.[1]?.components?.find((c) => c.custom_id === "link_pass_input")?.value || "";
-    return handleLinkWithWebCredentials(env, db, dUser, emailVal, passVal, origin);
+    return handleLinkWithWebCredentials(env, db, dUser, emailVal, passVal, origin, waitUntil);
   }
 
   // Component Interactions (Buttons & Select Menus)
@@ -659,7 +668,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const cid = body.data?.custom_id || "";
 
     if (cid === "rule_verify") {
-      await syncDiscordRoles(env, dUser.id, { isMember: true });
+      waitUntil(syncDiscordRoles(env, dUser.id, { isMember: true }).catch(() => undefined));
       return ephemeralMsg("✅ ยืนยันตัวตนเรียบร้อย! คุณได้รับยศ **@Member** แล้วครับ");
     }
 
@@ -839,7 +848,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     if (cmd === "link") {
       const code = String(getOpt("code") || "");
-      return handleLinkCodeConsume(env, db, dUser, code, origin);
+      return handleLinkCodeConsume(env, db, dUser, code, origin, waitUntil);
     }
 
     const prof = await getLinkedProfile(db, dUser.id);
