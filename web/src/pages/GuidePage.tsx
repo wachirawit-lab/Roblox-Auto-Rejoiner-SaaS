@@ -202,7 +202,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
     {
       num: "1",
       icon: <Download className="h-5 w-5 text-emerald-400" />,
-      title: `ติดตั้ง Roblox Auto Rejoiner (${verTag}) และ RAM ในตัวเดียว`,
+      title: `ติดตั้งโปรแกรม SAAS (${verTag}) และ RAM ในตัวเดียว`,
       items: [
         `ดาวน์โหลดและติดตั้งตัวติดตั้ง RobloxAutoRejoiner_Setup_${verTag}.exe จากหน้าแดชบอร์ด`,
         'หาก Windows ขึ้นหน้าต่างสีฟ้า "Windows protected your PC" ให้กด More info → Run anyway',
@@ -237,7 +237,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
       items: [
         "กดปุ่ม '👤 เข้าสู่ระบบ' ในโปรแกรม (รองรับอีเมล/รหัสผ่าน, สมัครสมาชิกฟรี และเข้าสู่ระบบด้วย Gmail)",
         "กดปุ่ม '💳 เติมวัน / ซื้อคีย์' เพื่อรับฟรี 7 วัน, รีเซ็ต HWID ย้ายเครื่อง หรือสแกนจ่าย PromptPay + แนบสลิปตรวจอัตโนมัติในโปรแกรมทันที",
-        "กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองตั้งค่า Auto Rejoiner + RAMSettings.ini (+ AccountData.json แบบ Opt-in) โดยเข้ารหัส AES-256-GCM จากเครื่องคุณก่อนส่งขึ้น Cloud",
+        "กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองตั้งค่า SAAS + RAMSettings.ini (+ AccountData.json แบบ Opt-in) โดยเข้ารหัส AES-256-GCM จากเครื่องคุณก่อนส่งขึ้น Cloud",
       ],
     },
     {

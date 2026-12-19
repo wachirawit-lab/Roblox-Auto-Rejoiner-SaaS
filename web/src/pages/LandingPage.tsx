@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell,
+  BookOpen,
   CheckCircle2,
   Cloud,
   Cpu,
@@ -12,6 +13,7 @@ import {
   Layers,
   Lock,
   Monitor,
+  Play,
   ServerOff,
   ShieldCheck,
   Sparkles,
@@ -42,6 +44,15 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
   const [claimingTrial, setClaimingTrial] = useState(false);
   const [trialError, setTrialError] = useState("");
   const [trialMsg, setTrialMsg] = useState("");
+  const [promoPlaying, setPromoPlaying] = useState(false);
+  const promoVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  function handlePlayPromo() {
+    const vid = promoVideoRef.current;
+    if (!vid) return;
+    vid.play().catch(() => {});
+    setPromoPlaying(true);
+  }
 
   useEffect(() => {
     supabase
@@ -136,18 +147,23 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
       {/* Hero */}
       <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#161b26] via-[#131722] to-[#0f131c] p-8 text-center sm:p-14">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
-          🎁 สมัครสมาชิกวันนี้ ทดลองใช้งานฟรี 7 วันทันที! • Windows 10 / 11
+          🎁 สมัครสมาชิกวันนี้ ทดลองใช้ SAAS ฟรี 7 วันทันที! • Windows 10 / 11
           {latestVer ? ` • เวอร์ชันล่าสุด v${latestVer}` : ""}
         </span>
-        <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
-          ระบบฟาร์ม Roblox หลายจออัตโนมัติ
+        <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-4 py-1 text-xs font-bold tracking-wide text-cyan-200">
+          <span>SAAS</span>
+          <span className="text-slate-500">•</span>
+          <span className="font-medium text-slate-300">Roblox Smart Auto-rejoin &amp; Account System</span>
+        </div>
+        <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
+          SAAS โปรแกรมบอทฟาร์ม Roblox หลายจออัตโนมัติ
           <span className="block bg-gradient-to-r from-blue-400 to-cyan-300 bg-clip-text text-transparent">
             คุมครบทุกอย่างในโปรแกรมเดียว รองรับ 100 จอ
           </span>
         </h1>
         <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
-          ผสาน Roblox Account Manager ไว้ในตัวเดียว: โหลด/อัปเดต RAM จาก GitHub, ค้นหาเกม Top 20, ตัวหลัก Join + ตัวอื่น Follow,
-          โหมด 100 จอ + Setup Pagefile, ปิดเสียงทุกจอ, ตรวจจับหลุด/Security และแจ้งเตือน Telegram ครบจบในหน้าต่างเดียว
+          <strong className="text-slate-200">SAAS (Roblox Smart Auto-rejoin &amp; Account System)</strong> ผสาน Roblox Account Manager ไว้ในตัวเดียว: โหลด/อัปเดต RAM จาก GitHub, ค้นหาเกม Top 20, ตัวหลัก Join + ตัวอื่น Follow,
+          โหมด 100 จอ + Setup Pagefile, ปิดเสียงทุกจอ, ปกป้องจอ Human Verification และแจ้งเตือน Telegram ครบจบในหน้าต่างเดียว
         </p>
 
         {trialError && (
@@ -214,38 +230,64 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
         </div>
       </section>
 
-      {/* Live Product Showcase / Advertisement */}
+      {/* Live Product Showcase / Promo Video */}
       <section className="mt-10">
         <div className="overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-b from-[#171d29] to-[#11151f] p-4 shadow-2xl shadow-blue-950/30 sm:p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/15 px-3 py-0.5 text-[11px] font-bold text-blue-300 ring-1 ring-blue-500/30">
-                📸 ภาพใช้งานจริง (v1.2.1) • ฟาร์มพร้อมกันได้จริง 15–100 จอ
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/15 px-3 py-0.5 text-[11px] font-bold text-cyan-300 ring-1 ring-cyan-500/30">
+                🎬 วิดีโอแนะนำ SAAS ({latestVer ? `v${latestVer}` : "v1.4.8"}) • ตัวอย่างการใช้งานจริง &amp; การตั้งค่ากันแบน
               </span>
               <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
-                เปิดหลายจอ จัดเรียงอัตโนมัติ เฝ้าระวังหลุด &amp; คุม RAM ครบจบในโปรแกรมเดียว
+                ชมตัวอย่างการใช้งาน SAAS เปิดหลายจอ ตั้งค่ากันแบน &amp; เฝ้าระวังหลุด 24 ชม.
               </h2>
               <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                ลดภาระเครื่องสุดขีด ด้วยระบบซ่อนหน้าต่าง RAM เบื้องหลัง, ปิดเสียงเกมทุกจออัตโนมัติ, ข้ามไอดีโดนแบนอัจฉริยะ และย้ายการตั้งค่าข้ามเครื่องแบบเข้ารหัสข้อมูล 100%
+                ครบในคลิปเดียว: วิธีติดตั้งและโหลด RAM, ตัวหลัก Join + ตัวรอง Follow, ตั้งค่าหน่วง 30 วิ / โหมดเข้มงวดสุดสลับกะทีละตัว, ปกป้องจอ Human Verification และแจ้งเตือน Telegram รีโมตจากนอกบ้าน
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
-              <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-emerald-300">● ซ่อน RAM เบื้องหลังได้</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+              <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-emerald-300">● รองรับสูงสุด 100 จอ</span>
               <span className="rounded-lg bg-cyan-500/15 px-2.5 py-1 text-cyan-300">☁️ Cloud Sync E2EE</span>
-              <span className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-amber-300">🛡 กันหลุด + Security</span>
+              <button
+                onClick={() => navigate("guide")}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/15 px-2.5 py-1 text-blue-200 transition hover:bg-blue-500/25 cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5" /> คู่มือวิดีโอ 5 ตอน
+              </button>
             </div>
           </div>
-          <div className="overflow-hidden rounded-xl border border-slate-700/80 bg-[#0b0e14]">
-            <img
-              src="/images/showcase-multi.jpg"
-              alt="ตัวอย่างการใช้งานจริง Roblox Auto Rejoiner เปิดหลายจอ จัดเรียงหน้าต่างอัตโนมัติ และควบคุม RAM ในโปรแกรมเดียว"
-              className="w-full object-cover"
-              loading="eager"
+          <div className="relative overflow-hidden rounded-xl border border-slate-700/80 bg-[#0b0e14] aspect-video">
+            <video
+              ref={promoVideoRef}
+              src="/videos/saas-promo-v1.4.8.mp4"
+              poster="/videos/saas-promo-v1.4.8.jpg"
+              controls
+              playsInline
+              preload="metadata"
+              onPlay={() => setPromoPlaying(true)}
+              onPause={() => setPromoPlaying(false)}
+              onEnded={() => setPromoPlaying(false)}
+              className="h-full w-full object-cover"
             />
+            {!promoPlaying && (
+              <button
+                type="button"
+                onClick={handlePlayPromo}
+                aria-label="เล่นวิดีโอแนะนำ SAAS และตัวอย่างการตั้งค่า"
+                className="group absolute inset-0 flex flex-col items-center justify-center bg-slate-950/35 transition hover:bg-slate-950/20 cursor-pointer"
+              >
+                <span className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-cyan-300/80 bg-cyan-500/90 text-slate-950 shadow-2xl shadow-cyan-500/40 transition group-hover:scale-110 group-hover:bg-cyan-400">
+                  <Play className="ml-1 h-9 w-9 fill-current" />
+                </span>
+                <span className="mt-4 rounded-full border border-slate-700/80 bg-slate-950/85 px-4 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur sm:text-sm">
+                  กดเล่นวิดีโอแนะนำ SAAS &amp; ตัวอย่างการตั้งค่า (มีเสียงพากย์ไทย)
+                </span>
+              </button>
+            )}
           </div>
           <div className="mt-4 grid gap-2.5 text-xs sm:grid-cols-4">
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
-              <p className="font-bold text-blue-300">🎮 คุมครบจบในแอปเดียว</p>
+              <p className="font-bold text-blue-300">🎮 คุมครบจบในแอป SAAS</p>
               <p className="mt-0.5 text-slate-400">โหลด/อัปเดต RAM + แก้การตั้งค่าจากหน้าจอเดียว</p>
             </div>
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
@@ -254,7 +296,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
             </div>
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
               <p className="font-bold text-amber-300">🤖 เฝ้าระวังหลุด 24 ชม.</p>
-              <p className="mt-0.5 text-slate-400">ข้ามไอดีแบน + แจ้งเตือน Human Verify ผ่าน Telegram</p>
+              <p className="mt-0.5 text-slate-400">ไม่ปิดจอ Verify ทิ้ง + แจ้งเตือน Telegram ทันที</p>
             </div>
             <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-3.5 py-2.5">
               <p className="font-bold text-cyan-300">🔐 เข้ารหัส 100%</p>
@@ -368,7 +410,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
             <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-400">
               <li>• Login ผ่าน Email หรือ Gmail ได้จากในตัวโปรแกรมทันที</li>
               <li>• สร้าง QR PromptPay + ตรวจสลิป SlipOK อนุมัติวันใน 3 วินาที</li>
-              <li>• Backup &amp; Restore ค่า RAM + Auto Rejoiner ข้ามเครื่องผ่าน Cloud Sync</li>
+              <li>• Backup &amp; Restore ค่า RAM + SAAS ข้ามเครื่องผ่าน Cloud Sync</li>
               <li>• รองรับหลาย License Key และ Reset HWID ออนไลน์ได้เอง</li>
             </ul>
           </div>

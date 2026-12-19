@@ -46,10 +46,13 @@ export function Navbar({ route, navigate, userEmail, isAdmin, onLogout }: Navbar
             <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-sm font-bold tracking-tight text-white">
-              Roblox Auto Rejoiner
+            <div className="flex items-center gap-1.5 text-sm font-extrabold tracking-tight text-white">
+              <span>SAAS</span>
+              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300 ring-1 ring-cyan-500/30">
+                ROBLOX BOT
+              </span>
             </div>
-            <div className="text-[11px] text-slate-400">Multi-Account Watchdog & RAM Saver</div>
+            <div className="text-[11px] text-slate-400">Roblox Smart Auto-rejoin &amp; Account System</div>
           </div>
         </button>
 

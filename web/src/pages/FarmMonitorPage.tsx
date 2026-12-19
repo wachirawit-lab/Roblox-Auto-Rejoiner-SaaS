@@ -806,8 +806,8 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
             </p>
             <p className="mt-1.5 text-xs text-slate-500">
               {lang === "th"
-                ? "เปิดโปรแกรม Roblox Auto Rejoiner แล้วกด '👤 เข้าสู่ระบบ' ด้วยอีเมลเดียวกัน จากนั้นติ๊กถูก '📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard' (ส่งทันทีเมื่อสถานะเปลี่ยน + เช็กทุก 15 นาที • ไม่ใช้ Executor ปลอดภัย 100%)"
-                : "Sign into the same account in Roblox Auto Rejoiner desktop app and enable 'Send farm status to Web Dashboard' (event-driven + 15m heartbeat, 0% Executor)."}
+                ? "เปิดโปรแกรม SAAS (Roblox Smart Auto-rejoin & Account System) แล้วกด '👤 เข้าสู่ระบบ' ด้วยอีเมลเดียวกัน จากนั้นติ๊กถูก '📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard' (ส่งทันทีเมื่อสถานะเปลี่ยน + เช็กทุก 15 นาที • ไม่ใช้ Executor ปลอดภัย 100%)"
+                : "Sign into the same account in SAAS (Roblox Smart Auto-rejoin & Account System) desktop app and enable 'Send farm status to Web Dashboard' (event-driven + 15m heartbeat, 0% Executor)."}
             </p>
             {enrichedNodes.length === 0 && (
               <button

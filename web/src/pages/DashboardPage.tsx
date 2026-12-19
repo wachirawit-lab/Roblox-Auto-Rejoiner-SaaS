@@ -335,7 +335,7 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
           </span>
         </div>
         <p className="mt-2 text-xs text-slate-400">
-          ข้อมูลตั้งค่า Auto Rejoiner, RAMSettings.ini และ AccountData จะถูกเข้ารหัสฝั่งโปรแกรมด้วยรหัส Sync Passphrase ของคุณก่อนอัปโหลด — เว็บไซต์และฐานข้อมูลไม่สามารถเปิดอ่านข้อมูลข้างในได้
+          ข้อมูลตั้งค่า SAAS, RAMSettings.ini และ AccountData จะถูกเข้ารหัสฝั่งโปรแกรมด้วยรหัส Sync Passphrase ของคุณก่อนอัปโหลด — เว็บไซต์และฐานข้อมูลไม่สามารถเปิดอ่านข้อมูลข้างในได้
         </p>
 
         {!cloudReady ? (
@@ -344,7 +344,7 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
           </p>
         ) : !cloudBackups.length ? (
           <p className="mt-3 text-sm text-slate-400">
-            ยังไม่มีข้อมูลสำรองบน Cloud — เปิดโปรแกรม Auto Rejoiner บน PC → กดปุ่ม <strong>☁️ Cloud Sync</strong> เพื่อบันทึกขึ้น Cloud ได้ทันที
+            ยังไม่มีข้อมูลสำรองบน Cloud — เปิดโปรแกรม SAAS บน PC → กดปุ่ม <strong>☁️ Cloud Sync</strong> เพื่อบันทึกขึ้น Cloud ได้ทันที
           </p>
         ) : (
           <div className="mt-4 space-y-2.5">
