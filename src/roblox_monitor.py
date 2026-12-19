@@ -1782,8 +1782,19 @@ class RobloxMonitor:
 
         prev = RobloxMonitor._SEC_SCAN_STATE.get(key)
         if prev is None or size < prev[0]:
-            # First time seeing this log (or rotated): initialize from compact 512 KB tail
-            awaiting = RobloxMonitor.is_log_awaiting_security(log_path)
+            # First time seeing this log (or rotated): scan 2 MB once (~1h of keepalive spam)
+            # so already-open Verify prompts are never missed on app startup; subsequent scans stay incremental (<0.5ms).
+            text_init = RobloxMonitor._read_filtered_log_tail(log_path, max_bytes=2_097_152)
+            awaiting = False
+            if text_init:
+                last_ch = max(
+                    (m.start() for pat in SECURITY_CHALLENGE_PATTERNS for m in pat.finditer(text_init)),
+                    default=-1,
+                )
+                if last_ch >= 0:
+                    done_p = CONNECTED_PATTERNS + CHALLENGE_COMPLETED_PATTERNS
+                    last_dn = max((m.start() for pat in done_p for m in pat.finditer(text_init)), default=-1)
+                    awaiting = last_ch > last_dn
             if len(RobloxMonitor._SEC_SCAN_STATE) >= 128:
                 RobloxMonitor._SEC_SCAN_STATE.clear()
             RobloxMonitor._SEC_SCAN_STATE[key] = (size, awaiting)

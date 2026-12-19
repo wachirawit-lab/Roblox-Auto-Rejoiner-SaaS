@@ -5365,6 +5365,7 @@ class RobloxRejoinerApp:
                             st.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
                             self._update_account_badge(uname, "verify", st.status_detail)
                     elif st:
+                        self._stop_remote_verify_session(uname, status="resolved")
                         st.awaiting_verification = False
                         st.verification_notified = False
                         if st.challenge_completed_at is None:
@@ -5373,6 +5374,7 @@ class RobloxRejoinerApp:
                         st.status_detail = f"กำลังเข้าเกม... (PID {pid})"
                         self._update_account_badge(uname, "joining", st.status_detail)
                 elif uname in self.tracked_states:
+                    self._stop_remote_verify_session(uname, status="closed")
                     st = self.tracked_states[uname]
                     st.awaiting_verification = False
                     st.verification_notified = False
@@ -11039,10 +11041,12 @@ class RobloxRejoinerApp:
             existing = self._remote_verify_sessions.get(username)
             if existing and isinstance(existing.get("stop"), threading.Event) and not existing["stop"].is_set():
                 sid_ex = str(existing.get("session_id") or "")
-                already_sent = bool(existing.get("tg_sent"))
+                last_sent_at = float(existing.get("tg_sent_at") or 0.0)
+                already_sent = bool(existing.get("tg_sent")) and (time.monotonic() - last_sent_at) < 45.0
                 if send_telegram and not already_sent:
                     if sid_ex:
                         existing["tg_sent"] = True
+                        existing["tg_sent_at"] = time.monotonic()
                         url = f"{self.account_client.site_url}/verify?session={sid_ex}"
                         self.telegram.notify(
                             "🔔",
@@ -11067,6 +11071,7 @@ class RobloxRejoinerApp:
                 "stop": stop_ev,
                 "pid": pid,
                 "tg_sent": False,
+                "tg_sent_at": 0.0,
                 "tg_pending": bool(send_telegram),
                 "tg_title": tg_title,
                 "tg_detail": tg_detail,
@@ -11083,6 +11088,7 @@ class RobloxRejoinerApp:
                     title_eff = str(cur.get("tg_title") or tg_title)
                     detail_eff = str(cur.get("tg_detail") or tg_detail)
                     cur["tg_sent"] = True
+                    cur["tg_sent_at"] = time.monotonic()
                     cur["tg_pending"] = False
                 else:
                     if not send_telegram:

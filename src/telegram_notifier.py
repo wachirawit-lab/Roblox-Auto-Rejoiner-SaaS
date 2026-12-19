@@ -280,24 +280,33 @@ class TelegramNotifier:
             try:
                 enabled, tok, cid, _mode, _sil = self._get_creds()
                 if enabled and tok and cid:
-                    ok, detail = self._post_message(
-                        tok,
-                        cid,
-                        msg,
-                        timeout=10.0,
-                        disable_notification=disable_notif,
-                        reply_markup=reply_markup,
-                    )
-                    # Guarantee verify/alert delivery: if Telegram rejects inline button URL, retry without button!
-                    if not ok and reply_markup is not None:
+                    ok = False
+                    detail = ""
+                    cur_markup = reply_markup
+                    # Retry up to 3 times on transient network/read timeouts (common on Thai ISP -> Telegram API)
+                    for attempt in range(3):
                         ok, detail = self._post_message(
                             tok,
                             cid,
                             msg,
-                            timeout=10.0,
+                            timeout=15.0,
                             disable_notification=disable_notif,
-                            reply_markup=None,
+                            reply_markup=cur_markup,
                         )
+                        if ok:
+                            break
+                        # If Telegram rejected inline keyboard (e.g. BUTTON_URL_INVALID), drop markup and retry immediately
+                        low_d = (detail or "").lower()
+                        if cur_markup is not None and (
+                            "button" in low_d or "reply_markup" in low_d or "http 400" in low_d
+                        ):
+                            cur_markup = None
+                            continue
+                        # Do not retry permanent 401/403/404 credential/chat errors
+                        if any(code in low_d for code in ("http 401", "http 403", "http 404")):
+                            break
+                        if attempt < 2:
+                            time.sleep(1.5 * (attempt + 1))
                     if not ok and callable(self._on_error):
                         try:
                             self._on_error(detail)
