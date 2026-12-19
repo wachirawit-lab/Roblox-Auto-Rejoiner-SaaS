@@ -4707,7 +4707,7 @@ class RobloxRejoinerApp:
             return None
 
     def open_discord_link_dialog(self) -> None:
-        """Require SAAS login, then generate/show 8-char Discord link code + invite button."""
+        """Require SAAS login, check Discord link status; show code only if unlinked or requested."""
         if not self._require_saas_login("💬 เชื่อมบัญชี Discord"):
             return
 
@@ -4715,7 +4715,7 @@ class RobloxRejoinerApp:
         dlg = tk.Toplevel(self.root)
         dlg.title("💬 เชื่อมบัญชี SAAS ↔ Discord")
         dlg.configure(bg=BG_CARD)
-        dlg.geometry("470x320")
+        dlg.geometry("470x220")
         dlg.resizable(False, False)
         dlg.transient(self.root)
 
@@ -4729,7 +4729,7 @@ class RobloxRejoinerApp:
 
         lbl_status = tk.Label(
             dlg,
-            text="กำลังตรวจสอบสถานะการเชื่อม Discord...",
+            text="⏳ กำลังตรวจสอบสถานะการเชื่อม Discord...",
             font=(UI_FONT, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
@@ -4738,7 +4738,6 @@ class RobloxRejoinerApp:
         lbl_status.pack(anchor="w", padx=18, pady=(0, 10))
 
         code_box = tk.Frame(dlg, bg=BG_INPUT, highlightbackground="#5865F2", highlightthickness=1)
-        code_box.pack(fill="x", padx=18, pady=(0, 12))
         var_code = tk.StringVar(value="--------")
         tk.Label(
             code_box,
@@ -4758,6 +4757,14 @@ class RobloxRejoinerApp:
         btn_row = tk.Frame(dlg, bg=BG_CARD)
         btn_row.pack(fill="x", padx=18, pady=(0, 10))
 
+        lbl_hint = tk.Label(
+            dlg,
+            text="วิธีใช้: เข้า Discord Server → ห้อง #link-account → กด '🔗 กรอกรหัสเชื่อม 8 หลัก'",
+            font=(UI_FONT, 8),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+
         def _copy_code() -> None:
             val = var_code.get().strip()
             if not val or val == "--------":
@@ -4770,6 +4777,41 @@ class RobloxRejoinerApp:
                 pass
             self.log(f"📋 คัดลอกรหัสเชื่อม Discord แล้ว: {val}", "success")
             lbl_status.configure(text=f"📋 คัดลอกรหัส {val} แล้ว — นำไปวางในห้อง #link-account ได้เลย", fg=ACCENT_GREEN_HOVER)
+
+        def _show_code_ui(code: str, linked_name: str) -> None:
+            if not dlg.winfo_exists():
+                return
+            if not code_box.winfo_ismapped():
+                code_box.pack(fill="x", padx=18, pady=(0, 12), before=btn_row)
+            if not btn_copy.winfo_ismapped():
+                btn_copy.pack(side="left", padx=(0, 8), before=btn_discord)
+            if not lbl_hint.winfo_ismapped():
+                lbl_hint.pack(anchor="w", padx=18, pady=(4, 0))
+            dlg.geometry("470x320")
+            if code:
+                var_code.set(code)
+            if linked_name:
+                lbl_status.configure(
+                    text=f"✅ เชื่อมแล้วกับ Discord: {linked_name} (สร้างรหัสใหม่ให้แล้ว)",
+                    fg=ACCENT_GREEN_HOVER,
+                )
+            else:
+                lbl_status.configure(
+                    text="นำรหัส 8 หลักด้านล่างไปกดปุ่ม 🔗 ในห้อง #link-account ของ Discord",
+                    fg="#E2E8F0",
+                )
+
+        def _show_linked_ui(linked_name: str) -> None:
+            if not dlg.winfo_exists():
+                return
+            code_box.pack_forget()
+            btn_copy.pack_forget()
+            lbl_hint.pack_forget()
+            dlg.geometry("470x190")
+            lbl_status.configure(
+                text=f"✅ บัญชีนี้เชื่อมกับ Discord แล้ว ({linked_name or 'สมาชิก'})",
+                fg=ACCENT_GREEN_HOVER,
+            )
 
         def _gen_code() -> None:
             btn_gen.configure(state="disabled")
@@ -4786,18 +4828,8 @@ class RobloxRejoinerApp:
                         if not dlg.winfo_exists():
                             return
                         btn_gen.configure(state="normal")
-                        if code:
-                            var_code.set(code)
-                        if linked_name:
-                            lbl_status.configure(
-                                text=f"✅ เชื่อมแล้วกับ Discord: {linked_name} (สร้างรหัสใหม่ให้แล้ว)",
-                                fg=ACCENT_GREEN_HOVER,
-                            )
-                        else:
-                            lbl_status.configure(
-                                text="นำรหัส 8 หลักด้านล่างไปกดปุ่ม 🔗 ในห้อง #link-account ของ Discord",
-                                fg="#E2E8F0",
-                            )
+                        _show_code_ui(code, linked_name)
+
                     self.root.after(0, _ui)
                 except Exception as exc:
                     err_s = str(exc)[:120]
@@ -4812,20 +4844,53 @@ class RobloxRejoinerApp:
 
             threading.Thread(target=_bg, daemon=True).start()
 
+        def _init_status() -> None:
+            btn_gen.configure(state="disabled")
+
+            def _bg() -> None:
+                try:
+                    st = self.account_client.get_discord_link_status()
+                    linked = bool(st.get("linked"))
+                    linked_name = str(st.get("discord_username") or "")
+                    if linked or linked_name:
+                        def _ui_linked() -> None:
+                            if not dlg.winfo_exists():
+                                return
+                            btn_gen.configure(state="normal")
+                            _show_linked_ui(linked_name)
+                        self.root.after(0, _ui_linked)
+                        return
+
+                    res = self.account_client.create_discord_link_code()
+                    code = str(res.get("code") or "")
+
+                    def _ui_unlinked() -> None:
+                        if not dlg.winfo_exists():
+                            return
+                        btn_gen.configure(state="normal")
+                        _show_code_ui(code, "")
+
+                    self.root.after(0, _ui_unlinked)
+                except Exception as exc:
+                    err_s = str(exc)[:120]
+                    self.root.after(
+                        0,
+                        lambda: dlg.winfo_exists()
+                        and (
+                            btn_gen.configure(state="normal"),
+                            lbl_status.configure(text=f"❌ ตรวจสอบสถานะไม่สำเร็จ: {err_s}", fg=ACCENT_RED_HOVER),
+                        ),
+                    )
+
+            threading.Thread(target=_bg, daemon=True).start()
+
         btn_gen = self._make_btn(btn_row, "🔑 ขอรหัสใหม่", _gen_code, bg="#5865F2", hover="#4752C4", font=(UI_FONT, 9, "bold"), padx=10, pady=5)
         btn_gen.pack(side="left", padx=(0, 8))
-        self._make_btn(btn_row, "📋 คัดลอกรหัส", _copy_code, bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 9, "bold"), padx=10, pady=5).pack(side="left", padx=(0, 8))
-        self._make_btn(btn_row, "💬 เข้า Discord Server", lambda: webbrowser.open(discord_url), bg="#263B52", hover=ACCENT_BLUE, font=(UI_FONT, 9, "bold"), padx=10, pady=5).pack(side="left")
+        btn_copy = self._make_btn(btn_row, "📋 คัดลอกรหัส", _copy_code, bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 9, "bold"), padx=10, pady=5)
+        btn_discord = self._make_btn(btn_row, "💬 เข้า Discord", lambda: webbrowser.open(discord_url), bg="#263B52", hover=ACCENT_BLUE, font=(UI_FONT, 9, "bold"), padx=10, pady=5)
+        btn_discord.pack(side="left")
 
-        tk.Label(
-            dlg,
-            text="วิธีใช้: เข้า Discord Server → ห้อง #link-account → กด '🔗 กรอกรหัสเชื่อม 8 หลัก'",
-            font=(UI_FONT, 8),
-            fg=FG_MUTED,
-            bg=BG_CARD,
-        ).pack(anchor="w", padx=18, pady=(4, 0))
-
-        _gen_code()
+        _init_status()
 
     def open_account_hub_dialog(self, initial_tab: str = "account") -> None:
         if self._account_hub_dlg and self._account_hub_dlg.dlg.winfo_exists():
