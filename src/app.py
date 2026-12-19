@@ -278,6 +278,8 @@ class RobloxRejoinerApp:
         self._last_farm_sig: str = ""
         self._farm_heartbeat_jitter_sec: float = random.uniform(-30.0, 30.0)
         self._farm_table_missing: bool = False
+        self._farm_last_err_log_at: float = 0.0
+        self._ui_btn_logged_in: Optional[bool] = None
         self._pid_start_wall_cache: Dict[int, float] = {}
         self._manual_rejoin_lock = threading.Lock()
         self._manual_rejoin_queue: List[str] = []
@@ -4318,7 +4320,9 @@ class RobloxRejoinerApp:
     def _update_account_buttons(self) -> None:
         if not hasattr(self, "btn_account_login"):
             return
-        if self.account_client.is_logged_in:
+        logged_in = self.account_client.is_logged_in
+        self._ui_btn_logged_in = logged_in
+        if logged_in:
             mail = self.account_client.email or "สมาชิก"
             short = mail if len(mail) <= 22 else f"{mail[:19]}..."
             self.btn_account_login.configure(text=f"👤 {short}", bg="#174E3E")
@@ -10441,10 +10445,21 @@ class RobloxRejoinerApp:
         so 1,000+ active PCs fit comfortably within Supabase Free Egress & compute quotas.
         """
         try:
+            # Keep the top-bar account button in sync if a background API call cleared an expired session.
+            prev_ui_logged = self._ui_btn_logged_in
+            cur_logged = self.account_client.is_logged_in
+            if prev_ui_logged is not None and prev_ui_logged != cur_logged:
+                self._update_account_buttons()
+                if prev_ui_logged and not cur_logged:
+                    self.log(
+                        "⚠️ เซสชันบัญชี SAAS หมดอายุ กรุณากด '👤 เข้าสู่ระบบ' ใหม่เพื่อส่งสถานะฟาร์มขึ้นหน้าเว็บ",
+                        "warn",
+                    )
+
             if (
                 not self._farm_push_busy
                 and not self._farm_table_missing
-                and self.account_client.is_logged_in
+                and cur_logged
                 and self.var_live_monitor.get()
             ):
                 accounts_snap = [a.username for a in self.accounts]
@@ -10469,8 +10484,36 @@ class RobloxRejoinerApp:
                                     self._last_farm_push_at = time.monotonic()
                                     self._last_farm_sig = sig
                                     self._farm_heartbeat_jitter_sec = random.uniform(-30.0, 30.0)
+                                    self._farm_last_err_log_at = 0.0
+                                elif reason == "session_expired":
+                                    def _handle_expired() -> None:
+                                        self._update_account_buttons()
+                                        self.log(
+                                            "⚠️ เซสชันบัญชี SAAS หมดอายุ กรุณากด '👤 เข้าสู่ระบบ' ใหม่เพื่อส่งสถานะฟาร์มขึ้นหน้าเว็บ",
+                                            "warn",
+                                        )
+                                    self.root.after(0, _handle_expired)
                                 elif reason == "migration_required":
                                     self._farm_table_missing = True
+                                    self.root.after(
+                                        0,
+                                        lambda: self.log(
+                                            "⚠️ ไม่พบตาราง farm_nodes บน Supabase (หยุดส่งสถานะฟาร์มชั่วคราว)",
+                                            "warn",
+                                        ),
+                                    )
+                                else:
+                                    now_err = time.monotonic()
+                                    if (now_err - self._farm_last_err_log_at) >= 300.0:
+                                        self._farm_last_err_log_at = now_err
+                                        msg = str(reason or "unknown")[:160]
+                                        self.root.after(
+                                            0,
+                                            lambda m=msg: self.log(
+                                                f"⚠️ ส่งสถานะฟาร์มขึ้นหน้าเว็บไม่สำเร็จ: {m}",
+                                                "warn",
+                                            ),
+                                        )
                         except Exception:
                             pass
                         finally:

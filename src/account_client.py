@@ -727,6 +727,16 @@ class AccountClient:
 
     # ── Direct-to-Supabase Live Farm Monitor Telemetry (0 Cloudflare Worker Requests) ──
 
+    @staticmethod
+    def _is_missing_farm_table_error(msg: str) -> bool:
+        low = (msg or "").lower()
+        return (
+            "pgrst205" in low
+            or "42p01" in low
+            or "could not find the table" in low
+            or ("relation" in low and "farm_nodes" in low and "does not exist" in low)
+        )
+
     def push_farm_heartbeat(self, telemetry: Dict[str, Any]) -> Tuple[bool, str]:
         """
         Upsert per-PC farm status directly to Supabase PostgREST using the user's JWT + RLS.
@@ -735,7 +745,13 @@ class AccountClient:
         if not self.is_logged_in:
             return False, "not_logged_in"
 
-        jwt = self.ensure_valid_jwt()
+        try:
+            jwt = self.ensure_valid_jwt()
+        except AccountAPIError as exc:
+            if not self.is_logged_in:
+                return False, "session_expired"
+            return False, str(exc)
+
         uid = self._user_id or str(self._decode_jwt_payload(jwt).get("sub") or "")
         if not uid:
             return False, "missing_user_id"
@@ -757,18 +773,36 @@ class AccountClient:
             return True, "ok"
         except _AccountHTTPStatusError as exc:
             if exc.status_code == 401 and self._refresh_token:
-                jwt = self.ensure_valid_jwt(force_refresh=True)
+                try:
+                    jwt = self.ensure_valid_jwt(force_refresh=True)
+                except AccountAPIError as ref_exc:
+                    if not self.is_logged_in:
+                        return False, "session_expired"
+                    return False, str(ref_exc)
                 headers["Authorization"] = f"Bearer {jwt}"
                 try:
                     self._http_json(url, method="POST", body=row, headers=headers, timeout=8.0)
                     return True, "ok"
-                except AccountAPIError as exc2:
+                except _AccountHTTPStatusError as exc2:
+                    if exc2.status_code == 401:
+                        with self._lock:
+                            self._clear_session_unlocked()
+                        return False, "session_expired"
                     msg2 = str(exc2)
-                    if "PGRST205" in msg2 or "42P01" in msg2 or "farm_nodes" in msg2:
+                    if self._is_missing_farm_table_error(msg2):
                         return False, "migration_required"
                     return False, msg2
+                except AccountAPIError as exc2:
+                    msg2 = str(exc2)
+                    if self._is_missing_farm_table_error(msg2):
+                        return False, "migration_required"
+                    return False, msg2
+            if exc.status_code == 401:
+                with self._lock:
+                    self._clear_session_unlocked()
+                return False, "session_expired"
             msg = str(exc)
-            if "PGRST205" in msg or "42P01" in msg or "farm_nodes" in msg:
+            if self._is_missing_farm_table_error(msg):
                 return False, "migration_required"
             return False, msg
         except Exception as exc:
