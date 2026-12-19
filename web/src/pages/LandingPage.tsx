@@ -154,7 +154,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           </span>
         </h1>
         <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
-          <strong className="text-slate-200">SAAS (Roblox Smart Auto-rejoin &amp; Account System)</strong> ผสาน Roblox Account Manager ไว้ในตัวเดียว: โหลด/อัปเดต RAM จาก GitHub, ค้นหาเกม Top 20, ตัวหลัก Join + ตัวอื่น Follow,
+          <strong className="text-slate-200">SAAS - Roblox Smart Auto-rejoin &amp; Account System</strong> ผสาน Roblox Account Manager ไว้ในตัวเดียว: โหลด/อัปเดต RAM จาก GitHub, ค้นหาเกม Top 20, ตัวหลัก Join + ตัวอื่น Follow,
           โหมด 100 จอ + Setup Pagefile, ปิดเสียงทุกจอ, ปกป้องจอ Human Verification และแจ้งเตือน Telegram ครบจบในหน้าต่างเดียว
         </p>
 

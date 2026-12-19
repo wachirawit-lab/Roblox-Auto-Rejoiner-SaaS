@@ -319,7 +319,7 @@ class RobloxRejoinerApp:
             self.root.after(900, lambda: self._refresh_top_games_async(silent=True))
 
     def _setup_window(self) -> None:
-        self.root.title(f"SAAS Roblox Smart Auto-rejoin & Account System v{APP_VERSION}")
+        self.root.title(f"SAAS - Roblox Smart Auto-rejoin & Account System v{APP_VERSION}")
         self.root.geometry("1260x740")
         self.root.minsize(940, 640)
         self.root.configure(bg=BG_MAIN)
@@ -566,7 +566,7 @@ class RobloxRejoinerApp:
 
         tk.Label(
             title_block,
-            text="SAAS Roblox Smart Auto-rejoin & Account System",
+            text="SAAS - Roblox Smart Auto-rejoin & Account System",
             font=(UI_FONT, 13, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
@@ -3542,7 +3542,7 @@ class RobloxRejoinerApp:
     def open_anti_ban_settings_dialog(self) -> None:
         """Popup to configure all 5 Ultimate Anti-Ban / Human Simulation systems."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("🛡 ตั้งค่าโหมดกันแบนขั้นสุด — SAAS Roblox Smart Auto-rejoin & Account System")
+        dlg.title("🛡 ตั้งค่าโหมดกันแบนขั้นสุด — SAAS - Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -3829,7 +3829,7 @@ class RobloxRejoinerApp:
     def open_macro_dialog(self) -> None:
         """Popup to capture click points from Roblox windows, add key presses, and configure Macro mode."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("ตั้งค่า Macro / Auto-Click — SAAS Roblox Smart Auto-rejoin & Account System")
+        dlg.title("ตั้งค่า Macro / Auto-Click — SAAS - Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -4718,7 +4718,7 @@ class RobloxRejoinerApp:
     def open_update_dialog(self) -> None:
         """Check latest release, download Setup.exe with progress bar, close app, and auto-install."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("อัปเดตโปรแกรมอัตโนมัติ — SAAS Roblox Smart Auto-rejoin & Account System")
+        dlg.title("อัปเดตโปรแกรมอัตโนมัติ — SAAS - Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -6755,7 +6755,7 @@ class RobloxRejoinerApp:
     def open_user_guide_dialog(self) -> None:
         """Open a clean, scrollable Thai setup & troubleshooting guide for customers."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("คู่มือการตั้งค่าและการใช้งาน — SAAS Roblox Smart Auto-rejoin & Account System")
+        dlg.title("คู่มือการตั้งค่าและการใช้งาน — SAAS - Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -6774,7 +6774,7 @@ class RobloxRejoinerApp:
         head.pack(fill="x", padx=18, pady=(14, 8))
         tk.Label(
             head,
-            text="📖 คู่มือการตั้งค่าและการใช้งาน SAAS Roblox Smart Auto-rejoin & Account System",
+            text="📖 คู่มือการตั้งค่าและการใช้งาน SAAS - Roblox Smart Auto-rejoin & Account System",
             font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
@@ -10844,7 +10844,7 @@ def main() -> None:
         try:
             err_root = tk.Tk()
             err_root.withdraw()
-            messagebox.showerror("SAAS Roblox Smart Auto-rejoin & Account System Error", err_text)
+            messagebox.showerror("SAAS - Roblox Smart Auto-rejoin & Account System Error", err_text)
             err_root.destroy()
         except Exception:
             pass

@@ -49,7 +49,7 @@ export function App() {
         if (handoff.ok) {
           setDesktopNotice({
             ok: true,
-            text: `เชื่อมต่อบัญชี ${handoff.email || email} เข้าสู่โปรแกรม SAAS (Roblox Smart Auto-rejoin & Account System) เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
+            text: `เชื่อมต่อบัญชี ${handoff.email || email} เข้าสู่โปรแกรม SAAS - Roblox Smart Auto-rejoin & Account System เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
           });
         } else {
           setDesktopNotice({

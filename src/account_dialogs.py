@@ -356,7 +356,7 @@ class AccountHubDialog:
 
         tk.Label(
             card,
-            text="เข้าสู่ระบบสมาชิก SAAS Roblox Smart Auto-rejoin & Account System",
+            text="เข้าสู่ระบบสมาชิก SAAS - Roblox Smart Auto-rejoin & Account System",
             font=(UI_FONT, 12, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
