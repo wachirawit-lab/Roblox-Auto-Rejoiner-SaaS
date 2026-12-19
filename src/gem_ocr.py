@@ -7,8 +7,10 @@ so scanning dozens of windows stays fast and keeps the installer binary small.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.wintypes as wintypes
+import io
 import json
 import os
 import re
@@ -68,6 +70,18 @@ user32.ShowWindow.restype = wintypes.BOOL
 
 SW_SHOWNOACTIVATE = 4
 SW_SHOWMINNOACTIVE = 7
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    wintypes.HWND,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+]
+user32.SetWindowPos.restype = wintypes.BOOL
 user32.GetWindowDC.argtypes = [wintypes.HWND]
 user32.GetWindowDC.restype = wintypes.HDC
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -143,7 +157,17 @@ def find_popup_close_button(img: Image.Image) -> Optional[Tuple[int, int]]:
     """
     w, h = img.size
     x0, y0, x1, y1 = int(w * 0.45), int(h * 0.06), int(w * 0.98), int(h * 0.50)
-    sub = img.crop((x0, y0, x1, y1)).convert("RGB")
+    raw_sub = img.crop((x0, y0, x1, y1)).convert("RGB")
+    rw, rh = raw_sub.size
+    if rw < 30 or rh < 30:
+        return None
+    # Downscale large crops before pure-Python pixel scanning (4x-10x less CPU)
+    down_scale = 1.0
+    if rw > 280:
+        down_scale = 280.0 / float(rw)
+        sub = raw_sub.resize((max(30, int(round(rw * down_scale))), max(30, int(round(rh * down_scale)))), Image.Resampling.BILINEAR)
+    else:
+        sub = raw_sub
     sw, sh = sub.size
     if sw < 30 or sh < 30:
         return None
@@ -162,8 +186,9 @@ def find_popup_close_button(img: Image.Image) -> Optional[Tuple[int, int]]:
                 dy[x] = 1
 
     visited = [[False] * sw for _ in range(sh)]
-    min_dim = max(14, int(min(w, h) * 0.032))
-    max_dim = max(48, int(min(w, h) * 0.095))
+    eff_min = min(w, h) * down_scale
+    min_dim = max(10, int(eff_min * 0.032))
+    max_dim = max(36, int(eff_min * 0.095))
     best: Optional[Tuple[int, int, float]] = None
 
     for sy in range(0, sh, 3):
@@ -230,7 +255,10 @@ def find_popup_close_button(img: Image.Image) -> Optional[Tuple[int, int]]:
 
             score = fill + (e_top + e_bot + e_lft + e_rgt) * 0.25 + dark_ratio
             if best is None or score > best[2]:
-                best = (x0 + (bx0 + bx1) // 2, y0 + (by0 + by1) // 2, score)
+                inv = 1.0 / down_scale
+                cx_orig = x0 + int(round(((bx0 + bx1) / 2.0) * inv))
+                cy_orig = y0 + int(round(((by0 + by1) / 2.0) * inv))
+                best = (cx_orig, cy_orig, score)
 
     if best is None:
         return None
@@ -940,11 +968,15 @@ _PIXEL_DIGIT_TEMPLATES: Dict[str, str] = {
 def scan_windows_for_gems(
     targets: List[Tuple[str, int, int]],
     auto_close_popup: bool = True,
+    min_ocr_size: Tuple[int, int] = (480, 360),
 ) -> List[GemScanResult]:
     """Capture and OCR blue-gem counts for [(username, pid, hwnd), ...].
 
     - Temporarily restores minimized windows (SW_SHOWNOACTIVATE) without stealing focus,
       captures via PrintWindow, then re-minimizes them (SW_SHOWMINNOACTIVE).
+    - Resize-on-scan: if a window is smaller than min_ocr_size (e.g. farming at 240x180
+      or 320x240), temporarily enlarges it to min_ocr_size for accurate 10x14 template OCR
+      and restores its original size/position right afterward.
     - Auto-closes red [X] popup modals before reading so Gem bar is bright and clean.
     - Uses fast exact 10x14 pixel-font digit matching first, falling back to Windows OCR.
     """
@@ -956,6 +988,7 @@ def scan_windows_for_gems(
     tmp_dir = Path(tempfile.mkdtemp(prefix="rar_gem_"))
     ocr_inputs: Dict[str, str] = {}
     meta_by_id: Dict[str, Tuple[int, int]] = {}  # ocr_id -> (result_idx, roi_idx)
+    req_cw, req_ch = max(320, int(min_ocr_size[0])), max(240, int(min_ocr_size[1]))
 
     try:
         for username, pid, hwnd in targets:
@@ -964,9 +997,31 @@ def scan_windows_for_gems(
             if was_iconic:
                 res.was_minimized = True
                 user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
-                time.sleep(0.45)
+                time.sleep(0.35)
 
+            orig_win_rect: Optional[Tuple[int, int, int, int]] = None
+            resized_temp = False
             try:
+                if hwnd and user32.IsWindow(hwnd) and not user32.IsIconic(hwnd):
+                    c_rc = wintypes.RECT()
+                    w_rc = wintypes.RECT()
+                    if user32.GetClientRect(hwnd, ctypes.byref(c_rc)) and user32.GetWindowRect(hwnd, ctypes.byref(w_rc)):
+                        cw = int(c_rc.right - c_rc.left)
+                        ch = int(c_rc.bottom - c_rc.top)
+                        ww = int(w_rc.right - w_rc.left)
+                        wh = int(w_rc.bottom - w_rc.top)
+                        if cw < req_cw - 8 or ch < req_ch - 8:
+                            orig_win_rect = (int(w_rc.left), int(w_rc.top), ww, wh)
+                            chrome_w = max(0, ww - cw)
+                            chrome_h = max(0, wh - ch)
+                            new_w = max(ww, req_cw + chrome_w)
+                            new_h = max(wh, req_ch + chrome_h)
+                            if user32.SetWindowPos(
+                                hwnd, 0, int(w_rc.left), int(w_rc.top), new_w, new_h, SWP_NOZORDER | SWP_NOACTIVATE
+                            ):
+                                resized_temp = True
+                                time.sleep(0.30)
+
                 img, err = capture_window_image(hwnd)
                 if img is None:
                     res.error = err or "capture_failed"
@@ -1011,6 +1066,9 @@ def scan_windows_for_gems(
                 if matched_fast:
                     continue
             finally:
+                if resized_temp and orig_win_rect and hwnd and user32.IsWindow(hwnd):
+                    ox, oy, ow, oh = orig_win_rect
+                    user32.SetWindowPos(hwnd, 0, ox, oy, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE)
                 if was_iconic and hwnd and user32.IsWindow(hwnd):
                     user32.ShowWindow(hwnd, SW_SHOWMINNOACTIVE)
 
@@ -1053,3 +1111,146 @@ def scan_windows_for_gems(
             pass
 
     return results
+
+
+def capture_window_jpeg_b64(
+    hwnd: int,
+    max_width: int = 560,
+    quality: int = 68,
+) -> Tuple[str, int, int, str]:
+    """Capture a single Roblox window as a compact base64 JPEG (ephemeral on-demand Remote Verify).
+
+    Temporarily restores minimized windows without stealing focus, then re-minimizes.
+    Returns (base64_str, client_w, client_h, error_reason).
+    """
+    if not hwnd or not user32.IsWindow(hwnd):
+        return "", 0, 0, "invalid_hwnd"
+    was_iconic = bool(user32.IsIconic(hwnd))
+    if was_iconic:
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        time.sleep(0.30)
+    try:
+        img, err = capture_window_image(hwnd)
+        if img is None:
+            return "", 0, 0, err or "capture_failed"
+        orig_w, orig_h = img.size
+        send_img = img
+        if max_width > 0 and orig_w > max_width:
+            nh = max(120, int(round(orig_h * (float(max_width) / float(orig_w)))))
+            send_img = img.resize((int(max_width), nh), Image.Resampling.BILINEAR)
+        q = max(35, min(88, int(quality)))
+        buf = io.BytesIO()
+        send_img.save(buf, format="JPEG", quality=q, optimize=True)
+        # Keep well under Supabase RLS 256 KB row cap even on complex CAPTCHAs
+        if buf.tell() > 180_000:
+            buf = io.BytesIO()
+            send_img.save(buf, format="JPEG", quality=48, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return b64, orig_w, orig_h, ""
+    except Exception as exc:
+        return "", 0, 0, str(exc)[:120]
+    finally:
+        if was_iconic and hwnd and user32.IsWindow(hwnd):
+            user32.ShowWindow(hwnd, SW_SHOWMINNOACTIVE)
+
+
+def send_window_input_norm(
+    hwnd: int,
+    action: str,
+    x1: float,
+    y1: float,
+    x2: Optional[float] = None,
+    y2: Optional[float] = None,
+    duration_ms: int = 0,
+) -> Tuple[bool, str]:
+    """Execute a human-initiated pointer action strictly clamped inside the target Roblox window.
+
+    Coordinates (x1, y1, x2, y2) are normalized 0.0..1.0 relative to the window's client area,
+    making it impossible to click outside the Roblox window onto the Desktop or other apps.
+    """
+    act = (action or "").strip().lower()
+    if act not in ("click", "drag", "hold"):
+        return False, f"unsupported_action:{act}"
+    if not hwnd or not user32.IsWindow(hwnd):
+        return False, "invalid_hwnd"
+
+    was_iconic = bool(user32.IsIconic(hwnd))
+    if was_iconic:
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        time.sleep(0.25)
+
+    rc = wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rc)):
+        return False, "get_client_rect_failed"
+    cw = int(rc.right - rc.left)
+    ch = int(rc.bottom - rc.top)
+    if cw < 60 or ch < 60:
+        return False, "window_too_small"
+
+    tl = wintypes.POINT(0, 0)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(tl)):
+        return False, "client_to_screen_failed"
+
+    def _clamp_pt(nx: float, ny: float) -> Tuple[int, int]:
+        cx = max(0.01, min(0.99, float(nx)))
+        cy = max(0.01, min(0.99, float(ny)))
+        px = max(2, min(cw - 3, int(round(cx * cw))))
+        py = max(2, min(ch - 3, int(round(cy * ch))))
+        return int(tl.x + px), int(tl.y + py)
+
+    sx1, sy1 = _clamp_pt(x1, y1)
+    sx2, sy2 = _clamp_pt(x2 if x2 is not None else x1, y2 if y2 is not None else y1)
+
+    orig_fg = user32.GetForegroundWindow()
+    orig_pt = wintypes.POINT()
+    has_orig_pt = bool(user32.GetCursorPos(ctypes.byref(orig_pt)))
+
+    try:
+        if not _force_foreground(hwnd):
+            return False, "foreground_failed"
+        time.sleep(0.08)
+        user32.SetCursorPos(sx1, sy1)
+        user32.mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0)
+        time.sleep(0.04)
+
+        if act == "click":
+            user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            time.sleep(0.06)
+            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            time.sleep(0.18)
+        elif act == "hold":
+            hold_sec = max(0.25, min(6.0, float(duration_ms or 1500) / 1000.0))
+            user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            time.sleep(hold_sec)
+            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            time.sleep(0.18)
+        elif act == "drag":
+            steps = 12
+            drag_sec = max(0.22, min(1.5, float(duration_ms or 360) / 1000.0))
+            step_sleep = drag_sec / float(steps)
+            user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            time.sleep(0.05)
+            for i in range(1, steps + 1):
+                t = i / float(steps)
+                mx = int(round(sx1 + (sx2 - sx1) * t))
+                my = int(round(sy1 + (sy2 - sy1) * t))
+                user32.SetCursorPos(mx, my)
+                time.sleep(step_sleep)
+            time.sleep(0.06)
+            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            time.sleep(0.20)
+        return True, "ok"
+    except Exception as exc:
+        try:
+            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        except Exception:
+            pass
+        return False, str(exc)[:120]
+    finally:
+        try:
+            if has_orig_pt:
+                user32.SetCursorPos(orig_pt.x, orig_pt.y)
+            if orig_fg and orig_fg != hwnd and user32.IsWindow(orig_fg):
+                _force_foreground(orig_fg)
+        except Exception:
+            pass

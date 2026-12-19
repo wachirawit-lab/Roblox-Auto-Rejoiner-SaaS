@@ -7,6 +7,7 @@ import { AdminPage } from "./pages/AdminPage";
 import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { FarmMonitorPage } from "./pages/FarmMonitorPage";
+import { VerifyPage } from "./pages/VerifyPage";
 import { GuidePage } from "./pages/GuidePage";
 import { LandingPage } from "./pages/LandingPage";
 import { TopupPage } from "./pages/TopupPage";
@@ -20,6 +21,7 @@ function routeFromPath(): RouteName {
   if (p === "/reset-password") return "reset-password";
   if (p === "/dashboard") return "dashboard";
   if (p === "/monitor") return "monitor";
+  if (p === "/verify") return "verify";
   if (p === "/topup") return "topup";
   if (p === "/admin") return "admin";
   return "home";
@@ -158,6 +160,12 @@ export function App() {
           {route === "monitor" &&
             (userEmail ? (
               <FarmMonitorPage navigate={navigate} />
+            ) : (
+              <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
+            ))}
+          {route === "verify" &&
+            (userEmail ? (
+              <VerifyPage navigate={navigate} />
             ) : (
               <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
             ))}

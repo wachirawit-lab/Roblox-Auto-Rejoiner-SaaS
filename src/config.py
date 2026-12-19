@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.15"
+APP_VERSION = "1.4.16"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -126,6 +126,7 @@ class AppConfig:
     window_height: int = 360
     windows_per_row: int = 5
     auto_trim_ram: bool = True
+    ram_trim_min_pct: int = 75  # Only trim working set when system RAM >= this % (reduces SSD stutter)
     auto_minimize_windows: bool = False
     stealth_hide_windows: bool = False
     auto_mute_audio: bool = False
@@ -174,7 +175,9 @@ class AppConfig:
     # Live Farm Monitor & Gem OCR settings
     gem_ocr_enabled: bool = False
     gem_ocr_interval_min: int = 30
-    gem_ocr_min_size: str = "480x360"  # Auto-enforced readable size when Gem OCR is enabled
+    gem_ocr_min_size: str = "480x360"  # Used for temporary resize-on-scan when window is smaller
+    auto_close_popup_enabled: bool = False  # Off by default to avoid PrintWindow lag in Macro/Random Click
+    remote_verify_enabled: bool = True  # On-demand Supabase RLS snapshot + Telegram link (0 overhead when idle)
 
     # SaaS License / Auto-Updater / Web Live Farm Monitor
     license_key: str = ""
@@ -254,6 +257,8 @@ def load_config() -> AppConfig:
             cfg.windows_per_row = max(1, min(20, int(raw["windows_per_row"])))
         if isinstance(raw.get("auto_trim_ram"), bool):
             cfg.auto_trim_ram = raw["auto_trim_ram"]
+        if isinstance(raw.get("ram_trim_min_pct"), (int, float)):
+            cfg.ram_trim_min_pct = max(0, min(98, int(raw["ram_trim_min_pct"])))
         if isinstance(raw.get("auto_minimize_windows"), bool):
             cfg.auto_minimize_windows = raw["auto_minimize_windows"]
         if isinstance(raw.get("stealth_hide_windows"), bool):
@@ -278,6 +283,10 @@ def load_config() -> AppConfig:
             cfg.gem_ocr_interval_min = max(5, min(120, int(raw["gem_ocr_interval_min"])))
         if raw.get("gem_ocr_min_size") in ("320x240", "480x360"):
             cfg.gem_ocr_min_size = raw["gem_ocr_min_size"]
+        if isinstance(raw.get("auto_close_popup_enabled"), bool):
+            cfg.auto_close_popup_enabled = raw["auto_close_popup_enabled"]
+        if isinstance(raw.get("remote_verify_enabled"), bool):
+            cfg.remote_verify_enabled = raw["remote_verify_enabled"]
         if isinstance(raw.get("safe_anti_ban_mode"), bool):
             cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
         if isinstance(raw.get("night_mode_enabled"), bool):

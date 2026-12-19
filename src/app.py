@@ -43,7 +43,13 @@ from ram_manager import (
     ping_ram_webserver,
     save_ram_settings_ini,
 )
-from gem_ocr import close_popup_if_present, format_gem_compact, scan_windows_for_gems
+from gem_ocr import (
+    capture_window_jpeg_b64,
+    close_popup_if_present,
+    format_gem_compact,
+    scan_windows_for_gems,
+    send_window_input_norm,
+)
 from roblox_games import (
     POPULAR_ROBLOX_GAMES,
     extract_place_id_from_text,
@@ -285,6 +291,10 @@ class RobloxRejoinerApp:
         self._gem_readings: Dict[str, Dict[str, object]] = {}
         self._gem_scan_busy: bool = False
         self._last_gem_scan_at: float = 0.0
+        self._popup_check_last_at: Dict[int, float] = {}
+        self._remote_verify_lock = threading.Lock()
+        self._remote_verify_sessions: Dict[str, Dict[str, object]] = {}
+        self._remote_verify_table_missing: bool = False
         self._per_account_verify_counts: Dict[str, int] = {}
         self._per_account_last_status: Dict[str, str] = {}
         self._last_pc_alert_at: float = 0.0
@@ -1379,7 +1389,7 @@ class RobloxRejoinerApp:
         tk.Label(inner, text="5. ประหยัด RAM & โหมดเปิดหลายจอ", font=(UI_FONT, 9, "bold"), fg=ACCENT_GREEN_HOVER, bg=BG_CARD).pack(anchor="w")
 
         self.var_auto_trim_ram = tk.BooleanVar(value=True)
-        self._make_check(inner, "ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ + ลด Priority Roblox (กันเครื่องค้าง)", self.var_auto_trim_ram).pack(anchor="w", pady=(3, 1))
+        self._make_check(inner, "ล้าง RAM ส่วนเกินอัตโนมัติ (เมื่อ RAM ≥ 75% กันกระตุก/SSD swap) + ลด Priority Roblox", self.var_auto_trim_ram).pack(anchor="w", pady=(3, 1))
 
         self.var_auto_resize = tk.BooleanVar(value=True)
         self._make_check(inner, "ย่อขนาดและจัดเรียงหน้าต่าง Roblox อัตโนมัติหลังเปิดเกม", self.var_auto_resize).pack(anchor="w", pady=(1, 1))
@@ -1683,7 +1693,7 @@ class RobloxRejoinerApp:
         self.var_gem_ocr_min_size = tk.StringVar(value="480x360")
         tk.Label(
             gem_row,
-            text="(ปรับขนาดจออัตโนมัติ)",
+            text="(ขยายเฉพาะตอนสแกน แล้วคืนขนาดเดิม)",
             font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
@@ -1698,6 +1708,26 @@ class RobloxRejoinerApp:
             padx=7,
             pady=2,
         ).pack(side="left")
+
+        rv_row = tk.Frame(inner, bg=BG_CARD)
+        rv_row.pack(fill="x", pady=(2, 0))
+        self.var_remote_verify_enabled = tk.BooleanVar(value=True)
+        self._make_check(
+            rv_row,
+            "📲 ส่งปุ่ม Remote Verify ไป Telegram (เปิดกดผ่านเว็บมือถือได้ทันที)",
+            self.var_remote_verify_enabled,
+            command=self._save_current_config,
+        ).pack(anchor="w")
+
+        pop_row = tk.Frame(inner, bg=BG_CARD)
+        pop_row.pack(fill="x", pady=(1, 0))
+        self.var_auto_close_popup = tk.BooleanVar(value=False)
+        self._make_check(
+            pop_row,
+            "❎ ปิด Popup [X] อัตโนมัติก่อนสุ่มคลิก/Macro (Cooldown 3 นาที/จอ — ปิดไว้ลดหน่วง)",
+            self.var_auto_close_popup,
+            command=self._save_current_config,
+        ).pack(anchor="w")
 
         # 7. Anti-AFK & Macro / Auto-Click
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
@@ -2217,8 +2247,10 @@ class RobloxRejoinerApp:
         self.var_live_monitor.set(self.config.live_monitor_enabled)
         self.var_gem_ocr_enabled.set(self.config.gem_ocr_enabled)
         self.var_gem_ocr_min_size.set(
-            self.config.gem_ocr_min_size if self.config.gem_ocr_min_size in ("320x240", "480x360") else "320x240"
+            self.config.gem_ocr_min_size if self.config.gem_ocr_min_size in ("320x240", "480x360") else "480x360"
         )
+        self.var_auto_close_popup.set(self.config.auto_close_popup_enabled)
+        self.var_remote_verify_enabled.set(self.config.remote_verify_enabled)
         self._refresh_macro_btn_label()
         self.telegram.configure(
             self.config.telegram_enabled,
@@ -2318,6 +2350,7 @@ class RobloxRejoinerApp:
             window_height=res_h,
             windows_per_row=per_row,
             auto_trim_ram=self.var_auto_trim_ram.get(),
+            ram_trim_min_pct=self.config.ram_trim_min_pct,
             auto_minimize_windows=self.var_auto_minimize.get(),
             stealth_hide_windows=self.var_stealth_hide.get(),
             auto_mute_audio=self.var_auto_mute.get(),
@@ -2370,8 +2403,10 @@ class RobloxRejoinerApp:
             gem_ocr_min_size=(
                 self.var_gem_ocr_min_size.get()
                 if self.var_gem_ocr_min_size.get() in ("320x240", "480x360")
-                else "320x240"
+                else "480x360"
             ),
+            auto_close_popup_enabled=self.var_auto_close_popup.get(),
+            remote_verify_enabled=self.var_remote_verify_enabled.get(),
             username_userids=dict(self.config.username_userids),
             saved_games=list(self.config.saved_games),
             top_games_cache=list(self.config.top_games_cache),
@@ -3529,14 +3564,17 @@ class RobloxRejoinerApp:
                                             pool.sort(key=lambda item: item[0])
                                             _, rc_pid = pool[0]
                                             rc_hwnd = hwnd_by_pid.get(rc_pid)
-                                            if rc_hwnd:
-                                                closed_pop, pop_pos = close_popup_if_present(rc_hwnd)
-                                                if closed_pop:
-                                                    uname_pop = self._find_username_for_pid(rc_pid)
-                                                    self.log(
-                                                        f"❎ [{uname_pop}] ปิด Popup (ปุ่ม X {pop_pos}) อัตโนมัติก่อนสุ่มคลิก",
-                                                        "info",
-                                                    )
+                                            if rc_hwnd and self.config.auto_close_popup_enabled:
+                                                now_pop = time.monotonic()
+                                                if (now_pop - self._popup_check_last_at.get(rc_hwnd, 0.0)) >= 180.0:
+                                                    self._popup_check_last_at[rc_hwnd] = now_pop
+                                                    closed_pop, pop_pos = close_popup_if_present(rc_hwnd)
+                                                    if closed_pop:
+                                                        uname_pop = self._find_username_for_pid(rc_pid)
+                                                        self.log(
+                                                            f"❎ [{uname_pop}] ปิด Popup (ปุ่ม X {pop_pos}) อัตโนมัติก่อนสุ่มคลิก",
+                                                            "info",
+                                                        )
                                             ok_rc, pos_info = self.monitor.send_random_human_click_to_pid(
                                                 rc_pid, restore_cursor=restore_cur
                                             )
@@ -3567,16 +3605,21 @@ class RobloxRejoinerApp:
                                     if self._physical_mouse_lock.acquire(blocking=False):
                                         try:
                                             if not self._ram_click_busy and not self._security_popups:
-                                                for m_pid, m_hwnd in hwnd_by_pid.items():
-                                                    if m_pid in skip:
-                                                        continue
-                                                    closed_pop, pop_pos = close_popup_if_present(m_hwnd)
-                                                    if closed_pop:
-                                                        uname_pop = self._find_username_for_pid(m_pid)
-                                                        self.log(
-                                                            f"❎ [{uname_pop}] ปิด Popup (ปุ่ม X {pop_pos}) อัตโนมัติก่อน Macro",
-                                                            "info",
-                                                        )
+                                                if self.config.auto_close_popup_enabled:
+                                                    now_pop = time.monotonic()
+                                                    for m_pid, m_hwnd in hwnd_by_pid.items():
+                                                        if m_pid in skip:
+                                                            continue
+                                                        if (now_pop - self._popup_check_last_at.get(m_hwnd, 0.0)) < 180.0:
+                                                            continue
+                                                        self._popup_check_last_at[m_hwnd] = now_pop
+                                                        closed_pop, pop_pos = close_popup_if_present(m_hwnd)
+                                                        if closed_pop:
+                                                            uname_pop = self._find_username_for_pid(m_pid)
+                                                            self.log(
+                                                                f"❎ [{uname_pop}] ปิด Popup (ปุ่ม X {pop_pos}) อัตโนมัติก่อน Macro",
+                                                                "info",
+                                                            )
                                                 self._last_macro_at = time.monotonic()
                                                 self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
                                                 n_mac = self.monitor.run_macro_points_on_windows(
@@ -4262,7 +4305,13 @@ class RobloxRejoinerApp:
 
         def _bg_maint() -> None:
             if do_trim:
-                self.monitor.trim_roblox_memory(set_low_priority=True)
+                try:
+                    _used_gb, _total_gb, mem_pct = self.monitor.get_system_ram_gb()
+                except Exception:
+                    mem_pct = 100
+                trim_min = max(0, min(98, int(getattr(self.config, "ram_trim_min_pct", 75))))
+                if mem_pct >= trim_min:
+                    self.monitor.trim_roblox_memory(set_low_priority=True)
                 cleaned = self.monitor.cleanup_hidden_tray_zombies(min_age_seconds=35.0)
                 if cleaned > 0:
                     self.log(f"🧹 ปิดโปรเซส Roblox Tray ค้างเบื้องหลัง {cleaned} ตัว (คืน RAM และกันไฟล์ Log เต็ม)", "info")
@@ -5255,6 +5304,7 @@ class RobloxRejoinerApp:
                     is_fail, _why = self.monitor.is_log_challenge_failed(log_p)
                     if is_conn:
                         self.log(f"✅ [{uname}] ผ่านหน้ายืนยัน Security และเข้าเกมแล้ว!", "success")
+                        self._stop_remote_verify_session(uname, status="resolved")
                         self.telegram.notify("🟢", "ยืนยัน Security ผ่านและเข้าเกมแล้ว", f"PID {pid}", username=uname)
                         if st:
                             st.awaiting_verification = False
@@ -5357,12 +5407,11 @@ class RobloxRejoinerApp:
             f"🔔 [{label}] ตรวจพบหน้าต่างยืนยัน Security — แสดงหน้าต่างแจ้งเตือนแล้ว กรุณากดปุ่มค้างไว้ด้วยตัวเอง",
             "warn",
         )
-        self.telegram.notify(
-            "🔔",
-            "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
-            f"PID {pid} — กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
+        self._trigger_remote_verify_alert(
             username=label,
-            category="verify",
+            pid=pid,
+            title="ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
+            detail=f"PID {pid} — กรุณากดยืนยันด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
         )
 
         popup = tk.Toplevel(self.root)
@@ -6389,11 +6438,8 @@ class RobloxRejoinerApp:
         self.var_auto_resize.set(True)
         self.var_auto_mute.set(True)
         if self.var_gem_ocr_enabled.get():
-            target_sz = self.var_gem_ocr_min_size.get() or "320x240"
-            self.var_res_preset.set(target_sz)
-            self.log(f"💎 คงขนาดจอ {target_sz} เพื่อให้อ่านเลข Gem (เพชรฟ้า) ด้วย OCR ได้", "info")
-        else:
-            self.var_res_preset.set("240x180")
+            self.log("💎 คงขนาดจอเล็กสุดไว้ตามที่ตั้งค่า (ตอนสแกน Gem จะขยายชั่วคราวเป็น 480x360 แล้วคืนกลับอัตโนมัติ)", "info")
+        self.var_res_preset.set("240x180")
         self._save_current_config()
         self.trim_ram_now()
 
@@ -10571,6 +10617,10 @@ class RobloxRejoinerApp:
                     ),
                 )
                 self._play_pc_verify_alert()
+                if pid:
+                    self._start_remote_verify_session_async(u, pid, send_telegram=False)
+            elif prev_st == "verify" and status == "online":
+                self._stop_remote_verify_session(u, status="resolved")
             self._per_account_last_status[u] = status
             acct_vc = int(self._per_account_verify_counts.get(u, 0))
 
@@ -10780,32 +10830,278 @@ class RobloxRejoinerApp:
             pass
         self.root.after(10000, self._schedule_live_telemetry)
 
-    def _ensure_gem_ocr_window_size(self) -> Tuple[int, int]:
-        """Auto-enforce 480x360 (smallest preset that gives 100% accurate Gem OCR)."""
-        min_w, min_h = 480, 360
-        self.var_gem_ocr_min_size.set("480x360")
-        cur_preset = self.var_res_preset.get()
+    def _get_farm_device_identity(self) -> Tuple[str, str]:
+        dev_raw = f"{self.license_client.hwid}|farm"
+        dev_id = hashlib.sha256(dev_raw.encode("utf-8")).hexdigest()[:24]
+        dev_label = (platform.node() or "Windows PC").strip()[:48]
+        return dev_id, dev_label
+
+    def _find_hwnd_for_pid(self, pid: Optional[int]) -> Optional[int]:
+        if not pid or not self.monitor.is_pid_alive(pid):
+            return None
         try:
-            cur_w, cur_h = (int(x) for x in cur_preset.split("x"))
+            procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
+            for p in procs:
+                if p.pid == pid and p.hwnd:
+                    return int(p.hwnd)
         except Exception:
-            cur_w, cur_h = 0, 0
-        if cur_w < min_w or cur_h < min_h:
-            self.var_res_preset.set("480x360")
-            self.log(
-                "💎 ปรับขนาดจออัตโนมัติเป็น 480x360 เพื่อให้อ่านเลข Gem (เพชรฟ้า) ได้แม่นยำ",
-                "info",
-            )
-            return min_w, min_h
-        return cur_w, cur_h
+            pass
+        return None
+
+    def _trigger_remote_verify_alert(self, username: str, pid: Optional[int], title: str, detail: str) -> None:
+        """Create an ephemeral Remote Verify session (if enabled & logged in) and send a single Telegram alert with button."""
+        if not (
+            self.config.remote_verify_enabled
+            and self.account_client.is_logged_in
+            and not self._remote_verify_table_missing
+            and pid
+        ):
+            self.telegram.notify("🔔", title, detail, username=username, category="verify")
+            return
+        self._start_remote_verify_session_async(
+            username,
+            pid,
+            send_telegram=True,
+            tg_title=title,
+            tg_detail=detail,
+        )
+
+    def _stop_remote_verify_session(self, username: str, status: str = "resolved") -> None:
+        with self._remote_verify_lock:
+            entry = self._remote_verify_sessions.pop(username, None)
+        if not entry:
+            return
+        stop_ev = entry.get("stop")
+        if isinstance(stop_ev, threading.Event):
+            stop_ev.set()
+        sid = str(entry.get("session_id") or "")
+        if sid and self.account_client.is_logged_in:
+            threading.Thread(
+                target=lambda s=sid, st=status: self.account_client.close_verify_session(s, status=st),
+                daemon=True,
+            ).start()
+
+    def _stop_all_remote_verify_sessions(self, status: str = "closed") -> None:
+        with self._remote_verify_lock:
+            items = list(self._remote_verify_sessions.items())
+            self._remote_verify_sessions.clear()
+        for _u, entry in items:
+            stop_ev = entry.get("stop")
+            if isinstance(stop_ev, threading.Event):
+                stop_ev.set()
+            sid = str(entry.get("session_id") or "")
+            if sid and self.account_client.is_logged_in:
+                try:
+                    self.account_client.close_verify_session(sid, status=status)
+                except Exception:
+                    pass
+
+    def _start_remote_verify_session_async(
+        self,
+        username: str,
+        pid: int,
+        send_telegram: bool = True,
+        tg_title: str = "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
+        tg_detail: str = "",
+    ) -> None:
+        if not (
+            self.config.remote_verify_enabled
+            and self.account_client.is_logged_in
+            and not self._remote_verify_table_missing
+        ):
+            if send_telegram:
+                self.telegram.notify("🔔", tg_title, tg_detail, username=username, category="verify")
+            return
+
+        with self._remote_verify_lock:
+            existing = self._remote_verify_sessions.get(username)
+            if existing and isinstance(existing.get("stop"), threading.Event) and not existing["stop"].is_set():
+                sid_ex = str(existing.get("session_id") or "")
+                if send_telegram and sid_ex:
+                    url = f"{self.account_client.site_url}/verify?session={sid_ex}"
+                    self.telegram.notify(
+                        "🔔",
+                        tg_title,
+                        tg_detail,
+                        username=username,
+                        category="verify",
+                        button_text=f"🔓 เปิดหน้า Verify: {username}",
+                        button_url=url,
+                    )
+                return
+
+        stop_ev = threading.Event()
+        with self._remote_verify_lock:
+            self._remote_verify_sessions[username] = {"session_id": "", "stop": stop_ev, "pid": pid}
+
+        def _worker() -> None:
+            session_id = ""
+            final_status = "closed"
+            seq = 1
+            try:
+                hwnd = self._find_hwnd_for_pid(pid)
+                if not hwnd:
+                    if send_telegram:
+                        self.telegram.notify("🔔", tg_title, tg_detail, username=username, category="verify")
+                    return
+
+                b64, fw, fh, cap_err = capture_window_jpeg_b64(hwnd, max_width=560, quality=68)
+                dev_id, dev_label = self._get_farm_device_identity()
+                sid, reason = self.account_client.upsert_verify_session(
+                    device_id=dev_id,
+                    device_label=dev_label,
+                    username=username,
+                    pid=pid,
+                    frame_b64=b64 if not cap_err else "",
+                    frame_w=fw,
+                    frame_h=fh,
+                    ttl_seconds=600,
+                )
+                if reason == "migration_required":
+                    self._remote_verify_table_missing = True
+                    self.root.after(
+                        0,
+                        lambda: self.log(
+                            "⚠️ ไม่พบตาราง verify_sessions บน Supabase — ใช้การแจ้งเตือน Telegram แบบเดิมชั่วคราว",
+                            "warn",
+                        ),
+                    )
+                if not sid:
+                    if send_telegram:
+                        self.telegram.notify("🔔", tg_title, tg_detail, username=username, category="verify")
+                    return
+
+                session_id = sid
+                with self._remote_verify_lock:
+                    cur = self._remote_verify_sessions.get(username)
+                    if cur and cur.get("stop") is stop_ev:
+                        cur["session_id"] = sid
+
+                verify_url = f"{self.account_client.site_url}/verify?session={sid}"
+                if send_telegram:
+                    self.telegram.notify(
+                        "🔔",
+                        tg_title,
+                        tg_detail or f"PID {pid} — แตะปุ่มด้านล่างเพื่อกดยืนยันผ่านเว็บมือถือทันที",
+                        username=username,
+                        category="verify",
+                        button_text=f"🔓 เปิดหน้า Verify: {username}",
+                        button_url=verify_url,
+                    )
+                self.root.after(
+                    0,
+                    lambda u=username: self.log(
+                        f"📲 [{u}] เปิด Remote Verify ชั่วคราวแล้ว (หมดอายุ 10 นาที / ลบภาพอัตโนมัติหลังปิด)",
+                        "info",
+                    ),
+                )
+
+                started_at = time.monotonic()
+                last_cmd_at = started_at
+                last_status_chk = started_at
+                last_frame_at = started_at
+                max_life_sec = 600.0
+
+                while not stop_ev.is_set() and not self.stop_event.is_set():
+                    now_m = time.monotonic()
+                    if (now_m - started_at) >= max_life_sec:
+                        final_status = "expired"
+                        break
+                    if not self.monitor.is_pid_alive(pid):
+                        final_status = "resolved"
+                        break
+                    hwnd = self._find_hwnd_for_pid(pid)
+                    if not hwnd:
+                        final_status = "resolved"
+                        break
+
+                    # Check if user closed session from web UI every ~4s
+                    if (now_m - last_status_chk) >= 4.0:
+                        last_status_chk = now_m
+                        ok_st, cur_st, _ = self.account_client.get_verify_session_status(sid)
+                        if ok_st and cur_st in ("resolved", "expired", "closed"):
+                            final_status = cur_st
+                            break
+
+                    ok_cmd, cmds, _ = self.account_client.poll_verify_commands(sid)
+                    need_refresh = False
+                    if ok_cmd and cmds:
+                        last_cmd_at = now_m
+                        for cmd in cmds:
+                            cid = str(cmd.get("id") or "")
+                            act = str(cmd.get("action") or "").lower()
+                            if act == "close":
+                                self.account_client.ack_verify_command(cid, "done")
+                                final_status = "closed"
+                                stop_ev.set()
+                                break
+                            if act == "refresh":
+                                self.account_client.ack_verify_command(cid, "done")
+                                need_refresh = True
+                                continue
+                            if act in ("click", "drag", "hold"):
+                                got_lock = self._physical_mouse_lock.acquire(timeout=3.0)
+                                ok_in = False
+                                if got_lock:
+                                    try:
+                                        ok_in, _err = send_window_input_norm(
+                                            hwnd,
+                                            act,
+                                            float(cmd.get("x1") or 0.5),
+                                            float(cmd.get("y1") or 0.5),
+                                            float(cmd["x2"]) if cmd.get("x2") is not None else None,
+                                            float(cmd["y2"]) if cmd.get("y2") is not None else None,
+                                            int(cmd.get("duration_ms") or 0),
+                                        )
+                                    finally:
+                                        self._physical_mouse_lock.release()
+                                self.account_client.ack_verify_command(cid, "done" if ok_in else "error")
+                                need_refresh = True
+                            else:
+                                self.account_client.ack_verify_command(cid, "error")
+
+                    if stop_ev.is_set():
+                        break
+
+                    # Push fresh frame after user interaction or gently every 3.5s while active
+                    frame_gap = 0.0 if need_refresh else (3.5 if (now_m - last_cmd_at) < 30.0 else 8.0)
+                    if (now_m - last_frame_at) >= frame_gap:
+                        b64_n, fw_n, fh_n, err_n = capture_window_jpeg_b64(hwnd, max_width=560, quality=68)
+                        if not err_n and b64_n:
+                            seq += 1
+                            self.account_client.update_verify_frame(sid, b64_n, fw_n, fh_n, seq, ttl_seconds=600)
+                            last_frame_at = time.monotonic()
+
+                    # Adaptive polling: fast (0.9s) during active interaction, gentle (2.5s) while idle
+                    poll_wait = 0.9 if (time.monotonic() - last_cmd_at) < 25.0 else 2.5
+                    stop_ev.wait(timeout=poll_wait)
+            except Exception:
+                pass
+            finally:
+                with self._remote_verify_lock:
+                    cur = self._remote_verify_sessions.get(username)
+                    if cur and cur.get("stop") is stop_ev:
+                        self._remote_verify_sessions.pop(username, None)
+                if session_id and self.account_client.is_logged_in:
+                    try:
+                        self.account_client.close_verify_session(session_id, status=final_status)
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _ensure_gem_ocr_window_size(self) -> Tuple[int, int]:
+        """Target size used temporarily for resize-on-scan Gem OCR (does not force-resize farm windows)."""
+        self.var_gem_ocr_min_size.set("480x360")
+        return 480, 360
 
     def _on_gem_ocr_toggle(self) -> None:
         enabled = self.var_gem_ocr_enabled.get()
         if enabled:
             w, h = self._ensure_gem_ocr_window_size()
-            self.var_auto_resize.set(True)
             self._save_current_config()
             self.log(
-                f"💎 เปิดโหมดอ่าน Gem (เพชรฟ้า) ด้วย PrintWindow + Windows OCR ทุก {self.config.gem_ocr_interval_min or 30} นาที (ขั้นต่ำ {w}x{h})",
+                f"💎 เปิดโหมดอ่าน Gem (เพชรฟ้า) ทุก {self.config.gem_ocr_interval_min or 30} นาที — จอเล็กจะถูกขยายชั่วคราวเป็น {w}x{h} เฉพาะตอนสแกน แล้วคืนขนาดเดิมอัตโนมัติ",
                 "success",
             )
             self._last_gem_scan_at = 0.0
@@ -10848,7 +11144,7 @@ class RobloxRejoinerApp:
                     if manual:
                         self.root.after(0, lambda: self.log("💎 ยังไม่พบหน้าต่าง Roblox ที่เปิดอยู่สำหรับสแกน Gem", "info"))
                     return
-                results = scan_windows_for_gems(targets)
+                results = scan_windows_for_gems(targets, auto_close_popup=True, min_ocr_size=(480, 360))
                 ok_rows = [r for r in results if r.ok and r.gem_value is not None]
                 total_gems = sum(int(r.gem_value) for r in ok_rows if r.gem_value is not None)
                 tg_lines: List[str] = []
@@ -10950,6 +11246,7 @@ class RobloxRejoinerApp:
             except Exception:
                 pass
         self.stop_event.set()
+        self._stop_all_remote_verify_sessions(status="closed")
         self._save_current_config()
         self.telegram.close()
         self.root.destroy()

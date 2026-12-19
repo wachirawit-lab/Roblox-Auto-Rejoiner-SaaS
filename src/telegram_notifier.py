@@ -31,7 +31,7 @@ class TelegramNotifier:
         self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
         self.silent_normal = bool(silent_normal)
 
-        self._queue: "queue.Queue[Optional[Tuple[str, bool]]]" = queue.Queue(maxsize=200)
+        self._queue: "queue.Queue[Optional[Tuple[str, bool, Optional[dict]]]]" = queue.Queue(maxsize=200)
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run_loop, daemon=True)
         self._worker.start()
@@ -63,19 +63,21 @@ class TelegramNotifier:
         html_text: str,
         timeout: float = 10.0,
         disable_notification: bool = False,
+        reply_markup: Optional[dict] = None,
     ) -> Tuple[bool, str]:
         if not bot_token or not chat_id:
             return False, "ยังไม่ได้กรอก Bot Token หรือ Chat ID"
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-        payload = json.dumps(
-            {
-                "chat_id": chat_id,
-                "text": html_text,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
-                "disable_notification": bool(disable_notification),
-            }
-        ).encode("utf-8")
+        body_obj: dict = {
+            "chat_id": chat_id,
+            "text": html_text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+            "disable_notification": bool(disable_notification),
+        }
+        if reply_markup:
+            body_obj["reply_markup"] = reply_markup
+        payload = json.dumps(body_obj).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
@@ -178,11 +180,21 @@ class TelegramNotifier:
         msg = f"<b>[{ts}]</b> {html.escape(text)}"
         return self._post_message(tok, cid, msg, disable_notification=False)
 
-    def notify(self, icon: str, title: str, detail: str = "", username: str = "", category: str = "action") -> None:
+    def notify(
+        self,
+        icon: str,
+        title: str,
+        detail: str = "",
+        username: str = "",
+        category: str = "action",
+        button_text: str = "",
+        button_url: str = "",
+    ) -> None:
         """
         Queue a formatted per-account or system notification asynchronously.
         `category`: 'action' | 'error' | 'verify'
         When `silent_normal` is enabled, only 'verify' and 'error' play Telegram notification sound.
+        Optional `button_text` + `button_url` attach a Telegram inline keyboard link button.
         """
         enabled, tok, cid, mode, silent_normal = self._get_creds()
         if not enabled or not tok or not cid:
@@ -208,7 +220,11 @@ class TelegramNotifier:
             line += f"\n<code>{safe_detail}</code>"
         line += f"\n<i>เวลา {ts}</i>"
 
-        item = (line, disable_notif)
+        reply_markup: Optional[dict] = None
+        if button_text and button_url and button_url.startswith(("https://", "http://")):
+            reply_markup = {"inline_keyboard": [[{"text": button_text, "url": button_url}]]}
+
+        item = (line, disable_notif, reply_markup)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -234,7 +250,7 @@ class TelegramNotifier:
             body_lines.append(f"<code>{html.escape(footer)}</code>")
         body_lines.append(f"<i>เวลา {ts}</i>")
         msg = "\n".join(body_lines)
-        item = (msg, bool(silent_normal))
+        item = (msg, bool(silent_normal), None)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -252,11 +268,18 @@ class TelegramNotifier:
                 continue
             if item is None:
                 break
-            msg, disable_notif = item
+            msg, disable_notif, reply_markup = item
             try:
                 enabled, tok, cid, _mode, _sil = self._get_creds()
                 if enabled and tok and cid:
-                    self._post_message(tok, cid, msg, timeout=10.0, disable_notification=disable_notif)
+                    self._post_message(
+                        tok,
+                        cid,
+                        msg,
+                        timeout=10.0,
+                        disable_notification=disable_notif,
+                        reply_markup=reply_markup,
+                    )
             except Exception:
                 pass
                 # Gentle pacing (~3 msg/sec max) to stay well within Telegram group rate limits

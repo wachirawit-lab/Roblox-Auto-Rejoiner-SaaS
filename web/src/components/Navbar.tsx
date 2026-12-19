@@ -9,6 +9,7 @@ export type RouteName =
   | "reset-password"
   | "dashboard"
   | "monitor"
+  | "verify"
   | "topup"
   | "admin";
 

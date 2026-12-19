@@ -875,6 +875,19 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                       <td className="py-2.5 pr-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {statusBadge(acc.eff_status)}
+                          {acc.eff_status === "verify" && (
+                            <button
+                              onClick={() =>
+                                navigate(
+                                  "verify",
+                                  `?device=${encodeURIComponent(acc.device_id)}&user=${encodeURIComponent(acc.username)}`
+                                )
+                              }
+                              className="inline-flex items-center rounded-md border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35 cursor-pointer"
+                            >
+                              {lang === "th" ? "เปิดกด Verify" : "Open Verify"}
+                            </button>
+                          )}
                           {typeof acc.verify_count === "number" && acc.verify_count > 0 && (
                             <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                               {lang === "th"

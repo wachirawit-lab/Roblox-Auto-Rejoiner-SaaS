@@ -807,3 +807,227 @@ class AccountClient:
             return False, msg
         except Exception as exc:
             return False, str(exc)
+
+    @property
+    def site_url(self) -> str:
+        """Public SaaS web origin used for Remote Verify links."""
+        return (self._site_url or self.api_base_url or DEFAULT_LICENSE_API_URL).strip().rstrip("/")
+
+    @staticmethod
+    def _is_missing_verify_table_error(msg: str) -> bool:
+        low = (msg or "").lower()
+        return (
+            "pgrst205" in low
+            or "42p01" in low
+            or "could not find the table" in low
+            or ("relation" in low and ("verify_sessions" in low or "verify_commands" in low) and "does not exist" in low)
+        )
+
+    def _sb_authed_json(
+        self,
+        path_and_query: str,
+        method: str = "GET",
+        body: Optional[Any] = None,
+        prefer: str = "",
+        timeout: float = 8.0,
+    ) -> Tuple[bool, Any, str]:
+        """Execute a direct Supabase PostgREST call using JWT + RLS (0 Cloudflare Worker quota)."""
+        if not self.is_logged_in:
+            return False, None, "not_logged_in"
+        try:
+            jwt = self.ensure_valid_jwt()
+        except AccountAPIError as exc:
+            return False, None, ("session_expired" if not self.is_logged_in else str(exc))
+
+        sb_url, sb_key, _ = self._ensure_public_config()
+        url = f"{sb_url}/rest/v1/{path_and_query.lstrip('/')}"
+        headers = {
+            "apikey": sb_key,
+            "Authorization": f"Bearer {jwt}",
+            "Content-Type": "application/json",
+        }
+        if prefer:
+            headers["Prefer"] = prefer
+
+        for attempt in range(2):
+            try:
+                data = self._http_json(url, method=method, body=body, headers=headers, timeout=timeout)
+                return True, data, "ok"
+            except _AccountHTTPStatusError as exc:
+                if exc.status_code == 401 and attempt == 0 and self._refresh_token:
+                    try:
+                        jwt = self.ensure_valid_jwt(force_refresh=True)
+                    except AccountAPIError as ref_exc:
+                        return False, None, ("session_expired" if not self.is_logged_in else str(ref_exc))
+                    headers["Authorization"] = f"Bearer {jwt}"
+                    continue
+                if exc.status_code == 401:
+                    with self._lock:
+                        self._clear_session_unlocked()
+                    return False, None, "session_expired"
+                msg = str(exc)
+                if self._is_missing_verify_table_error(msg):
+                    return False, None, "migration_required"
+                return False, None, msg
+            except Exception as exc:
+                msg = str(exc)
+                if self._is_missing_verify_table_error(msg):
+                    return False, None, "migration_required"
+                return False, None, msg
+        return False, None, "unknown"
+
+    def upsert_verify_session(
+        self,
+        device_id: str,
+        device_label: str,
+        username: str,
+        pid: Optional[int],
+        frame_b64: str,
+        frame_w: int,
+        frame_h: int,
+        ttl_seconds: int = 600,
+    ) -> Tuple[Optional[str], str]:
+        """Upsert an ephemeral Remote Verify session (1 row per account, overwritten in place)."""
+        if not self.is_logged_in:
+            return None, "not_logged_in"
+        try:
+            jwt = self.ensure_valid_jwt()
+        except AccountAPIError as exc:
+            return None, ("session_expired" if not self.is_logged_in else str(exc))
+        uid = self._user_id or str(self._decode_jwt_payload(jwt).get("sub") or "")
+        if not uid:
+            return None, "missing_user_id"
+
+        now_dt = datetime.now(timezone.utc)
+        exp_dt = datetime.fromtimestamp(time.time() + max(60, int(ttl_seconds)), tz=timezone.utc)
+        row = {
+            "user_id": uid,
+            "device_id": device_id[:64],
+            "device_label": device_label[:48],
+            "username": username[:64],
+            "pid": int(pid) if pid else None,
+            "status": "pending",
+            "frame_b64": frame_b64 or "",
+            "frame_w": int(frame_w or 0),
+            "frame_h": int(frame_h or 0),
+            "frame_seq": 1,
+            "frame_updated_at": now_dt.isoformat(),
+            "expires_at": exp_dt.isoformat(),
+            "updated_at": now_dt.isoformat(),
+        }
+        ok, data, reason = self._sb_authed_json(
+            "verify_sessions?on_conflict=user_id,device_id,username",
+            method="POST",
+            body=row,
+            prefer="resolution=merge-duplicates,return=representation",
+            timeout=10.0,
+        )
+        if not ok:
+            return None, reason
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            sid = str(data[0].get("id") or "").strip()
+            if sid:
+                return sid, "ok"
+        if isinstance(data, dict) and data.get("id"):
+            return str(data["id"]), "ok"
+        return None, "missing_session_id"
+
+    def update_verify_frame(
+        self,
+        session_id: str,
+        frame_b64: str,
+        frame_w: int,
+        frame_h: int,
+        frame_seq: int,
+        ttl_seconds: int = 600,
+    ) -> Tuple[bool, str]:
+        """Overwrite the single ephemeral frame on an active verify session."""
+        if not session_id:
+            return False, "missing_session_id"
+        now_dt = datetime.now(timezone.utc)
+        exp_dt = datetime.fromtimestamp(time.time() + max(60, int(ttl_seconds)), tz=timezone.utc)
+        sid_q = urllib.parse.quote(session_id, safe="")
+        patch = {
+            "frame_b64": frame_b64 or "",
+            "frame_w": int(frame_w or 0),
+            "frame_h": int(frame_h or 0),
+            "frame_seq": int(frame_seq or 1),
+            "frame_updated_at": now_dt.isoformat(),
+            "expires_at": exp_dt.isoformat(),
+            "updated_at": now_dt.isoformat(),
+        }
+        ok, _data, reason = self._sb_authed_json(
+            f"verify_sessions?id=eq.{sid_q}",
+            method="PATCH",
+            body=patch,
+            prefer="return=minimal",
+            timeout=10.0,
+        )
+        return ok, reason
+
+    def get_verify_session_status(self, session_id: str) -> Tuple[bool, str, str]:
+        """Fetch current status of a verify session. Returns (ok, status, reason)."""
+        if not session_id:
+            return False, "", "missing_session_id"
+        sid_q = urllib.parse.quote(session_id, safe="")
+        ok, data, reason = self._sb_authed_json(
+            f"verify_sessions?id=eq.{sid_q}&select=status,expires_at",
+            method="GET",
+            timeout=6.0,
+        )
+        if not ok:
+            return False, "", reason
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            return True, str(data[0].get("status") or ""), "ok"
+        return True, "closed", "ok"
+
+    def close_verify_session(self, session_id: str, status: str = "resolved") -> Tuple[bool, str]:
+        """Close a verify session and immediately wipe the ephemeral screenshot."""
+        if not session_id:
+            return False, "missing_session_id"
+        eff_st = status if status in ("resolved", "expired", "closed") else "closed"
+        sid_q = urllib.parse.quote(session_id, safe="")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ok, _data, reason = self._sb_authed_json(
+            f"verify_sessions?id=eq.{sid_q}",
+            method="PATCH",
+            body={
+                "status": eff_st,
+                "frame_b64": "",
+                "updated_at": now_iso,
+            },
+            prefer="return=minimal",
+            timeout=8.0,
+        )
+        return ok, reason
+
+    def poll_verify_commands(self, session_id: str) -> Tuple[bool, List[Dict[str, Any]], str]:
+        """Fetch unexpired queued user pointer commands for a verify session."""
+        if not session_id:
+            return False, [], "missing_session_id"
+        sid_q = urllib.parse.quote(session_id, safe="")
+        now_iso = urllib.parse.quote(datetime.now(timezone.utc).isoformat(), safe="")
+        ok, data, reason = self._sb_authed_json(
+            f"verify_commands?session_id=eq.{sid_q}&status=eq.queued&expires_at=gt.{now_iso}"
+            "&select=id,action,x1,y1,x2,y2,duration_ms&order=created_at.asc&limit=10",
+            method="GET",
+            timeout=6.0,
+        )
+        if not ok:
+            return False, [], reason
+        return True, (data if isinstance(data, list) else []), "ok"
+
+    def ack_verify_command(self, cmd_id: str, status: str = "done") -> Tuple[bool, str]:
+        """Mark a queued verify command done or error so it never replays."""
+        if not cmd_id:
+            return False, "missing_cmd_id"
+        cid_q = urllib.parse.quote(cmd_id, safe="")
+        eff = "done" if status == "done" else "error"
+        ok, _data, reason = self._sb_authed_json(
+            f"verify_commands?id=eq.{cid_q}",
+            method="PATCH",
+            body={"status": eff},
+            prefer="return=minimal",
+            timeout=6.0,
+        )
+        return ok, reason

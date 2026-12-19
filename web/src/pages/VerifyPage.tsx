@@ -1,0 +1,485 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Hand,
+  MousePointerClick,
+  Move,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
+import { supabase } from "../lib/supabase";
+import type { RouteName } from "../components/Navbar";
+
+interface VerifySessionRow {
+  id: string;
+  device_id: string;
+  device_label: string;
+  username: string;
+  pid: number | null;
+  status: "pending" | "resolved" | "expired" | "closed";
+  frame_b64: string;
+  frame_w: number;
+  frame_h: number;
+  frame_seq: number;
+  frame_updated_at: string | null;
+  expires_at: string;
+  updated_at: string;
+}
+
+type PointerMode = "click" | "hold" | "drag";
+
+const SESSION_COLS =
+  "id,device_id,device_label,username,pid,status,frame_b64,frame_w,frame_h,frame_seq,frame_updated_at,expires_at,updated_at";
+
+const POLL_MS = 1500;
+
+function isMissingVerifyTableErr(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  const msg = `${err.code || ""} ${err.message || ""}`.toLowerCase();
+  return (
+    msg.includes("pgrst205") ||
+    msg.includes("42p01") ||
+    msg.includes("could not find the table") ||
+    (msg.includes("verify_sessions") && msg.includes("does not exist"))
+  );
+}
+
+function clamp01(v: number): number {
+  return Math.max(0.01, Math.min(0.99, v));
+}
+
+export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
+  const [sessions, setSessions] = useState<VerifySessionRow[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [loading, setLoading] = useState(true);
+  const [tableMissing, setTableMissing] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [sending, setSending] = useState(false);
+  const [mode, setMode] = useState<PointerMode>("click");
+  const [holdSec, setHoldSec] = useState<number>(2.5);
+  const [marker, setMarker] = useState<{ x: number; y: number; x2?: number; y2?: number } | null>(null);
+
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; ts: number } | null>(null);
+  const isVisibleRef = useRef<boolean>(typeof document !== "undefined" ? !document.hidden : true);
+  const initialQueryAppliedRef = useRef(false);
+
+  const fetchSessions = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    try {
+      const { data, error: sbErr } = await supabase
+        .from("verify_sessions")
+        .select(SESSION_COLS)
+        .eq("status", "pending")
+        .order("updated_at", { ascending: false })
+        .limit(25);
+
+      if (sbErr) {
+        if (isMissingVerifyTableErr(sbErr)) {
+          setTableMissing(true);
+          setError("");
+          return;
+        }
+        setError(sbErr.message || "โหลดรายการ Verify ไม่สำเร็จ");
+        return;
+      }
+
+      setTableMissing(false);
+      setError("");
+      const nowMs = Date.now();
+      const active = ((data || []) as VerifySessionRow[]).filter((s) => {
+        const exp = Date.parse(s.expires_at);
+        return !Number.isFinite(exp) || exp > nowMs;
+      });
+      setSessions(active);
+
+      if (!initialQueryAppliedRef.current) {
+        initialQueryAppliedRef.current = true;
+        const params = new URLSearchParams(window.location.search);
+        const qSession = (params.get("session") || "").trim();
+        const qDevice = (params.get("device") || "").trim();
+        const qUser = (params.get("user") || "").trim().toLowerCase();
+        if (qSession && active.some((s) => s.id === qSession)) {
+          setSelectedId(qSession);
+          return;
+        }
+        if (qDevice || qUser) {
+          const matched = active.find(
+            (s) =>
+              (!qDevice || s.device_id === qDevice) &&
+              (!qUser || s.username.toLowerCase() === qUser)
+          );
+          if (matched) {
+            setSelectedId(matched.id);
+            return;
+          }
+        }
+      }
+
+      setSelectedId((prev) => {
+        if (prev && active.some((s) => s.id === prev)) return prev;
+        return active[0]?.id || "";
+      });
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : "เกิดข้อผิดพลาด");
+    } finally {
+      if (!quiet) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSessions(false);
+    const onVis = () => {
+      isVisibleRef.current = !document.hidden;
+      if (isVisibleRef.current) fetchSessions(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    const timer = window.setInterval(() => {
+      if (isVisibleRef.current) fetchSessions(true);
+    }, POLL_MS);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.clearInterval(timer);
+    };
+  }, [fetchSessions]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === selectedId) || sessions[0] || null,
+    [sessions, selectedId]
+  );
+
+  function showNotice(text: string) {
+    setNotice(text);
+    window.setTimeout(() => {
+      setNotice((cur) => (cur === text ? "" : cur));
+    }, 2400);
+  }
+
+  async function queueCommand(
+    action: "click" | "drag" | "hold" | "refresh" | "close",
+    x1 = 0.5,
+    y1 = 0.5,
+    x2?: number,
+    y2?: number,
+    durationMs = 0
+  ) {
+    if (!activeSession) return;
+    setSending(true);
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      const uid = sessData.session?.user?.id;
+      if (!uid) {
+        setError("กรุณาเข้าสู่ระบบใหม่อีกครั้ง");
+        return;
+      }
+      const expIso = new Date(Date.now() + 2 * 60_000).toISOString();
+      const { error: insErr } = await supabase.from("verify_commands").insert({
+        session_id: activeSession.id,
+        user_id: uid,
+        action,
+        x1: clamp01(x1),
+        y1: clamp01(y1),
+        x2: x2 !== undefined ? clamp01(x2) : null,
+        y2: y2 !== undefined ? clamp01(y2) : null,
+        duration_ms: Math.max(0, Math.min(6000, Math.round(durationMs))),
+        status: "queued",
+        expires_at: expIso,
+      });
+      if (insErr) {
+        setError(insErr.message || "ส่งคำสั่งไม่สำเร็จ");
+        return;
+      }
+      if (action === "click") showNotice("ส่งคลิกแล้ว กำลังอัปเดตภาพ...");
+      else if (action === "hold") showNotice(`ส่งกดค้าง ${(durationMs / 1000).toFixed(1)} วิ แล้ว...`);
+      else if (action === "drag") showNotice("ส่งคำสั่งลากแล้ว กำลังอัปเดตภาพ...");
+      else if (action === "refresh") showNotice("ขอภาพใหม่แล้ว...");
+      window.setTimeout(() => fetchSessions(true), action === "hold" ? durationMs + 700 : 850);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleCloseSession() {
+    if (!activeSession) return;
+    setSending(true);
+    try {
+      await queueCommand("close");
+      await supabase
+        .from("verify_sessions")
+        .update({
+          status: "closed",
+          frame_b64: "",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", activeSession.id);
+      showNotice("ปิด Session และลบภาพหน้าจอแล้ว");
+      await fetchSessions(true);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function getNormPoint(e: React.PointerEvent<HTMLImageElement>): { x: number; y: number } | null {
+    const el = imgRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return null;
+    return {
+      x: clamp01((e.clientX - rect.left) / rect.width),
+      y: clamp01((e.clientY - rect.top) / rect.height),
+    };
+  }
+
+  function handlePointerDown(e: React.PointerEvent<HTMLImageElement>) {
+    if (!activeSession || sending) return;
+    const pt = getNormPoint(e);
+    if (!pt) return;
+    dragStartRef.current = { x: pt.x, y: pt.y, ts: Date.now() };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if unsupported
+    }
+  }
+
+  function handlePointerUp(e: React.PointerEvent<HTMLImageElement>) {
+    const start = dragStartRef.current;
+    dragStartRef.current = null;
+    if (!start || !activeSession || sending) return;
+    const end = getNormPoint(e) || start;
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+
+    if (mode === "drag" || dist > 0.06) {
+      setMarker({ x: start.x, y: start.y, x2: end.x, y2: end.y });
+      queueCommand("drag", start.x, start.y, end.x, end.y, 380);
+    } else if (mode === "hold") {
+      setMarker({ x: start.x, y: start.y });
+      queueCommand("hold", start.x, start.y, undefined, undefined, Math.round(holdSec * 1000));
+    } else {
+      setMarker({ x: end.x, y: end.y });
+      queueCommand("click", end.x, end.y);
+    }
+    window.setTimeout(() => setMarker(null), 1100);
+  }
+
+  const remainingMin = activeSession
+    ? Math.max(0, Math.ceil((Date.parse(activeSession.expires_at) - Date.now()) / 60_000))
+    : 0;
+
+  return (
+    <div className="mx-auto max-w-2xl px-3 py-4 sm:px-4 sm:py-6">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <button
+          onClick={() => navigate("monitor")}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          กลับไป Monitor
+        </button>
+        <div className="flex items-center gap-1.5 text-sm font-bold text-amber-300">
+          <ShieldAlert className="h-4 w-4" />
+          Remote Verify
+        </div>
+        <button
+          onClick={() => fetchSessions(false)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 cursor-pointer"
+          title="รีเฟรชรายการ"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+        </button>
+      </div>
+
+      {tableMissing && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
+          <div className="font-semibold">ยังไม่ได้รัน Migration สำหรับ Remote Verify</div>
+          <p className="mt-1 text-xs text-amber-100/80">
+            กรุณารันไฟล์ SQL <code>supabase/migrations/20261219_verify_sessions.sql</code> ใน Supabase SQL Editor
+            ก่อนใช้งานฟีเจอร์นี้
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="mb-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
+          {notice}
+        </div>
+      )}
+
+      {!loading && !tableMissing && sessions.length === 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
+          <div className="mt-3 text-base font-bold text-white">ไม่มีไอดีที่ติด Verify ค้างอยู่</div>
+          <p className="mt-1 text-xs text-slate-400">
+            เมื่อโปรแกรมบน PC ตรวจพบหน้ายืนยัน Security จะส่งปุ่มเปิดมาที่ Telegram อัตโนมัติ (ภาพหน้าจอเก่าถูกลบทิ้งแล้ว)
+          </p>
+          <button
+            onClick={() => navigate("monitor")}
+            className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+          >
+            ดูหน้า Farm Monitor
+          </button>
+        </div>
+      )}
+
+      {sessions.length > 0 && activeSession && (
+        <div className="space-y-3">
+          {/* Verify Queue switcher */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {sessions.map((s) => {
+              const isSel = s.id === activeSession.id;
+              return (
+                <button
+                  key={s.id}
+                  onClick={() => setSelectedId(s.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                    isSel
+                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                      : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                  }`}
+                >
+                  ⚠ {s.username}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 text-xs">
+              <div>
+                <span className="font-bold text-white">{activeSession.username}</span>
+                <span className="ml-2 text-slate-400">
+                  {activeSession.device_label || activeSession.device_id.slice(0, 8)}
+                  {activeSession.pid ? ` • PID ${activeSession.pid}` : ""}
+                </span>
+              </div>
+              <div className="text-[11px] text-amber-300">
+                หมดอายุใน ~{remainingMin} นาที • #{activeSession.frame_seq}
+              </div>
+            </div>
+
+            {/* Interactive cropped Roblox window view */}
+            <div className="relative bg-black select-none touch-none">
+              {activeSession.frame_b64 ? (
+                <>
+                  <img
+                    ref={imgRef}
+                    src={`data:image/jpeg;base64,${activeSession.frame_b64}`}
+                    alt={`Roblox Verify ${activeSession.username}`}
+                    onPointerDown={handlePointerDown}
+                    onPointerUp={handlePointerUp}
+                    draggable={false}
+                    className="block w-full h-auto cursor-crosshair select-none touch-none"
+                  />
+                  {marker && (
+                    <div
+                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-amber-300 bg-amber-400/30 h-7 w-7 animate-ping"
+                      style={{
+                        left: `${(marker.x2 ?? marker.x) * 100}%`,
+                        top: `${(marker.y2 ?? marker.y) * 100}%`,
+                      }}
+                    />
+                  )}
+                </>
+              ) : (
+                <div className="flex aspect-[4/3] items-center justify-center text-xs text-slate-400">
+                  กำลังรอภาพหน้าต่างจาก PC...
+                </div>
+              )}
+            </div>
+
+            {/* Pointer mode controls */}
+            <div className="border-t border-slate-800 p-3 space-y-2.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  onClick={() => setMode("click")}
+                  className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold cursor-pointer ${
+                    mode === "click"
+                      ? "border-blue-500 bg-blue-600/25 text-blue-200"
+                      : "border-slate-700 bg-slate-950 text-slate-400"
+                  }`}
+                >
+                  <MousePointerClick className="h-3.5 w-3.5" />
+                  แตะ (Click)
+                </button>
+                <button
+                  onClick={() => setMode("hold")}
+                  className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold cursor-pointer ${
+                    mode === "hold"
+                      ? "border-amber-500 bg-amber-500/25 text-amber-200"
+                      : "border-slate-700 bg-slate-950 text-slate-400"
+                  }`}
+                >
+                  <Hand className="h-3.5 w-3.5" />
+                  กดค้าง (Hold)
+                </button>
+                <button
+                  onClick={() => setMode("drag")}
+                  className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold cursor-pointer ${
+                    mode === "drag"
+                      ? "border-cyan-500 bg-cyan-500/25 text-cyan-200"
+                      : "border-slate-700 bg-slate-950 text-slate-400"
+                  }`}
+                >
+                  <Move className="h-3.5 w-3.5" />
+                  ลาก (Drag)
+                </button>
+              </div>
+
+              {mode === "hold" && (
+                <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-1.5 text-xs">
+                  <span className="text-slate-300">เวลากดค้าง:</span>
+                  <div className="flex gap-1.5">
+                    {[1.5, 2.5, 3.5, 5.0].map((sec) => (
+                      <button
+                        key={sec}
+                        onClick={() => setHoldSec(sec)}
+                        className={`rounded px-2 py-0.5 font-mono font-semibold cursor-pointer ${
+                          holdSec === sec
+                            ? "bg-amber-500 text-slate-950"
+                            : "bg-slate-800 text-slate-300"
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  onClick={() => queueCommand("refresh")}
+                  disabled={sending}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${sending ? "animate-spin" : ""}`} />
+                  รีเฟรชภาพ
+                </button>
+                <button
+                  onClick={handleCloseSession}
+                  disabled={sending}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  ปิด Session (ลบภาพ)
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                ปลอดภัย: พิกัดการแตะถูกล็อกให้อยู่เฉพาะกรอบหน้าต่าง Roblox ของไอดีนี้เท่านั้น และภาพจะถูกลบทิ้งอัตโนมัติเมื่อปิดหน้าหรือยืนยันผ่าน
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -5,7 +5,7 @@ import type { RouteName } from "../components/Navbar";
 
 interface AuthPageProps {
   mode: "login" | "register" | "forgot-password" | "reset-password";
-  navigate: (r: RouteName) => void;
+  navigate: (r: RouteName, search?: string) => void;
   onSuccess: () => Promise<void> | void;
 }
 
@@ -286,7 +286,12 @@ export function AuthPage({ mode, navigate, onSuccess }: AuthPageProps) {
         });
         if (err) throw err;
         await onSuccess();
-        navigate("dashboard");
+        const curPath = window.location.pathname.replace(/\/+$/, "");
+        if (curPath === "/verify" || curPath === "/monitor") {
+          navigate(curPath === "/verify" ? "verify" : "monitor", window.location.search);
+        } else {
+          navigate("dashboard");
+        }
       }
     } catch (err) {
       setError(translateAuthError((err as Error).message));
