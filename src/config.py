@@ -102,7 +102,7 @@ class AppConfig:
     ram_place_id: str = ""                # Optional Place ID auto-filled into RAM
     ram_job_id: str = ""                  # Optional Job ID / Private Server Link auto-filled into RAM
     click_mode: str = "real_click"        # "real_click" or "background"
-    delay_between_accounts: float = 20.0  # seconds between accounts
+    delay_between_accounts: float = 30.0  # seconds between accounts (default 30s to prevent 403/Human Verification bursts)
     select_to_click_delay: float = 0.5   # seconds between clicking username and clicking button
     pid_wait_timeout: float = 60.0       # seconds to wait for PID / Security / game load before reopening
     loop_minutes: int = 30
@@ -138,6 +138,7 @@ class AppConfig:
 
     # Anti-AFK & Macro / Auto-Click settings
     safe_anti_ban_mode: bool = True
+    anti_ban_preset: str = "safe"          # "normal", "safe" (default), "stealth", or "custom"
     anti_ban_jitter_pct: int = 20          # ±% random time jitter (5..40)
     anti_ban_rejoin_cooldown_sec: int = 45 # per-account rejoin cooldown (15..300s)
     anti_ban_burst_max: int = 3            # max rejoins per account in 15 min (2..10)
@@ -152,6 +153,7 @@ class AppConfig:
     shift_rotation_enabled: bool = False   # rotate batches of accounts automatically (e.g. 20 IDs -> 10 per shift)
     shift_max_concurrent: int = 10         # max concurrent accounts per shift
     shift_duration_hours: float = 4.0      # hours per shift before rotating
+    staggered_interleaved_rotation: bool = False  # Stealth: log off / rotate IDs one-by-one interleaved instead of all at once
     anti_afk_enabled: bool = False
     anti_afk_interval_sec: int = 600
     macro_enabled: bool = False
@@ -257,6 +259,8 @@ def load_config() -> AppConfig:
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
         if isinstance(raw.get("safe_anti_ban_mode"), bool):
             cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
+        if raw.get("anti_ban_preset") in ("normal", "safe", "stealth", "custom"):
+            cfg.anti_ban_preset = raw["anti_ban_preset"]
         if isinstance(raw.get("anti_ban_jitter_pct"), (int, float)):
             cfg.anti_ban_jitter_pct = max(5, min(40, int(raw["anti_ban_jitter_pct"])))
         if isinstance(raw.get("anti_ban_rejoin_cooldown_sec"), (int, float)):
@@ -285,6 +289,10 @@ def load_config() -> AppConfig:
             cfg.shift_max_concurrent = max(1, min(50, int(raw["shift_max_concurrent"])))
         if isinstance(raw.get("shift_duration_hours"), (int, float)):
             cfg.shift_duration_hours = max(0.5, min(24.0, float(raw["shift_duration_hours"])))
+        if isinstance(raw.get("staggered_interleaved_rotation"), bool):
+            cfg.staggered_interleaved_rotation = raw["staggered_interleaved_rotation"]
+        elif cfg.anti_ban_preset == "stealth":
+            cfg.staggered_interleaved_rotation = True
         if isinstance(raw.get("macro_curved_mouse"), bool):
             cfg.macro_curved_mouse = raw["macro_curved_mouse"]
         if isinstance(raw.get("random_screen_click_enabled"), bool):

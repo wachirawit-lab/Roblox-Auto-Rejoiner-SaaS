@@ -9,6 +9,7 @@ import random
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -82,6 +83,103 @@ STATUS_COLORS = {
     "disconnected": ACCENT_RED_HOVER,
     "banned": ACCENT_RED_HOVER,
 }
+
+
+class _HoverTooltip:
+    """Dark-themed bullet tooltip shown when hovering over settings or '?' badges."""
+
+    def __init__(self, widget: tk.Widget, title: str, bullets: List[str], delay_ms: int = 260) -> None:
+        self.widget = widget
+        self.title = title
+        self.bullets = bullets
+        self.delay_ms = delay_ms
+        self._after_id: Optional[str] = None
+        self._tip_win: Optional[tk.Toplevel] = None
+        widget.bind("<Enter>", self._on_enter, add="+")
+        widget.bind("<Leave>", self._on_leave, add="+")
+        widget.bind("<ButtonPress>", self._on_leave, add="+")
+        widget.bind("<Destroy>", self._on_leave, add="+")
+
+    def _on_enter(self, _event=None) -> None:
+        self._cancel()
+        try:
+            self._after_id = self.widget.after(self.delay_ms, self._show)
+        except Exception:
+            pass
+
+    def _on_leave(self, _event=None) -> None:
+        self._cancel()
+        self._hide()
+
+    def _cancel(self) -> None:
+        if self._after_id is not None:
+            try:
+                self.widget.after_cancel(self._after_id)
+            except Exception:
+                pass
+            self._after_id = None
+
+    def _hide(self) -> None:
+        if self._tip_win is not None:
+            try:
+                self._tip_win.destroy()
+            except Exception:
+                pass
+            self._tip_win = None
+
+    def _show(self) -> None:
+        self._after_id = None
+        if self._tip_win is not None:
+            return
+        try:
+            if not self.widget.winfo_exists():
+                return
+            tip = tk.Toplevel(self.widget)
+            tip.wm_overrideredirect(True)
+            tip.attributes("-topmost", True)
+            tip.configure(bg="#0B1220")
+
+            frame = tk.Frame(tip, bg="#0F172A", highlightbackground="#38BDF8", highlightthickness=1)
+            frame.pack(fill="both", expand=True)
+
+            if self.title:
+                tk.Label(
+                    frame,
+                    text=self.title,
+                    font=(UI_FONT, 9, "bold"),
+                    fg="#38BDF8",
+                    bg="#0F172A",
+                    justify="left",
+                    wraplength=340,
+                ).pack(anchor="w", padx=10, pady=(7, 3))
+
+            for idx, line in enumerate(self.bullets):
+                pad_b = 7 if idx == len(self.bullets) - 1 else 2
+                tk.Label(
+                    frame,
+                    text=f"• {line}",
+                    font=(UI_FONT, 8),
+                    fg="#E2E8F0",
+                    bg="#0F172A",
+                    justify="left",
+                    wraplength=340,
+                ).pack(anchor="w", padx=10, pady=(0, pad_b))
+
+            tip.update_idletasks()
+            tw = tip.winfo_reqwidth()
+            th = tip.winfo_reqheight()
+            sw = max(640, tip.winfo_screenwidth())
+            sh = max(480, tip.winfo_screenheight())
+            px = self.widget.winfo_pointerx() + 14
+            py = self.widget.winfo_pointery() + 18
+            if px + tw > sw - 12:
+                px = max(12, self.widget.winfo_pointerx() - tw - 12)
+            if py + th > sh - 24:
+                py = max(12, self.widget.winfo_pointery() - th - 14)
+            tip.geometry(f"+{px}+{py}")
+            self._tip_win = tip
+        except Exception:
+            self._hide()
 
 
 class _SingletonConflict(Exception):
@@ -843,7 +941,7 @@ class RobloxRejoinerApp:
         self.lbl_selected_count.pack(side="right")
 
         sel_btns = tk.Frame(left_card, bg=BG_CARD)
-        sel_btns.pack(fill="x", padx=12, pady=(0, 8))
+        sel_btns.pack(fill="x", padx=12, pady=(0, 6))
 
         self._make_btn(
             sel_btns, "เลือกทั้งหมด", self.select_all_accounts, bg=BG_INPUT, hover=BG_HOVER, padx=8, pady=3
@@ -861,6 +959,32 @@ class RobloxRejoinerApp:
             padx=8,
             pady=3,
         ).pack(side="right")
+
+        # Live Account Safety Risk Indicator (updates dynamically as accounts are toggled)
+        self.lbl_account_risk = tk.Label(
+            left_card,
+            text="💡 เลือกไอดีที่จะฟาร์ม (1–5 ไอดีปลอดภัยสุด • 11+ แนะนำโหมดเข้มงวดสุด)",
+            font=(UI_FONT, 8),
+            fg=FG_MUTED,
+            bg="#151C28",
+            anchor="w",
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        )
+        self.lbl_account_risk.pack(fill="x", padx=12, pady=(0, 6))
+        self.lbl_account_risk.bind("<Button-1>", lambda _e: self.open_user_guide_dialog())
+        self._attach_tooltip(
+            self.lbl_account_risk,
+            "🛡 เกณฑ์จำนวนไอดีที่ปลอดภัย vs เสี่ยงโดนแบน (ต่อ 1 IP)",
+            [
+                "1–5 ไอดี (🟢 ปลอดภัยมาก): ใช้ Preset ปลอดภัย + หน่วง 30 วิ + Anti-AFK",
+                "6–10 ไอดี (🟡 ปานกลาง): หน่วง 30–40 วิ + เปิดล้าง RAM + ลดขนาดจอ",
+                "11–15 ไอดี (🟠 เสี่ยงขึ้น): ใช้ Preset เข้มงวดสุด (Stealth) + สลับกะ (≤10 จอ) + พักเบรก",
+                "16+ ไอดี (🔴 เสี่ยงสูงบน IP เดียว): ห้ามเปิดพร้อมกันหมด ต้องแบ่งกะหรือแยกเครื่อง/แยกเน็ต",
+                "คลิกที่แถบนี้เพื่อเปิดคู่มือฉบับเต็ม",
+            ],
+        )
 
         list_wrap = tk.Frame(left_card, bg=BG_MAIN, highlightbackground=BORDER, highlightthickness=1)
         list_wrap.pack(fill="both", expand=True, padx=12, pady=(0, 12))
@@ -1114,8 +1238,26 @@ class RobloxRejoinerApp:
         scope_row = tk.Frame(inner, bg=BG_CARD)
         scope_row.pack(fill="x", padx=(18, 0), pady=(0, 2))
         self.var_close_scope = tk.StringVar(value="per_account")
-        self._make_radio(scope_row, "ปิดเฉพาะจอของไอดีนั้น (เหมาะสำหรับหลายจอ)", self.var_close_scope, "per_account").pack(anchor="w")
-        self._make_radio(scope_row, "ปิดทุกจอ Roblox เก่าก่อนเริ่มรอบใหม่", self.var_close_scope, "all_before_round").pack(anchor="w")
+        rb_per = self._make_radio(scope_row, "ปิดเฉพาะจอของไอดีนั้น (เหมาะสำหรับหลายจอ)", self.var_close_scope, "per_account")
+        rb_per.pack(anchor="w")
+        rb_all = self._make_radio(scope_row, "ปิดทุกจอ Roblox เก่าก่อนเริ่มรอบใหม่", self.var_close_scope, "all_before_round")
+        rb_all.pack(anchor="w")
+        self._attach_tooltip(
+            rb_per,
+            "ปิดเฉพาะจอของไอดีนั้น (แนะนำ)",
+            [
+                "ปิดและเปิดใหม่เฉพาะไอดีที่หลุด ไม่รบกวนไอดีอื่นที่ยังฟาร์มอยู่",
+                "ลดโอกาสโดน Human Verification พร้อมกันหลายจอ",
+            ],
+        )
+        self._attach_tooltip(
+            rb_all,
+            "ปิดทุกจอเก่าก่อนเริ่มรอบใหม่",
+            [
+                "ทยอยปิดทีละจอแบบสุ่มเวลา 2–5 วิ (ไม่ปิดพร้อมกันทีเดียว)",
+                "คงหน้าต่างที่ติด Human Verification เปิดค้างไว้ให้เสมอ",
+            ],
+        )
 
         # 3. Timing & Loop Settings
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
@@ -1124,17 +1266,41 @@ class RobloxRejoinerApp:
         t_grid = tk.Frame(inner, bg=BG_CARD)
         t_grid.pack(fill="x", pady=(4, 2))
 
-        tk.Label(t_grid, text="หน่วงระหว่างไอดี (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
-        self.var_delay_accounts = tk.StringVar(value="8.0")
-        self._make_entry(t_grid, self.var_delay_accounts, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
+        lbl_delay_acc = tk.Label(t_grid, text="หน่วงระหว่างไอดี (วิ) ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_delay_acc.grid(row=0, column=0, sticky="w", pady=2)
+        self.var_delay_accounts = tk.StringVar(value="30.0")
+        ent_delay_acc = self._make_entry(t_grid, self.var_delay_accounts, width=6)
+        ent_delay_acc.grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
+        for _w in (lbl_delay_acc, ent_delay_acc):
+            self._attach_tooltip(
+                _w,
+                "⏱ หน่วงเวลาระหว่างเปิดแต่ละไอดี",
+                [
+                    "ค่าเริ่มต้นแนะนำ: 30 วินาที (ปลอดภัยจาก HTTP 403 และ Human Verification)",
+                    "เมื่อเปิดโหมดปลอดภัย ระบบจะสุ่มบวก/ลบเวลาให้อัตโนมัติ (±20–30%)",
+                    "ไม่แนะนำตั้งต่ำกว่า 15 วิ หากเปิดหลายไอดีบน IP เดียว",
+                ],
+            )
 
         tk.Label(t_grid, text="หน่วงก่อนกดปุ่ม (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
         self.var_delay_click = tk.StringVar(value="0.3")
         self._make_entry(t_grid, self.var_delay_click, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
 
-        tk.Label(t_grid, text="รอ PID / เข้าเกมสูงสุด (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
+        lbl_pid_to = tk.Label(t_grid, text="รอ PID / เข้าเกมสูงสุด (วิ) ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_pid_to.grid(row=1, column=0, sticky="w", pady=2)
         self.var_pid_wait_timeout = tk.StringVar(value="60")
-        self._make_entry(t_grid, self.var_pid_wait_timeout, width=6).grid(row=1, column=1, sticky="w", padx=(6, 14), pady=2)
+        ent_pid_to = self._make_entry(t_grid, self.var_pid_wait_timeout, width=6)
+        ent_pid_to.grid(row=1, column=1, sticky="w", padx=(6, 14), pady=2)
+        for _w in (lbl_pid_to, ent_pid_to):
+            self._attach_tooltip(
+                _w,
+                "⏳ เวลารอโหลดเข้าเกมสูงสุด",
+                [
+                    "หากหน้าเกมโหลดค้างเกินเวลานี้ (โดยไม่ติด Security) จะปิดและเปิดใหม่ให้",
+                    "ถ้าขึ้น Human Verification โปรแกรมจะเปิดหน้าต่างนั้นค้างไว้ตลอด ไม่ปิดอัตโนมัติ",
+                    "เครื่องสเปกกลาง/RAM 8GB แนะนำ 60–90 วินาที",
+                ],
+            )
         tk.Label(t_grid, text="(ถ้าค้างเกินนี้จะปิดเปิดใหม่)", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=2, columnspan=2, sticky="w", pady=2)
 
         loop_row = tk.Frame(inner, bg=BG_CARD)
@@ -1157,13 +1323,35 @@ class RobloxRejoinerApp:
         w_grid = tk.Frame(inner, bg=BG_CARD)
         w_grid.pack(fill="x", pady=(4, 2))
 
-        tk.Label(w_grid, text="เช็คทุกๆ (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        lbl_wd_iv = tk.Label(w_grid, text="เช็คทุกๆ (วิ) ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_wd_iv.grid(row=0, column=0, sticky="w", pady=2)
         self.var_wd_interval = tk.StringVar(value="5")
-        self._make_entry(w_grid, self.var_wd_interval, width=6).grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
+        ent_wd_iv = self._make_entry(w_grid, self.var_wd_interval, width=6)
+        ent_wd_iv.grid(row=0, column=1, sticky="w", padx=(6, 14), pady=2)
+        for _w in (lbl_wd_iv, ent_wd_iv):
+            self._attach_tooltip(
+                _w,
+                "🛡 ความถี่ในการตรวจสุขภาพจอ (Watchdog)",
+                [
+                    "แนะนำ 30–60 วิ สำหรับเปิดฟาร์มยาว (ประหยัด CPU มาก)",
+                    "ตรวจจับทั้งอาการหลุด Error 267/273/276/278/529 และจอค้าง",
+                ],
+            )
 
-        tk.Label(w_grid, text="เช็คหลุด/ย้ายแมพ (วิ):", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=2, sticky="w", pady=2)
+        lbl_wd_tp = tk.Label(w_grid, text="เช็คหลุด/ย้ายแมพ (วิ) ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_wd_tp.grid(row=0, column=2, sticky="w", pady=2)
         self.var_wd_teleport = tk.StringVar(value="12")
-        self._make_entry(w_grid, self.var_wd_teleport, width=6).grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
+        ent_wd_tp = self._make_entry(w_grid, self.var_wd_teleport, width=6)
+        ent_wd_tp.grid(row=0, column=3, sticky="w", padx=(6, 0), pady=2)
+        for _w in (lbl_wd_tp, ent_wd_tp):
+            self._attach_tooltip(
+                _w,
+                "🌀 ระยะเวลารอเมื่อเกมย้ายแมพ (Teleport Grace)",
+                [
+                    "แนะนำ 12–15 วิ เพื่อไม่ให้โปรแกรมเข้าใจผิดว่าหลุดตอนเกมกำลัง Teleport",
+                    "หากเกมของคุณไม่มีย้ายแมพ สามารถตั้ง 5–10 วิได้",
+                ],
+            )
         tk.Label(w_grid, text="(ใส่ 0 = ไม่รอ, หลุดแล้วเปิดใหม่ทันที)", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, 2))
 
         self.var_wd_hung = tk.BooleanVar(value=True)
@@ -1329,7 +1517,29 @@ class RobloxRejoinerApp:
 
         # 6. Telegram Notifications (Per-Account Actions)
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
-        tk.Label(inner, text="6. แจ้งเตือน Telegram", font=(UI_FONT, 9, "bold"), fg="#38BDF8", bg=BG_CARD).pack(anchor="w")
+        tg_hdr = tk.Frame(inner, bg=BG_CARD)
+        tg_hdr.pack(fill="x")
+        lbl_tg_hdr = tk.Label(tg_hdr, text="6. แจ้งเตือน Telegram & กด Verify นอกบ้าน ?", font=(UI_FONT, 9, "bold"), fg="#38BDF8", bg=BG_CARD)
+        lbl_tg_hdr.pack(side="left")
+        self._attach_tooltip(
+            lbl_tg_hdr,
+            "📱 แจ้งเตือนมือถือ + กด Verify จากนอกบ้าน",
+            [
+                "สร้างบอทผ่าน @BotFather → พิมพ์ /newbot → ก๊อปปี้ Bot Token มาวาง",
+                "ทักบอทตัวเอง (หรือเพิ่มบอทเป็น Admin ใน Channel) แล้วกดปุ่ม '🔍 ดึง ID'",
+                "ใช้คู่กับ Chrome Remote Desktop เพื่อรีโมตจากมือถือมากด Verify ตอนอยู่นอกบ้าน",
+            ],
+        )
+        self._make_btn(
+            tg_hdr,
+            "📱 โหลด Chrome Remote",
+            self._open_chrome_remote_desktop_url,
+            bg="#154360",
+            hover=ACCENT_BLUE,
+            font=(UI_FONT, 8, "bold"),
+            padx=7,
+            pady=1,
+        ).pack(side="right")
 
         self.var_tg_enabled = tk.BooleanVar(value=True)
         self._make_check(inner, "เปิดส่งแจ้งเตือน Telegram", self.var_tg_enabled).pack(anchor="w", pady=(3, 1))
@@ -1345,7 +1555,8 @@ class RobloxRejoinerApp:
         tg_grid.pack(fill="x", pady=(0, 4))
         tg_grid.grid_columnconfigure(1, weight=1)
 
-        tk.Label(tg_grid, text="Bot Token:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=0, column=0, sticky="w", pady=2)
+        lbl_tg_tok = tk.Label(tg_grid, text="Bot Token ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_tg_tok.grid(row=0, column=0, sticky="w", pady=2)
         self.var_tg_token = tk.StringVar(value="")
         self.ent_tg_token = tk.Entry(
             tg_grid,
@@ -1362,13 +1573,23 @@ class RobloxRejoinerApp:
         )
         self.ent_tg_token.grid(row=0, column=1, sticky="ew", padx=(6, 6), pady=2)
         self.ent_tg_token.bind("<FocusOut>", lambda _e: self._save_current_config())
+        self._attach_tooltip(
+            lbl_tg_tok,
+            "🤖 วิธีสร้าง Bot Token",
+            [
+                "1. เปิด Telegram ค้นหา @BotFather (ที่มีเครื่องหมายถูกสีฟ้า)",
+                "2. พิมพ์ /newbot → ตั้งชื่อบอท → ตั้ง username ลงท้ายด้วย bot",
+                "3. ก๊อปปี้รหัส HTTP API Token (เช่น 123456:ABC-DEF...) มาวางช่องนี้",
+            ],
+        )
         self._tg_token_visible = False
         self.btn_toggle_token = self._make_btn(
             tg_grid, "แสดง", self._toggle_tg_token_visibility, bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=8, pady=2
         )
-        self.btn_toggle_token.grid(row=0, column=2, pady=2)
+        self.btn_toggle_token.grid(row=0, column=2, columnspan=2, sticky="ew", pady=2)
 
-        tk.Label(tg_grid, text="Chat ID:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).grid(row=1, column=0, sticky="w", pady=2)
+        lbl_tg_cid = tk.Label(tg_grid, text="Chat/Channel ID ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_tg_cid.grid(row=1, column=0, sticky="w", pady=2)
         self.var_tg_chat_id = tk.StringVar(value="")
         self.ent_tg_chat = tk.Entry(
             tg_grid,
@@ -1382,11 +1603,23 @@ class RobloxRejoinerApp:
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
         )
-        self.ent_tg_chat.grid(row=1, column=1, sticky="ew", padx=(6, 6), pady=2)
+        self.ent_tg_chat.grid(row=1, column=1, sticky="ew", padx=(6, 4), pady=2)
         self.ent_tg_chat.bind("<FocusOut>", lambda _e: self._save_current_config())
+        self._attach_tooltip(
+            lbl_tg_cid,
+            "🆔 วิธีหา Chat ID หรือ Channel ID",
+            [
+                "แชทส่วนตัว: กด Start บอทตัวเองแล้วส่งข้อความ 1 ครั้ง → กดปุ่ม '🔍 ดึง ID'",
+                "Channel: เพิ่มบอทเป็น Admin ใน Channel แล้วโพสต์ 1 ข้อความ → กด '🔍 ดึง ID'",
+                "เลข Channel ID จะขึ้นต้นด้วย -100xxxxxxxxxx (ระบบใส่ให้ทันที)",
+            ],
+        )
+        self._make_btn(
+            tg_grid, "🔍 ดึง ID", self.discover_telegram_chat_id_now, bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 8, "bold"), padx=7, pady=2
+        ).grid(row=1, column=2, padx=(0, 4), pady=2)
         self._make_btn(
             tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=(UI_FONT, 8, "bold"), padx=8, pady=2
-        ).grid(row=1, column=2, pady=2)
+        ).grid(row=1, column=3, pady=2)
 
         self.var_live_monitor = tk.BooleanVar(value=False)
         self._make_check(
@@ -1409,13 +1642,14 @@ class RobloxRejoinerApp:
         safe_row = tk.Frame(inner, bg=BG_CARD)
         safe_row.pack(fill="x", pady=(3, 2))
         self.var_safe_anti_ban = tk.BooleanVar(value=True)
-        self._make_check(
+        chk_safe = self._make_check(
             safe_row,
             "🛡 โหมดปลอดภัยกันแบน (สุ่มเวลา + คูลดาวน์ + เบรกฉุกเฉิน)",
             self.var_safe_anti_ban,
             command=self._save_current_config,
-        ).pack(side="left")
-        self._make_btn(
+        )
+        chk_safe.pack(side="left")
+        btn_ab = self._make_btn(
             safe_row,
             "⚙ ตั้งค่ากันแบนขั้นสุด",
             self.open_anti_ban_settings_dialog,
@@ -1424,17 +1658,37 @@ class RobloxRejoinerApp:
             font=(UI_FONT, 8, "bold"),
             padx=8,
             pady=2,
-        ).pack(side="right")
+        )
+        btn_ab.pack(side="right")
+        for _w in (chk_safe, btn_ab):
+            self._attach_tooltip(
+                _w,
+                "🛡 โหมดปลอดภัยกันแบน (ค่าเริ่มต้น: Preset ปลอดภัย)",
+                [
+                    "Preset ปลอดภัย: สุ่มเวลา ±20%, คูลดาวน์ 45 วิ, Panic Brake กันแบนยกเครื่อง",
+                    "Preset เข้มงวดสุด (Stealth): แบ่งกะ + พักเบรก + สลับปิด–เปิดทีละตัวไม่ทำพร้อมกัน",
+                    "คลิก '⚙ ตั้งค่ากันแบนขั้นสุด' เพื่อปรับ Preset และตารางพักเบรก",
+                ],
+            )
 
         afk_row = tk.Frame(inner, bg=BG_CARD)
         afk_row.pack(fill="x", pady=(3, 2))
         self.var_anti_afk_enabled = tk.BooleanVar(value=False)
-        self._make_check(
+        chk_afk = self._make_check(
             afk_row,
             "เปิดใช้ Anti-AFK (กันหลุด 20 นาที)",
             self.var_anti_afk_enabled,
             command=self._save_current_config,
-        ).pack(side="left")
+        )
+        chk_afk.pack(side="left")
+        self._attach_tooltip(
+            chk_afk,
+            "🏃 Anti-AFK (แนะนำเปิดเมื่อปล่อยยาว)",
+            [
+                "กัน Roblox เตะด้วย Error 278 (idle for 20 minutes)",
+                "แนะนำตั้งทุก 600–900 วิ (10–15 นาที) ยิ่งไม่หลุด ยิ่งไม่โดน Human Verification",
+            ],
+        )
         tk.Label(afk_row, text="ทำทุก (วิ):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(10, 4))
         self.var_anti_afk_sec = tk.StringVar(value="600")
         ent_afk_sec = tk.Entry(
@@ -1690,6 +1944,18 @@ class RobloxRejoinerApp:
         log_scroll.pack(side="right", fill="y")
 
     # ── Widget Helpers ──────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _attach_tooltip(widget: tk.Widget, title: str, bullets: List[str]) -> _HoverTooltip:
+        return _HoverTooltip(widget, title, bullets)
+
+    def _open_chrome_remote_desktop_url(self) -> None:
+        url = "https://remotedesktop.google.com/access"
+        try:
+            webbrowser.open(url)
+            self.log(f"📱 เปิดหน้าติดตั้ง Chrome Remote Desktop แล้ว ({url})", "info")
+        except Exception as exc:
+            self.log(f"เปิดลิงก์ Chrome Remote Desktop ไม่สำเร็จ: {exc}", "error")
 
     def _make_btn(
         self,
@@ -1951,6 +2217,7 @@ class RobloxRejoinerApp:
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
             safe_anti_ban_mode=self.var_safe_anti_ban.get(),
+            anti_ban_preset=self.config.anti_ban_preset,
             anti_ban_jitter_pct=self.config.anti_ban_jitter_pct,
             anti_ban_rejoin_cooldown_sec=self.config.anti_ban_rejoin_cooldown_sec,
             anti_ban_burst_max=self.config.anti_ban_burst_max,
@@ -1965,6 +2232,7 @@ class RobloxRejoinerApp:
             shift_rotation_enabled=self.config.shift_rotation_enabled,
             shift_max_concurrent=self.config.shift_max_concurrent,
             shift_duration_hours=self.config.shift_duration_hours,
+            staggered_interleaved_rotation=self.config.staggered_interleaved_rotation,
             anti_afk_enabled=self.var_anti_afk_enabled.get(),
             anti_afk_interval_sec=afk_sec,
             macro_enabled=self.var_macro_enabled.get(),
@@ -3230,6 +3498,7 @@ class RobloxRejoinerApp:
         ).pack(anchor="w", pady=(2, 8))
 
         v_safe = tk.BooleanVar(value=self.var_safe_anti_ban.get())
+        v_preset = tk.StringVar(value=self.config.anti_ban_preset or "safe")
         v_panic = tk.BooleanVar(value=self.config.panic_brake_enabled)
         v_panic_ban = tk.StringVar(value=str(self.config.panic_ban_threshold))
         v_panic_529 = tk.StringVar(value=str(self.config.panic_error529_threshold))
@@ -3240,14 +3509,25 @@ class RobloxRejoinerApp:
         v_shift = tk.BooleanVar(value=self.config.shift_rotation_enabled)
         v_shift_max = tk.StringVar(value=str(self.config.shift_max_concurrent))
         v_shift_hrs = tk.StringVar(value=str(self.config.shift_duration_hours))
+        v_interleaved = tk.BooleanVar(value=self.config.staggered_interleaved_rotation)
         v_jitter = tk.StringVar(value=str(self.config.anti_ban_jitter_pct))
         v_cd = tk.StringVar(value=str(self.config.anti_ban_rejoin_cooldown_sec))
         v_burst_max = tk.StringVar(value=str(self.config.anti_ban_burst_max))
         v_burst_min = tk.StringVar(value=str(self.config.anti_ban_burst_pause_min))
         v_curved = tk.BooleanVar(value=self.config.macro_curved_mouse)
 
+        preset_labels = {
+            "normal": "ปกติ",
+            "safe": "🛡 ปลอดภัย (ค่าเริ่มต้น)",
+            "stealth": "🥷 เข้มงวดสุด (Stealth • สลับปิด–เปิดทีละตัว)",
+            "custom": "กำหนดเอง",
+        }
+        v_preset_badge = tk.StringVar(value=f"Preset ปัจจุบัน: {preset_labels.get(v_preset.get(), preset_labels['safe'])}")
+
         def _apply_preset(level: str) -> None:
             v_safe.set(True)
+            v_preset.set(level)
+            v_preset_badge.set(f"Preset ปัจจุบัน: {preset_labels.get(level, level)}")
             if level == "normal":
                 v_jitter.set("15")
                 v_cd.set("30")
@@ -3259,6 +3539,7 @@ class RobloxRejoinerApp:
                 v_rand_order.set(True)
                 v_break.set(False)
                 v_shift.set(False)
+                v_interleaved.set(False)
                 v_curved.set(True)
             elif level == "safe":
                 v_jitter.set("20")
@@ -3271,6 +3552,7 @@ class RobloxRejoinerApp:
                 v_rand_order.set(True)
                 v_break.set(False)
                 v_shift.set(False)
+                v_interleaved.set(False)
                 v_curved.set(True)
             else:  # stealth
                 v_jitter.set("30")
@@ -3287,14 +3569,50 @@ class RobloxRejoinerApp:
                 v_shift.set(True)
                 v_shift_max.set("10")
                 v_shift_hrs.set("4.0")
+                v_interleaved.set(True)
                 v_curved.set(True)
 
         preset_row = tk.Frame(body, bg=BG_CARD)
-        preset_row.pack(fill="x", pady=(0, 8))
+        preset_row.pack(fill="x", pady=(0, 4))
         tk.Label(preset_row, text="Preset ด่วน:", font=(UI_FONT, 9, "bold"), fg=FG_TEXT, bg=BG_CARD).pack(side="left", padx=(0, 8))
-        self._make_btn(preset_row, "ปกติ", lambda: _apply_preset("normal"), bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=10, pady=3).pack(side="left", padx=(0, 6))
-        self._make_btn(preset_row, "🛡 ปลอดภัย (แนะนำ)", lambda: _apply_preset("safe"), bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 8, "bold"), padx=10, pady=3).pack(side="left", padx=(0, 6))
-        self._make_btn(preset_row, "🥷 เข้มงวดสุด (Stealth)", lambda: _apply_preset("stealth"), bg="#4A3516", hover=ACCENT_AMBER, font=(UI_FONT, 8, "bold"), padx=10, pady=3).pack(side="left")
+        btn_p_norm = self._make_btn(preset_row, "ปกติ", lambda: _apply_preset("normal"), bg=BG_INPUT, hover=BG_HOVER, font=(UI_FONT, 8), padx=10, pady=3)
+        btn_p_norm.pack(side="left", padx=(0, 6))
+        btn_p_safe = self._make_btn(preset_row, "🛡 ปลอดภัย (ค่าเริ่มต้น)", lambda: _apply_preset("safe"), bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 8, "bold"), padx=10, pady=3)
+        btn_p_safe.pack(side="left", padx=(0, 6))
+        btn_p_stealth = self._make_btn(preset_row, "🥷 เข้มงวดสุด (Stealth)", lambda: _apply_preset("stealth"), bg="#4A3516", hover=ACCENT_AMBER, font=(UI_FONT, 8, "bold"), padx=10, pady=3)
+        btn_p_stealth.pack(side="left")
+        self._attach_tooltip(
+            btn_p_norm,
+            "Preset: ปกติ (เหมาะกับ 1–3 ไอดี)",
+            [
+                "สุ่มเวลา ±15%, คูลดาวน์ 30 วิ, Burst 4 ครั้ง/15 นาที",
+                "เปิด Panic Brake และสุ่มลำดับการเปิดไอดี",
+            ],
+        )
+        self._attach_tooltip(
+            btn_p_safe,
+            "Preset: 🛡 ปลอดภัย (ค่าเริ่มต้นแนะนำสำหรับ 1–10 ไอดี)",
+            [
+                "สุ่มเวลา ±20%, คูลดาวน์รายไอดี 45 วิ, Burst 3 ครั้ง/15 นาที",
+                "คู่กับหน่วงระหว่างไอดี 30 วิ ลด Human Verification และ Error 403",
+            ],
+        )
+        self._attach_tooltip(
+            btn_p_stealth,
+            "Preset: 🥷 เข้มงวดสุด (แนะนำสำหรับ 11+ ไอดี / ปล่อย 24 ชม.)",
+            [
+                "สุ่มเวลา ±30%, คูลดาวน์ 60 วิ, เปิดพักเบรกและแบ่งกะอัตโนมัติ",
+                "เปลี่ยนกะและพักเบรกแบบทำทีละตัวสลับกัน ไม่ปิดหรือเปิดพร้อมกันทีเดียว",
+            ],
+        )
+
+        tk.Label(
+            body,
+            textvariable=v_preset_badge,
+            font=(UI_FONT, 8, "bold"),
+            fg="#38BDF8",
+            bg=BG_CARD,
+        ).pack(anchor="w", pady=(0, 6))
 
         self._make_check(body, "เปิดใช้งานโหมดปลอดภัยกันแบน (Master Switch)", v_safe).pack(anchor="w", pady=(0, 6))
 
@@ -3360,6 +3678,11 @@ class RobloxRejoinerApp:
         _entry_box(r4, v_shift_max, 5).pack(side="left", padx=(4, 12))
         tk.Label(r4, text="สลับกะทุก (ชม.):", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_MAIN).pack(side="left")
         _entry_box(r4, v_shift_hrs, 5).pack(side="left", padx=4)
+        self._make_check(
+            s4,
+            "🥷 สลับปิด–เปิดทีละตัวแบบสลับกัน (โหมดเข้มงวดสุด: เปลี่ยนกะและพักเบรกทีละไอดีแบบสุ่มเวลา ไม่ทำพร้อมกันทีเดียว)",
+            v_interleaved,
+        ).pack(anchor="w", pady=(6, 0))
 
         # 5. Advanced Tuning & Curved Mouse
         s5 = _section("5. ปรับค่าสุ่มเวลา คูลดาวน์ & เมาส์โค้งเสมือนคนจริงใน Macro")
@@ -3399,6 +3722,7 @@ class RobloxRejoinerApp:
                 return
             self.var_safe_anti_ban.set(v_safe.get())
             self.config.safe_anti_ban_mode = v_safe.get()
+            self.config.anti_ban_preset = v_preset.get()
             self.config.panic_brake_enabled = v_panic.get()
             self.config.panic_ban_threshold = parsed_panic_ban
             self.config.panic_error529_threshold = parsed_panic_529
@@ -3409,6 +3733,7 @@ class RobloxRejoinerApp:
             self.config.shift_rotation_enabled = v_shift.get()
             self.config.shift_max_concurrent = parsed_shift_max
             self.config.shift_duration_hours = parsed_shift_hrs
+            self.config.staggered_interleaved_rotation = v_interleaved.get()
             self.config.anti_ban_jitter_pct = parsed_jitter
             self.config.anti_ban_rejoin_cooldown_sec = parsed_cd
             self.config.anti_ban_burst_max = parsed_burst_max
@@ -3416,11 +3741,12 @@ class RobloxRejoinerApp:
             self.config.macro_curved_mouse = v_curved.get()
             self._save_current_config()
             self.log(
-                f"🛡 บันทึกการตั้งค่ากันแบนขั้นสุดแล้ว (Jitter ±{self.config.anti_ban_jitter_pct}% | "
+                f"🛡 บันทึกการตั้งค่ากันแบนขั้นสุดแล้ว (Preset: {self.config.anti_ban_preset} | Jitter ±{self.config.anti_ban_jitter_pct}% | "
                 f"PanicBrake: {'เปิด' if self.config.panic_brake_enabled else 'ปิด'} | "
                 f"สุ่มลำดับ: {'เปิด' if self.config.randomize_launch_order else 'ปิด'} | "
                 f"พักเบรก: {'เปิด' if self.config.human_break_enabled else 'ปิด'} | "
-                f"สลับกะ: {'เปิด' if self.config.shift_rotation_enabled else 'ปิด'})",
+                f"สลับกะ: {'เปิด' if self.config.shift_rotation_enabled else 'ปิด'} | "
+                f"สลับทีละตัว: {'เปิด' if self.config.staggered_interleaved_rotation else 'ปิด'})",
                 "success",
             )
             dlg.destroy()
@@ -3599,6 +3925,75 @@ class RobloxRejoinerApp:
 
         self._fit_popup_to_screen(dlg, body, min_w=500, min_h=380, pref_w=580, pref_h=440)
 
+    def discover_telegram_chat_id_now(self) -> None:
+        """Auto-discover Private Chat / Group / Channel ID via Telegram getUpdates."""
+        tok = self.var_tg_token.get().strip()
+        if not tok:
+            messagebox.showwarning(
+                "ยังไม่ได้กรอก Bot Token",
+                "กรุณากรอก Bot Token จาก @BotFather ก่อน แล้วกด '🔍 ดึง ID' อีกครั้งครับ\n\n"
+                "วิธีสั้นๆ:\n"
+                "1. ค้นหา @BotFather ใน Telegram → พิมพ์ /newbot\n"
+                "2. ก๊อปปี้ Bot Token มาวางในช่องด้านบน\n"
+                "3. ทักหาบอทตัวเอง 1 ข้อความ (หรือเพิ่มบอทเป็น Admin ใน Channel แล้วโพสต์ 1 ข้อความ)\n"
+                "4. กดปุ่ม '🔍 ดึง ID'",
+            )
+            return
+
+        self.log("🔍 กำลังดึง Chat ID / Channel ID จาก Telegram...", "info")
+
+        def _worker() -> None:
+            ok, chats, msg = TelegramNotifier.discover_chat_ids(tok)
+            if not ok or not chats:
+                self.log(f"📨 ดึง Chat ID ไม่พบ: {msg}", "warn")
+                self.root.after(0, lambda m=msg: messagebox.showinfo("ยังไม่พบ Chat ID", m))
+                return
+
+            def _apply_choices() -> None:
+                if len(chats) == 1:
+                    cid, label = chats[0]
+                    self.var_tg_chat_id.set(cid)
+                    self.var_tg_enabled.set(True)
+                    self._save_current_config()
+                    self.log(f"✅ ดึง Chat ID อัตโนมัติสำเร็จ: {label}", "success")
+                    messagebox.showinfo("ดึง Chat ID สำเร็จ", f"ตั้งค่า Chat ID อัตโนมัติแล้ว:\n{label}\n\nลองกด 'ทดสอบส่ง' เพื่อยืนยันได้เลยครับ")
+                    return
+
+                picker = tk.Toplevel(self.root)
+                picker.title("เลือก Chat ID / Channel ID — Telegram")
+                picker.configure(bg=BG_CARD)
+                picker.transient(self.root)
+                picker.grab_set()
+                tk.Label(
+                    picker,
+                    text="พบหลายห้องแชท/Channel ที่เชื่อมต่อกับบอทนี้ กรุณาเลือกห้องที่ต้องการรับแจ้งเตือน:",
+                    font=(UI_FONT, 9, "bold"),
+                    fg="#38BDF8",
+                    bg=BG_CARD,
+                    wraplength=420,
+                    justify="left",
+                ).pack(anchor="w", padx=14, pady=(12, 8))
+
+                for cid, label in chats[:10]:
+                    def _pick(c=cid, lb=label) -> None:
+                        self.var_tg_chat_id.set(c)
+                        self.var_tg_enabled.set(True)
+                        self._save_current_config()
+                        self.log(f"✅ เลือก Telegram Chat ID: {lb}", "success")
+                        picker.destroy()
+
+                    self._make_btn(
+                        picker, label, _pick, bg=BG_INPUT, hover=ACCENT_BLUE, font=(UI_FONT, 9), padx=10, pady=6
+                    ).pack(fill="x", padx=14, pady=3)
+
+                self._make_btn(
+                    picker, "ปิด", picker.destroy, bg=BG_MAIN, hover=BG_HOVER, padx=12, pady=5
+                ).pack(anchor="e", padx=14, pady=(8, 12))
+
+            self.root.after(0, _apply_choices)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def test_telegram_now(self) -> None:
         self._save_current_config()
         tok = self.var_tg_token.get().strip()
@@ -3710,14 +4105,45 @@ class RobloxRejoinerApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _schedule_ram_trim(self) -> None:
-        """Periodically trim unused working-set RAM and clean hidden zombie tray processes every 60s."""
-        if self.var_auto_trim_ram.get():
-            def _bg_trim() -> None:
+        """Periodically trim RAM, close 401 Unauthorized zombie loops, and prune stale Roblox logs."""
+        now_m = time.monotonic()
+        last_prune = getattr(self, "_last_roblox_log_prune_at", 0.0)
+        should_prune_logs = (last_prune == 0.0) or ((now_m - last_prune) >= 6 * 3600.0)
+        if should_prune_logs:
+            self._last_roblox_log_prune_at = now_m
+        do_trim = bool(self.var_auto_trim_ram.get())
+
+        def _bg_maint() -> None:
+            if do_trim:
                 self.monitor.trim_roblox_memory(set_low_priority=True)
                 cleaned = self.monitor.cleanup_hidden_tray_zombies(min_age_seconds=35.0)
                 if cleaned > 0:
                     self.log(f"🧹 ปิดโปรเซส Roblox Tray ค้างเบื้องหลัง {cleaned} ตัว (คืน RAM และกันไฟล์ Log เต็ม)", "info")
-            threading.Thread(target=_bg_trim, daemon=True).start()
+            # Always clean logged-out 401 Unauthorized SignalR loop zombies (never touches Security or online games)
+            try:
+                sec_pids = self._get_security_protected_pids()
+                z_closed = self.monitor.cleanup_auth_401_zombies(
+                    exclude_pids=sec_pids, min_age_seconds=90.0
+                )
+                if z_closed:
+                    self.log(
+                        f"🧹 ปิดจอ Roblox ค้างหลุดล็อกอิน (401 Unauthorized วนลูป) {len(z_closed)} ตัว (PID: {', '.join(str(p) for p in z_closed)}) — คืน RAM และลดสแปมเซิร์ฟเวอร์",
+                        "warn",
+                    )
+            except Exception:
+                pass
+            if should_prune_logs:
+                try:
+                    del_cnt, freed_mb = self.monitor.prune_old_roblox_logs(max_age_hours=36.0, max_total_mb=250.0)
+                    if del_cnt > 0:
+                        self.log(
+                            f"🗂 ลบไฟล์ Log Roblox เก่าที่ไม่ใช้งานแล้ว {del_cnt} ไฟล์ (คืนพื้นที่ {freed_mb:.1f} MB)",
+                            "info",
+                        )
+                except Exception:
+                    pass
+
+        threading.Thread(target=_bg_maint, daemon=True).start()
         self.root.after(60000, self._schedule_ram_trim)
 
     def _refresh_license_banner(self) -> None:
@@ -4688,13 +5114,16 @@ class RobloxRejoinerApp:
                             st.status_detail = f"ออนไลน์ (PID {pid})"
                             self._update_account_badge(uname, "online", st.status_detail)
                     elif is_fail:
-                        self.log(f"❌ [{uname}] ยืนยัน Security ไม่ผ่าน / ติด Error (PID {pid}) — รอปิดและเปิดใหม่", "warn")
+                        self.log(
+                            f"⏳ [{uname}] หน้าต่าง Security ค้างหรือหมดเวลา (PID {pid}) — เปิดหน้าต่างทิ้งไว้ให้แล้ว (ไม่ปิดและไม่ล็อกอินใหม่เพื่อกันชนซ้ำ)",
+                            "warn",
+                        )
                         if st:
-                            st.awaiting_verification = False
-                            st.verification_notified = False
-                            st.status = "disconnected"
-                            st.status_detail = "ติด Error 529 / Security หมดเวลา"
-                            self._update_account_badge(uname, "disconnected", st.status_detail)
+                            st.awaiting_verification = True
+                            st.verification_notified = True
+                            st.status = "verify"
+                            st.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
+                            self._update_account_badge(uname, "verify", st.status_detail)
                     elif st:
                         st.awaiting_verification = False
                         st.verification_notified = False
@@ -4804,7 +5233,7 @@ class RobloxRejoinerApp:
 
         tk.Label(
             border,
-            text=f"หน้าต่าง: {label} (PID {pid})\nกรุณากดปุ่ม 'กดค้างไว้' ด้วยตัวเองที่หน้าต่าง Roblox\n(แจ้งเตือนนี้จะปิดเองอัตโนมัติเมื่อคุณยืนยันผ่าน)",
+            text=f"หน้าต่าง: {label} (PID {pid})\nกรุณากดปุ่ม 'กดค้างไว้' ด้วยตัวเองที่หน้าต่าง Roblox\n(โปรแกรมจะเปิดหน้าต่างนี้ค้างไว้ให้ ไม่ปิด/ไม่ล็อกอินซ้ำอัตโนมัติ)",
             font=(UI_FONT, 9),
             fg=FG_TEXT,
             bg=BG_CARD,
@@ -6315,49 +6744,44 @@ class RobloxRejoinerApp:
                 "• สามารถติ๊ก 'ซ่อนหน้าต่าง RAM' (หรือกดปุ่ม '👁 ซ่อน RAM / แสดง RAM') เพื่อให้ Auto Rejoiner คุม RAM อยู่เบื้องหลังได้ในหน้าต่างเดียว",
             ),
             (
-                "2. เข้าสู่ระบบในโปรแกรม, เติมวัน PromptPay & Cloud Sync (E2EE)",
-                "• กดปุ่ม '👤 เข้าสู่ระบบ' ในโปรแกรม (รองรับทั้งอีเมล/รหัสผ่าน, สมัครใหม่, ลืมรหัสผ่าน และเข้าสู่ระบบด้วย Gmail) — เก็บ Session แบบเข้ารหัส Windows DPAPI\n"
-                "• กดปุ่ม '💳 เติมวัน / ซื้อคีย์' เพื่อรับสิทธิ์ทดลองฟรี 7 วัน, รีเซ็ต HWID ย้ายเครื่อง, หรือสแกนจ่าย PromptPay + แนบสลิปตรวจอัตโนมัติในโปรแกรมได้ทันที (ไม่ต้องเปิดเว็บ)\n"
-                "• กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองการตั้งค่า Auto Rejoiner + RAMSettings.ini (+ AccountData.json แบบ Opt-in) ด้วยการเข้ารหัส AES-256-GCM จากเครื่องคุณก่อนส่งขึ้น Cloud ย้ายเครื่องใหม่กู้คืนได้ครบใน 1 คลิก\n"
-                "• กดปุ่ม 'อัปเดต' ข้างช่อง Key เพื่อตรวจเวอร์ชันและติดตั้งอัปเดต Auto Rejoiner อัตโนมัติใน 1 คลิก",
+                "2. เปิดกี่ไอดีปลอดภัย vs เสี่ยงโดนแบน (เกณฑ์ต่อ 1 อินเทอร์เน็ต/IP)",
+                "• 🟢 1–5 ไอดี (ปลอดภัยมาก): ใช้ Preset '🛡 ปลอดภัย' (ค่าเริ่มต้น) + หน่วงระหว่างไอดี 30 วิ + เปิด Anti-AFK\n"
+                "• 🟡 6–10 ไอดี (ปานกลาง): ใช้ Preset '🛡 ปลอดภัย' + หน่วง 30–40 วิ + เปิดล้าง RAM อัตโนมัติ + ลดขนาดหน้าต่าง (480x360)\n"
+                "• 🟠 11–15 ไอดี (ความเสี่ยงเริ่มสูง): แนะนำเปลี่ยนเป็น Preset '🥷 เข้มงวดสุด (Stealth)' → เปิดแบ่งกะ (ออนไลน์พร้อมกันไม่เกิน 8–10 จอ) + เปิดพักเบรก ระบบจะสลับปิด–เปิดทีละตัวแบบสุ่มเวลาไม่ทำพร้อมกันทีเดียว\n"
+                "• 🔴 16+ ไอดีขึ้นไป (เสี่ยงสูงบน IP เดียว): ห้ามเปิดพร้อมกันทั้งหมดบนเน็ตเส้นเดียว — ต้องแบ่งกะไม่เกิน 8–10 จอ/กะ หรือกระจายเครื่อง/แยกอินเทอร์เน็ต",
             ),
             (
-                "3. เลือกเกม (Search / Top 20 / เพิ่มเอง), Private Server และโหมด Follow",
-                "• ช่อง 'เลือก/ค้นหาเกม': กด ▼ เพื่อเลือกจาก Top 20 เกมที่มีคนเล่นมากที่สุดบน Roblox (อัปเดตสดอัตโนมัติ / กด '🔥 Top 20' เพื่อรีเฟรช), พิมพ์ชื่อเกมเพื่อ Search ออนไลน์, หรือวางลิงก์ roblox.com/games/...\n"
-                "• กดปุ่ม '+ เพิ่มเกม' เพื่อเพิ่มรายชื่อเกม & Place ID เก็บไว้ในรายการของคุณเอง (ระบบจำเกมที่เลือกไว้ให้ทุกครั้งที่เปิดโปรแกรม)\n"
-                "• ใส่ Private Server Link (เช่น https://www.roblox.com/share?code=...) ในช่อง Job ID / VIP Link แล้วกด 'ใส่ลง RAM' เพื่อบันทึกลง RAMSettings.ini ถาวร\n"
-                "• แนะนำโหมด 'ตัวหลัก Join Server + ตัวอื่น Follow' โดยเลือกบัญชีตัวหลัก แล้วให้ไอดีรองทั้งหมด Follow ตามเข้าเซิร์ฟเดียวกันอัตโนมัติ",
+                "3. วิธีสร้างบอท Telegram & หา Chat ID / Channel ID แบบละเอียด",
+                "• ขั้นที่ 1 สร้างบอท: เปิดแอป Telegram → ค้นหา @BotFather (มีติ๊กถูกสีฟ้า) → กด Start → พิมพ์ /newbot → ตั้งชื่อบอทและ username (ลงท้ายด้วย bot เช่น myfarm_bot) → ก๊อปปี้ HTTP API Token มาวางในช่อง 'Bot Token'\n"
+                "• ขั้นที่ 2 กรณีรับแจ้งเตือนแชทส่วนตัว (ง่ายสุด): กดลิงก์บอทที่คุณเพิ่งสร้าง → กด Start แล้วพิมพ์ทักอะไรก็ได้ 1 ข้อความ → กลับมาในโปรแกรมแล้วกดปุ่ม '🔍 ดึง ID' ระบบจะดึง Chat ID มาใส่ให้ทันที\n"
+                "• ขั้นที่ 3 กรณีส่งเข้ากลุ่มหรือ Channel: สร้าง Channel ใน Telegram → เข้าเมนู Administrators เพิ่มบอทของคุณเป็น Admin → โพสต์ข้อความ 1 ครั้งใน Channel → กดปุ่ม '🔍 ดึง ID' ในโปรแกรมจะได้เลข Channel ID ที่ขึ้นต้นด้วย -100xxxxxxxxxx (หรือใช้ @userinfobot ก็ได้)\n"
+                "• ขั้นที่ 4: กดปุ่ม 'ทดสอบส่ง' หากข้อความเด้งเข้ามือถือแสดงว่าพร้อมใช้งานแล้ว (เลือกรับแจ้งเตือนได้ 3 ระดับ)",
             ),
             (
-                "4. จัดการไอดี Roblox & แก้ไขเมื่อหลุดล็อกอิน (Invalid Authentication Ticket)",
-                "• กดปุ่ม '+ เพิ่มไอดี' ด้านบนรายชื่อ เพื่อเปิดหน้าเพิ่มบัญชี Roblox จากใน Auto Rejoiner ได้ทันที\n"
-                "• ที่แถวของแต่ละไอดี มีปุ่ม '🌐' (เปิด Browser ของไอดีนั้น) และ '▶ Rejoin' — รวมถึงสามารถ คลิกขวา ที่ชื่อไอดีเพื่อเลือก Rejoin / เปิด Browser / Login ใหม่ / ลบไอดีออกจาก RAM ได้เลย\n"
-                "• ข้าม ID ที่โดนแบนอัตโนมัติ: หากตรวจพบว่าบัญชีใดโดนแบน (จาก Roblox API / RAM / Log) ระบบจะขึ้นสถานะ '⛔ โดนแบน (ข้ามจนเปิดใหม่)' และข้ามการ Login/เปิดจอบัญชีนั้นให้อัตโนมัติ จนกว่าจะปิดแล้วเปิดโปรแกรมใหม่\n"
-                "• หาก RAM เด้งแจ้งเตือน 'Invalid Authentication Ticket / Roblox signed you out' (และไม่ได้โดนแบน) ระบบจะกดปิดกล่องเตือนให้อัตโนมัติ, ดึงหน้าต่าง RAM + กด Add Account เปิดหน้า Login ใหม่, และเด้งปุ่ม 'Login เสร็จแล้ว → Rejoin' ให้กดต่อทันที",
+                "4. ใช้คู่กับ Chrome Remote Desktop เพื่อกด Human Verification จากนอกบ้าน",
+                "• ทำไมต้องใช้: เมื่อคุณไม่อยู่หน้าคอมแล้ว Roblox ขึ้นหน้า Human Verification โปรแกรมจะเปิดหน้าต่างนั้นค้างรอไว้ให้ตลอด (ไม่ปิดและไม่ล็อกอินซ้ำ) พร้อมส่งแจ้งเตือนเข้า Telegram ทันที\n"
+                "• ตั้งค่าบนคอมที่เปิดบอท (ทำครั้งเดียว): กดปุ่ม '📱 โหลด Chrome Remote Desktop' ด้านล่าง (remotedesktop.google.com/access) → ล็อกอินบัญชี Google → กดดาวน์โหลดติดตั้ง → ตั้งชื่อคอมและรหัส PIN 6 หลัก\n"
+                "• ตั้งค่าบนมือถือ: โหลดแอป 'Chrome Remote Desktop' จาก App Store (iOS) หรือ Google Play (Android) แล้วล็อกอินบัญชี Google เดียวกัน\n"
+                "• วิธีใช้งานจริง: พอมือถือเด้งแจ้งเตือน Telegram ว่าขึ้น Security → เปิดแอป Chrome Remote Desktop → จิ้มกดปุ่มค้างไว้บนจอคอมได้เลย พอยืนยันผ่านโปรแกรมจะเฝ้าระวังฟาร์มต่ออัตโนมัติ!",
             ),
             (
-                "5. โหมด 100 จอ, คำนวณจอสูงสุด, Pagefile และปิดเสียงทุกจอ",
-                "• กดปุ่ม 'คำนวณจอสูงสุด' เพื่อวิเคราะห์ RAM, Pagefile, CPU และ VRAM ว่าเครื่องนี้เปิดได้กี่จอ\n"
-                "• กดปุ่ม 'Setup Pagefile / เพิ่ม Virtual RAM (16 / 32 / 64 GB)' เพื่อขยาย Virtual RAM บน SSD (หน้าต่างปรับขนาดพอดีจอและเลื่อนดูได้ทุกเครื่อง — แนะนำให้ Restart 1 ครั้งหลังปรับเสร็จ)\n"
-                "• กดปุ่ม 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' + ติ๊ก 'ปิดเสียงทุกหน้าต่าง Roblox อัตโนมัติ' (ปิดทั้งเสียงเพลงและเอฟเฟกต์ผ่าน Volume Mixer ทุกจอ)\n"
-                "• เปิด 'ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ' และ 'พับจอ Roblox ลง Taskbar อัตโนมัติ' เพื่อลดโหลดการ์ดจอสูงสุด",
+                "5. เข้าสู่ระบบในโปรแกรม, เติมวัน PromptPay & Cloud Sync",
+                "• กดปุ่ม '👤 เข้าสู่ระบบ' ในโปรแกรม (รองรับอีเมล/รหัสผ่าน, สมัครใหม่, ลืมรหัสผ่าน และเข้าสู่ระบบด้วย Gmail)\n"
+                "• กดปุ่ม '💳 เติมวัน / ซื้อคีย์' เพื่อรับสิทธิ์ทดลองฟรี 7 วัน, รีเซ็ต HWID ย้ายเครื่อง, หรือสแกนจ่าย PromptPay + แนบสลิปตรวจอัตโนมัติในโปรแกรมทันที\n"
+                "• กดปุ่ม '☁️ Cloud Sync' เพื่อสำรองการตั้งค่า Auto Rejoiner + RAMSettings.ini (+ AccountData.json แบบ Opt-in) โดยเข้ารหัส AES-256-GCM จากเครื่องคุณก่อนส่งขึ้น Cloud",
             ),
             (
-                "6. เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect) & หน้าต่าง Security",
-                "• หากเปิดจอ Roblox ไว้ก่อนแล้ว โปรแกรมจะผูก PID + UserID ให้อัตโนมัติโดยไม่เปิดซ้ำ\n"
-                "• กด 'เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)' เพื่อตรวจจับหลุด/แครช/Error 267/273/276/278/529 แยกจากการ Teleport ย้ายแมพ (ตั้งเวลา 'รอ PID / เข้าเกมสูงสุด' ได้เอง ค่าเริ่มต้น 60 วิ)\n"
-                "• เมื่อเจอหน้าต่าง Security ยืนยันความเป็นมนุษย์ โปรแกรมจะหยุดรอจออื่นไม่ให้เปิดชนกัน พร้อมดึงจอที่ติด Security ขึ้นมาให้กดยืนยัน และแจ้งเตือนผ่านเสียง + Telegram",
+                "6. เลือกเกม (Top 20 / Search), Private Server, โหมด Follow & ปล่อยบอทระยะยาว",
+                "• ช่อง 'เลือก/ค้นหาเกม': เลือกจาก Top 20 หรือพิมพ์ค้นหาชื่อเกม / วางลิงก์ roblox.com/games/...\n"
+                "• วาง Private Server Link ในช่อง Job ID / VIP Link แล้วกด 'ใส่ลง RAM'\n"
+                "• แนะนำเปิด 'Anti-AFK (ทุก 10–15 นาที)' เพื่อกัน Error 278 (หลุด 20 นาที), เปิด 'ล้าง RAM อัตโนมัติ', และเลือกปิดจอเก่าแบบ 'ปิดเฉพาะจอของไอดีนั้น'\n"
+                "• ระบบช่วยดูแลระยะยาวอัตโนมัติ: ปิดจอค้าง 401 Unauthorized วนลูป และลบไฟล์ Log Roblox เก่าอัตโนมัติไม่ให้ไดรฟ์ C เต็ม",
             ),
             (
-                "7. แจ้งเตือน Telegram (เลือกได้ 3 ระดับ)",
-                "• สร้างบอทจาก @BotFather → ใส่ Bot Token & Chat ID ในหัวข้อ 6 (หรือเมนู ตั้งค่า → ตั้งค่า Telegram)\n"
-                "• เลือกระดับแจ้งเตือนได้ 3 แบบ: (1) แจ้งเตือนทุก Action, (2) แจ้งเตือนเฉพาะ Error & Human Verification, หรือ (3) แจ้งเตือนเฉพาะ Human Verification",
-            ),
-            (
-                "8. การแก้ปัญหาที่พบบ่อย (FAQ)",
+                "7. โหมด 100 จอ, คำนวณจอสูงสุด, Pagefile & การแก้ปัญหาที่พบบ่อย (FAQ)",
                 "• เปิดจอใหม่แล้วจอเก่าปิด: กด 'รีเซ็ต Multi-Roblox' ด้านบน 1 ครั้ง หรือตรวจใน '⚙ ตั้งค่า RAM' ให้เปิด Multi Roblox และปิด Auto Close Last Process\n"
-                "• RAM เต็ม / แครชเมื่อเปิดหลายจอ: ขยาย Windows Pagefile 32–64 GB + เปิด 'โหมด 100 จอ'\n"
-                "• Windows SmartScreen ตอนติดตั้ง: กด More info → Run anyway",
+                "• ขึ้น Invalid Authentication Ticket: โปรแกรมจะเปิดหน้า Login ใหม่ให้อัตโนมัติ เพียง Login เสร็จแล้วกด 'Login เสร็จแล้ว → Rejoin'\n"
+                "• RAM เต็ม / แครชเมื่อเปิดหลายจอ: ขยาย Windows Pagefile 32–64 GB + เปิด 'โหมด 100 จอ' + ปรับกราฟิกในเกมเป็นระดับ 1",
             ),
         ]
 
@@ -6371,7 +6795,7 @@ class RobloxRejoinerApp:
 
         self._make_btn(
             foot,
-            "📦 ติดตั้ง / อัปเดต RAM ในโปรแกรม",
+            "📦 ติดตั้ง / อัปเดต RAM",
             lambda: (dlg.destroy(), self.open_ram_updater_dialog()),
             bg="#155E63",
             hover=ACCENT_TEAL_HOVER,
@@ -6380,13 +6804,25 @@ class RobloxRejoinerApp:
             pady=6,
         ).pack(side="left")
 
+        self._make_btn(
+            foot,
+            "📱 โหลด Chrome Remote Desktop",
+            self._open_chrome_remote_desktop_url,
+            bg="#154360",
+            hover=ACCENT_BLUE,
+            font=(UI_FONT, 9, "bold"),
+            padx=10,
+            pady=6,
+        ).pack(side="left", padx=(8, 0))
+
         if self.license_client.api_base_url:
             self._make_btn(
                 foot,
-                "เปิดเว็บไซต์สมาชิก / เติมวัน",
+                "🎬 ดูคลิปการ์ตูนสอนบนเว็บ",
                 lambda: self.license_client.open_portal("/guide"),
-                bg="#1D4E6B",
-                hover=ACCENT_BLUE,
+                bg="#4A3516",
+                hover=ACCENT_AMBER,
+                font=(UI_FONT, 9, "bold"),
                 padx=10,
                 pady=6,
             ).pack(side="left", padx=(8, 0))
@@ -6530,7 +6966,8 @@ class RobloxRejoinerApp:
 
     def close_all_roblox_now(self) -> None:
         def _worker() -> None:
-            closed = self.monitor.close_all_games(include_tray=True)
+            self.log("⏳ กำลังทยอยปิดหน้าต่าง Roblox แบบสุ่มเวลา (1.5–4.0 วิ/จอ) เพื่อป้องกันโดนตรวจจับ...", "info")
+            closed = self.monitor.close_all_games(include_tray=True, stagger_range=(1.5, 4.0))
             for st in self.tracked_states.values():
                 st.pid = None
                 st.log_path = None
@@ -6811,6 +7248,37 @@ class RobloxRejoinerApp:
         total = len(self.accounts)
         selected = sum(1 for var in self.account_vars.values() if var.get())
         self.lbl_selected_count.configure(text=f"เลือกแล้ว {selected} / {total} ไอดี")
+        if hasattr(self, "lbl_account_risk"):
+            if selected == 0:
+                self.lbl_account_risk.configure(
+                    text="💡 เลือกไอดีที่จะฟาร์ม (1–5 ไอดีปลอดภัยสุด • 11+ แนะนำโหมดเข้มงวดสุด)",
+                    fg=FG_MUTED,
+                    bg="#151C28",
+                )
+            elif selected <= 5:
+                self.lbl_account_risk.configure(
+                    text=f"🟢 ปลอดภัยมาก ({selected} ไอดี): ใช้ Preset ปลอดภัย + หน่วง 30 วิ + Anti-AFK",
+                    fg="#2ECC71",
+                    bg="#10291F",
+                )
+            elif selected <= 10:
+                self.lbl_account_risk.configure(
+                    text=f"🟡 ปานกลาง ({selected} ไอดี): หน่วง 30–40 วิ + เปิดล้าง RAM + ลดขนาดจอ",
+                    fg="#F7C948",
+                    bg="#2B2412",
+                )
+            elif selected <= 15:
+                self.lbl_account_risk.configure(
+                    text=f"🟠 เสี่ยงสูงขึ้น ({selected} ไอดี): แนะนำ Preset เข้มงวดสุด + สลับกะ (≤10 จอ) + พักเบรก",
+                    fg="#FF9F43",
+                    bg="#301E11",
+                )
+            else:
+                self.lbl_account_risk.configure(
+                    text=f"🔴 เสี่ยงโดนแบนสูงบน IP เดียว ({selected} ไอดี): ต้องแบ่งกะไม่เกิน 8–10 จอ หรือแยกเน็ต",
+                    fg="#FF6B6B",
+                    bg="#33151A",
+                )
 
     def select_all_accounts(self) -> None:
         skipped_ban = 0
@@ -6934,12 +7402,20 @@ class RobloxRejoinerApp:
 
                 ranked = sorted(procs, key=_proc_score, reverse=True)
                 chosen = ranked[0]
+                chosen_online = (udp_pids is not None and chosen.pid in udp_pids) or self.monitor.is_log_connected(chosen.log_path)
+                closed_dups = 0
                 for dup in ranked[1:]:
+                    # Never close a Human Verification window unless another window of the same account is already online
+                    if self.monitor.is_log_awaiting_security(dup.log_path) and not chosen_online:
+                        continue
                     d_flag, _ = self.monitor.is_log_disconnected(dup.log_path)
                     has_u = (udp_pids is not None and dup.pid in udp_pids)
                     # Always close disconnected/no-UDP duplicate windows (Error 276), or any duplicate during active run
                     if d_flag or not has_u or not reset_missing_to_idle:
+                        if closed_dups > 0:
+                            time.sleep(random.uniform(1.0, 2.5))
                         self.monitor.close_pid(dup.pid)
+                        closed_dups += 1
                         self.log(
                             f"♻️ [{username}] ปิดหน้าต่างซ้ำ (PID {dup.pid}) ที่ทำให้ขึ้น Error 276 — คงไว้เฉพาะ PID {chosen.pid}",
                             "warn",
@@ -6993,6 +7469,20 @@ class RobloxRejoinerApp:
         state = self.tracked_states.get(username)
         closed_any = False
 
+        # Never auto-close a live Human Verification window unless explicitly forced
+        if (
+            not force_pid
+            and state
+            and state.pid
+            and self.monitor.is_pid_alive(state.pid)
+            and (state.awaiting_verification or (state.log_path and self.monitor.is_log_awaiting_security(state.log_path)))
+        ):
+            self.log(
+                f"🛡 [{username}] คงหน้าต่างยืนยัน Security (PID {state.pid}) เปิดค้างไว้ — ไม่ปิดและไม่ล็อกอินใหม่",
+                "warn",
+            )
+            return
+
         if state and state.pid and self.monitor.is_pid_alive(state.pid):
             old_pid = state.pid
             self.log(f"[{username}] ปิดหน้าต่าง Roblox เก่า (PID {old_pid})...", "warn")
@@ -7003,10 +7493,12 @@ class RobloxRejoinerApp:
             state.log_offset = 0
             closed_any = True
 
-        # Also close any other live Roblox window logged into the exact same UserID
+        # Also close any other live Roblox window logged into the exact same UserID (staggered)
         known_uid = (state.userid if state else None) or self.config.username_userids.get(username)
         if known_uid:
-            dup_closed = self.monitor.close_pids_by_userid(known_uid)
+            dup_closed = self.monitor.close_pids_by_userid(
+                known_uid, stagger_range=(1.0, 2.5), stop_event=self.stop_event
+            )
             for dpid in dup_closed:
                 self.log(f"[{username}] ปิดหน้าต่างเก่าที่ตรง UserID {known_uid} (PID {dpid}) เพื่อกันเปิดซ้ำ", "warn")
                 self.telegram.notify(
@@ -7018,13 +7510,17 @@ class RobloxRejoinerApp:
                 closed_any = True
 
         if closed_any:
-            time.sleep(2.5)
+            # Randomized post-close cooldown so Roblox clears the session naturally & avoids robotic timing
+            wait_after_close = random.uniform(2.5, 5.5)
+            self.stop_event.wait(wait_after_close)
 
     def _deduplicate_same_userid(self, username: str, state: AccountMonitorState, cfg: AppConfig) -> None:
         """If two live Roblox windows belong to the same UserID, close the older duplicate."""
         if not cfg.close_old_before_rejoin or not state.pid or not state.userid:
             return
-        closed = self.monitor.close_pids_by_userid(state.userid, exclude_pid=state.pid)
+        closed = self.monitor.close_pids_by_userid(
+            state.userid, exclude_pid=state.pid, stagger_range=(1.0, 2.5), stop_event=self.stop_event
+        )
         for old_pid in closed:
             self.log(
                 f"⚠ [{username}] พบหน้าต่างซ้ำของ UserID {state.userid} (PID เก่า {old_pid}) -> ปิดตัวเก่าให้แล้ว (เก็บ PID {state.pid})",
@@ -7128,15 +7624,23 @@ class RobloxRejoinerApp:
         misclassify another account's window, then close ONLY genuinely unowned or `username`-owned strays.
         """
         self._sync_all_states_by_userid(reset_missing_to_idle=False)
+        protected_sec = self._get_security_protected_pids()
         owned_pids = {
             st.pid
             for st in self.tracked_states.values()
             if st.pid and self.monitor.is_pid_alive(st.pid)
         }
-        for stray_pid in self.monitor.get_all_roblox_pids() - before_pids:
-            if stray_pid in owned_pids or not self.monitor.is_pid_alive(stray_pid):
+        stray_candidates = list(self.monitor.get_all_roblox_pids() - before_pids)
+        if len(stray_candidates) > 1:
+            random.shuffle(stray_candidates)
+        closed_strays = 0
+        for stray_pid in stray_candidates:
+            if stray_pid in owned_pids or stray_pid in protected_sec or not self.monitor.is_pid_alive(stray_pid):
                 continue
             log_p = self.monitor.resolve_log_for_pid(stray_pid)
+            if log_p and self.monitor.is_log_awaiting_security(log_p):
+                # Never kill a window showing Human Verification!
+                continue
             uid = self.monitor.extract_userid_from_log(log_p) if log_p else None
             uid_owner = self._find_owner_username_for_userid(uid) if uid else None
             if uid_owner and uid_owner != username:
@@ -7147,7 +7651,11 @@ class RobloxRejoinerApp:
                     owner_st.pid = stray_pid
                     owner_st.log_path = log_p
                 continue
+            if closed_strays > 0:
+                if self.stop_event.wait(random.uniform(1.0, 2.5)):
+                    break
             self.monitor.close_pid(stray_pid)
+            closed_strays += 1
 
     def _get_effective_main_account(self, usernames: List[str], cfg: AppConfig) -> str:
         """Resolve a deterministic non-banned main account shared by launch ordering and action selection."""
@@ -7788,23 +8296,27 @@ class RobloxRejoinerApp:
         self.root.after(0, _do)
 
     def _wait_for_human_verification(
-        self, username: str, state: AccountMonitorState, max_wait_seconds: float = 60.0
+        self, username: str, state: AccountMonitorState, max_wait_seconds: float = 0.0
     ) -> bool:
         """
         Pause automation and bring the Roblox Security window to the front so the user
-        can complete human verification manually. Automatically closes and flags for
-        rejoin (`state.needs_security_rejoin = True`) if Roblox hits Error 529 /
-        challenge failure OR stays stuck past `max_wait_seconds` (default 60s).
+        can complete human verification manually.
+        NEVER auto-closes or auto-relogins a Human Verification window even when stuck
+        for a long time (prevents duplicate logins / Error 276 / anti-bot escalation).
+        The user can either complete verification, close the window manually, or click
+        'ทำต่อเลย' to continue managing other accounts while leaving this window open.
         Returns False ONLY if the user stopped the app.
         """
+        _ = max_wait_seconds  # Intentionally never auto-closes on timeout
         self.skip_verify_event.clear()
         state.needs_security_rejoin = False
+        state.awaiting_verification = True
         if state.verify_started_at is None:
             state.verify_started_at = time.monotonic()
         wait_start = state.verify_started_at
         state.status = "verify"
-        state.status_detail = "รอกดยืนยัน Security"
-        self._update_account_badge(username, "verify", "รอกดยืนยัน Security")
+        state.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
+        self._update_account_badge(username, "verify", state.status_detail)
 
         brought = self.monitor.bring_pid_window_to_front(state.pid) if state.pid else False
         if state.pid:
@@ -7813,7 +8325,7 @@ class RobloxRejoinerApp:
             self.telegram.notify(
                 "🔔",
                 "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
-                "กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
+                "กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมเปิดหน้าต่างทิ้งไว้ให้แล้ว (ไม่ปิด/ไม่ล็อกอินซ้ำ)",
                 username=username,
                 category="verify",
             )
@@ -7825,104 +8337,64 @@ class RobloxRejoinerApp:
 
         focus_note = " (ดึงหน้าต่างขึ้นมาด้านหน้าแล้ว)" if brought else ""
         self.log(
-            f"🔔 [{username}] พบหน้าต่างยืนยัน Security{focus_note} — หยุดรอให้กดยืนยัน (หากค้าง/ติด Error 529 เกิน {int(max_wait_seconds)} วิ จะปิดและเปิดใหม่ให้อัตโนมัติ)",
+            f"🔔 [{username}] พบหน้าต่างยืนยัน Security{focus_note} — เปิดหน้าต่างทิ้งไว้รอให้กดยืนยัน (จะไม่ปิดและไม่ล็อกอินใหม่อัตโนมัติ • กด 'ทำต่อเลย' เพื่อข้ามไปดูแลไอดีอื่นได้)",
             "warn",
         )
         self._set_verify_resume_enabled(True)
+        warned_stuck = False
 
         try:
             while not self.stop_event.is_set() and not self.skip_verify_event.is_set():
                 res = self.monitor.poll_verification_state(state)
                 if res == "online":
                     self._close_security_popup_for_pid(state.pid)
+                    self._clear_account_banned(username)
                     self._update_account_badge(username, "online", state.status_detail)
                     self.log(f"✅ [{username}] ยืนยัน Security ผ่านและเข้าเกมแล้ว! ทำงานต่ออัตโนมัติ", "success")
                     return True
                 if res == "dead":
                     self._close_security_popup_for_pid(state.pid)
+                    state.pid = None
+                    state.log_path = None
                     state.awaiting_verification = False
                     state.verification_notified = False
                     state.verify_started_at = None
                     state.challenge_completed_at = None
-                    state.needs_security_rejoin = True
+                    # Do NOT force immediate re-login here — avoid colliding with Roblox session cleanup
+                    state.needs_security_rejoin = False
                     state.status = "disconnected"
                     state.status_detail = "หน้าต่างถูกปิด"
                     self._update_account_badge(username, "disconnected", "หน้าต่างถูกปิด")
-                    self.log(f"[{username}] หน้าต่าง Roblox ถูกปิดระหว่างรอยืนยัน Security — จะเปิดใหม่", "warn")
-                    return True
-                if res == "failed":
-                    bad_pid = state.pid
-                    self._close_security_popup_for_pid(bad_pid)
-                    if bad_pid and self.monitor.is_pid_alive(bad_pid):
-                        self.monitor.close_pid(bad_pid)
-                    uid_f = state.userid or self.config.username_userids.get(username)
-                    if uid_f:
-                        self.monitor.close_pids_by_userid(uid_f)
-                    state.pid = None
-                    state.log_path = None
-                    state.awaiting_verification = False
-                    state.verification_notified = False
-                    state.verify_started_at = None
-                    state.challenge_completed_at = None
-                    state.needs_security_rejoin = True
-                    state.status = "disconnected"
-                    state.status_detail = "ติด Error 529/Security ช้า — รอเคลียร์ Session 6 วิ"
-                    self._update_account_badge(username, "disconnected", state.status_detail)
                     self.log(
-                        f"❌ [{username}] กด Security ช้าหรือเข้าเกมไม่ได้ — ปิดจอเก่าทุกตัวและรอเซิร์ฟเวอร์เคลียร์ Session 6 วิ ก่อนเปิดใหม่ (กัน Error 276)",
-                        "error",
-                    )
-                    self.telegram.notify("❌", "เข้าเกมไม่ได้หลัง Security — ปิดและรอเคลียร์ Session ก่อนเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
-                    self._sleep_interruptible(6.0)
-                    return True
-
-                elapsed = time.monotonic() - wait_start
-                just_completed = state.challenge_completed_at is not None and (time.monotonic() - state.challenge_completed_at) < 25.0
-                if max_wait_seconds > 0 and elapsed >= max_wait_seconds and not just_completed:
-                    bad_pid = state.pid
-                    # Double-check if user JUST finished verifying right before timeout!
-                    if bad_pid and self.monitor.is_pid_alive(bad_pid):
-                        if self.monitor.is_log_connected(state.log_path) or self.monitor.has_active_game_udp(bad_pid):
-                            self._close_security_popup_for_pid(bad_pid)
-                            state.awaiting_verification = False
-                            state.verification_notified = False
-                            state.verify_started_at = None
-                            state.status = "online"
-                            state.status_detail = f"ออนไลน์ (PID {bad_pid})"
-                            self._clear_account_banned(username)
-                            self._update_account_badge(username, "online", state.status_detail)
-                            self.log(f"✅ [{username}] ยืนยัน Security ผ่านและเข้าเกมแล้ว! (PID {bad_pid})", "success")
-                            return True
-
-                    self._close_security_popup_for_pid(bad_pid)
-                    if bad_pid and self.monitor.is_pid_alive(bad_pid):
-                        self.monitor.close_pid(bad_pid)
-                    uid_t = state.userid or self.config.username_userids.get(username)
-                    if uid_t:
-                        self.monitor.close_pids_by_userid(uid_t)
-                    state.pid = None
-                    state.log_path = None
-                    state.awaiting_verification = False
-                    state.verification_notified = False
-                    state.verify_started_at = None
-                    state.challenge_completed_at = None
-                    state.needs_security_rejoin = True
-                    state.status = "disconnected"
-                    state.status_detail = "รอ Security หมดเวลา — เคลียร์ Session 6 วิ"
-                    self._update_account_badge(username, "disconnected", state.status_detail)
-                    self.log(
-                        f"⏰ [{username}] รอยืนยัน Security เกิน {int(max_wait_seconds)} วิ — ปิดจอเก่าทุกตัวและรอเซิร์ฟเวอร์เคลียร์ Session 6 วิ ก่อนเปิดใหม่ (กัน Error 276)",
+                        f"ℹ️ [{username}] หน้าต่างยืนยัน Security ถูกปิดแล้ว — ไม่ล็อกอินซ้ำทันที (รอ Watchdog ตามคูลดาวน์หรือกด ▶ Rejoin เอง)",
                         "warn",
                     )
-                    self.telegram.notify("⏰", f"รอ Security เกิน {int(max_wait_seconds)} วิ — ปิดและรอเคลียร์ Session ก่อนเปิดใหม่", f"PID เก่า: {bad_pid}", username=username, category="error")
-                    self._sleep_interruptible(6.0)
                     return True
+                if res == "failed":
+                    # Even if Roblox logged challengeInvalidated / leaveUGCGameInternal, keep the window open!
+                    state.awaiting_verification = True
+                    state.status = "verify"
+                    state.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
+                    self._update_account_badge(username, "verify", state.status_detail)
+                    if not warned_stuck:
+                        warned_stuck = True
+                        self.log(
+                            f"🛡 [{username}] หน้าต่าง Security ค้างหรือหมดเวลา — ยังเปิดหน้าต่างทิ้งไว้ให้เหมือนเดิม (ห้ามปิดและไม่ล็อกอินซ้ำเพื่อกันชนกัน)",
+                            "warn",
+                        )
 
-                rem = max(0, int(max_wait_seconds - elapsed)) if max_wait_seconds > 0 else 0
+                elapsed = max(0.0, time.monotonic() - wait_start)
+                mins_e, secs_e = divmod(int(elapsed), 60)
+                if elapsed >= 60.0 and not warned_stuck:
+                    warned_stuck = True
+                    self.log(
+                        f"⏳ [{username}] รอยืนยัน Security นานแล้ว ({mins_e:02d}:{secs_e:02d}) — ยังคงเปิดหน้าต่างทิ้งไว้ให้ (ไม่ปิด/ไม่ล็อกอินใหม่ • กด 'ทำต่อเลย' เพื่อไปดูแลไอดีอื่นต่อได้)",
+                        "warn",
+                    )
                 banner_sub = (
                     "กำลังโหลดเข้าเกมหลังยืนยัน... (รอเชื่อมเซิร์ฟเวอร์)"
                     if state.challenge_completed_at is not None
-                    else f"กรุณากดยืนยันด้วยตัวเองที่หน้าต่าง Roblox — จะปิดเปิดใหม่อัตโนมัติในอีก {rem} วิหากค้าง (หรือกด 'ทำต่อเลย')"
+                    else f"เปิดหน้าต่างทิ้งไว้ให้แล้ว (ไม่ปิด/ไม่ล็อกอินซ้ำอัตโนมัติ) • รอแล้ว {mins_e:02d}:{secs_e:02d} — กดยืนยันเอง หรือกด 'ทำต่อเลย' เพื่อไปดูแลไอดีอื่น"
                 )
                 self._set_run_banner(
                     f"🔔 หยุดรอ: {username} ขึ้นหน้ายืนยัน Security",
@@ -7932,9 +8404,23 @@ class RobloxRejoinerApp:
                 self.stop_event.wait(0.5)
 
             if self.skip_verify_event.is_set():
-                state.awaiting_verification = False
-                state.verification_notified = False
-                state.verify_started_at = None
+                # Keep the verification window OPEN & protected (do NOT clear awaiting_verification!)
+                if state.pid and self.monitor.is_pid_alive(state.pid):
+                    self._dismissed_security_pids.add(state.pid)
+                    state.awaiting_verification = True
+                    state.verification_notified = True
+                    state.status = "verify"
+                    state.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
+                    self._update_account_badge(username, "verify", state.status_detail)
+                    self.log(
+                        f"⏭ [{username}] ข้ามไปดูแลไอดีอื่นก่อน โดยยังคงหน้าต่างยืนยัน Security (PID {state.pid}) เปิดค้างไว้ (ไม่ปิด/ไม่ล็อกอินซ้ำ)",
+                        "info",
+                    )
+                else:
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.verify_started_at = None
+                state.needs_security_rejoin = False
                 self.skip_verify_event.clear()
                 return True
             return False
@@ -8218,22 +8704,33 @@ class RobloxRejoinerApp:
             f"โหมด: {mode_desc} | รายชื่อ: {', '.join(usernames)}",
         )
 
-        # Close ALL old Roblox game windows upfront if selected
+        # Close ALL old Roblox game windows upfront if selected (staggered random delay, preserving Security windows)
         if cfg.close_old_before_rejoin and cfg.close_old_scope == "all_before_round":
+            protected_pids = self._get_security_protected_pids()
             self._set_run_banner(
-                "กำลังปิดหน้าต่าง Roblox เก่าทั้งหมด...",
-                "เคลียร์หน้าต่างเดิมก่อนเริ่ม Rejoin รอบใหม่",
+                "กำลังทยอยปิดหน้าต่าง Roblox เก่าแบบสุ่มเวลา...",
+                "ทยอยปิดทีละจอแบบสุ่ม 2–5 วิ (คงหน้าต่าง Security ไว้)",
                 ACCENT_AMBER,
             )
-            closed = self.monitor.close_all_games()
+            closed = self.monitor.close_all_games(
+                exclude_pids=protected_pids,
+                stagger_range=(2.0, 5.0),
+                stop_event=self.stop_event,
+            )
             for u in usernames:
                 st = self.tracked_states.get(u)
-                if st:
+                if st and (not st.pid or st.pid not in protected_pids):
                     st.pid = None
                     st.log_path = None
+            if self.stop_event.is_set():
+                return False
             if closed > 0:
-                self.log(f"ปิดหน้าต่าง Roblox เก่าทั้งหมดแล้ว ({closed} จอ)", "warn")
-                if not self._sleep_interruptible(1.5):
+                cool_s = random.uniform(4.0, 8.0)
+                self.log(
+                    f"ทยอยปิดหน้าต่าง Roblox เก่าแล้ว {closed} จอ (สุ่มเว้นระยะปิด) — พักเคลียร์เซสชัน {cool_s:.1f} วิ",
+                    "warn",
+                )
+                if not self._sleep_interruptible(cool_s):
                     return False
 
         close_per_account = cfg.close_old_before_rejoin and cfg.close_old_scope == "per_account"
@@ -8252,6 +8749,23 @@ class RobloxRejoinerApp:
             act_txt = f"Follow → {fol_tgt}" if (eff_act == "Follow" and fol_tgt) else eff_act
 
             state: Optional[AccountMonitorState] = self.tracked_states.get(username)
+            # Never re-login an account whose Human Verification window is still open!
+            if (
+                state
+                and state.pid
+                and self.monitor.is_pid_alive(state.pid)
+                and (state.awaiting_verification or self.monitor.is_log_awaiting_security(state.log_path))
+            ):
+                state.awaiting_verification = True
+                state.status = "verify"
+                state.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
+                self._update_account_badge(username, "verify", state.status_detail)
+                self.log(
+                    f"🛡 [{username}] มีหน้าต่างยืนยัน Security เปิดค้างอยู่แล้ว (PID {state.pid}) — ข้ามการเปิดซ้ำเพื่อกันชนกัน",
+                    "warn",
+                )
+                continue
+
             t_start = time.monotonic()
 
             # Up to 2 automatic retries (3 attempts total) if PID wait >60s, Error 529, or slow Security timeout
@@ -8357,6 +8871,10 @@ class RobloxRejoinerApp:
                         if poll == "verify":
                             if not self._wait_for_human_verification(username, state, max_wait_seconds=wait_limit):
                                 return False
+                            if state.awaiting_verification and state.pid and self.monitor.is_pid_alive(state.pid):
+                                # User pressed 'ทำต่อเลย' — leave this Human Verification window open & move on
+                                need_retry = False
+                                break
                             if state.needs_security_rejoin:
                                 need_retry = True
                                 break
@@ -8377,6 +8895,18 @@ class RobloxRejoinerApp:
                                 self.monitor.set_all_roblox_mute(True, {state.pid})
                             break
                         if poll in ("failed", "dead"):
+                            if (
+                                poll == "failed"
+                                and state.pid
+                                and self.monitor.is_pid_alive(state.pid)
+                                and (state.awaiting_verification or self.monitor.is_log_awaiting_security(state.log_path))
+                            ):
+                                state.awaiting_verification = True
+                                state.status = "verify"
+                                state.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
+                                self._update_account_badge(username, "verify", state.status_detail)
+                                need_retry = False
+                                break
                             if poll == "dead" and (
                                 self.monitor.did_log_handoff_to_installer(state.log_path)
                                 or self.monitor.is_roblox_installer_running()
@@ -8426,16 +8956,32 @@ class RobloxRejoinerApp:
 
                     rem_stuck = stuck_deadline - now_m
                     if rem_stuck <= 0:
+                        if (
+                            state
+                            and state.pid
+                            and self.monitor.is_pid_alive(state.pid)
+                            and (state.awaiting_verification or self.monitor.is_log_awaiting_security(state.log_path))
+                        ):
+                            state.awaiting_verification = True
+                            state.status = "verify"
+                            state.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
+                            self._update_account_badge(username, "verify", state.status_detail)
+                            self.log(
+                                f"🛡 [{username}] หน้าต่างยืนยัน Security (PID {state.pid}) ยังเปิดอยู่ — เปิดทิ้งไว้ให้ (ไม่ปิดและไม่ล็อกอินซ้ำ)",
+                                "warn",
+                            )
+                            need_retry = False
+                            break
                         if state and state.pid and self.monitor.is_pid_alive(state.pid):
                             self.log(
                                 f"⏰ [{username}] รอเข้าเกมค้างเกิน {int(wait_limit)} วินาที (PID {state.pid}) — ปิดหน้าต่างที่ค้างและเปิดใหม่ให้อัตโนมัติ",
                                 "warn",
                             )
                             self.monitor.close_pid(state.pid)
-                            self._sleep_interruptible(1.5)
+                            self._sleep_interruptible(random.uniform(2.5, 5.0))
                         else:
                             self._cleanup_unowned_stray_pids(before_all_pids, username)
-                            self._sleep_interruptible(1.5)
+                            self._sleep_interruptible(random.uniform(2.5, 5.0))
                             self.log(
                                 f"⏰ [{username}] รอดึง PID เกิน {int(wait_limit)} วินาที — ปิดตัวค้างและเปิดใหม่ให้อัตโนมัติ",
                                 "warn",
@@ -8632,6 +9178,7 @@ class RobloxRejoinerApp:
         else:
             shifts = [all_valid]
         shift_idx = 0
+        skip_initial_next = False
         work_deadline: Optional[float] = (
             time.monotonic() + self._jittered_seconds(cfg.human_break_work_hours * 3600.0, 0.10, cfg.safe_anti_ban_mode)
             if (cfg.safe_anti_ban_mode and cfg.human_break_enabled)
@@ -8639,13 +9186,15 @@ class RobloxRejoinerApp:
         )
 
         if use_shift:
+            inter_note = " | 🥷 สลับปิด–เปิดทีละตัว" if self._use_stealth_interleaved(cfg) else ""
             self.log(
-                f"🔁 เปิดโหมดสลับกะอัตโนมัติ: {len(all_valid)} ไอดี → แบ่ง {len(shifts)} กะ (กะละไม่เกิน {batch_size} ไอดี | สลับทุก ~{cfg.shift_duration_hours} ชม.)",
+                f"🔁 เปิดโหมดสลับกะอัตโนมัติ: {len(all_valid)} ไอดี → แบ่ง {len(shifts)} กะ (กะละไม่เกิน {batch_size} ไอดี | สลับทุก ~{cfg.shift_duration_hours} ชม.{inter_note})",
                 "info",
             )
         if work_deadline is not None:
+            brk_note = " | 🥷 ทยอยออกทีละตัว" if self._use_stealth_interleaved(cfg) else ""
             self.log(
-                f"😴 เปิดตารางพักเบรกเสมือนคนเล่นจริง: ฟาร์ม ~{cfg.human_break_work_hours} ชม. แล้วปิดเกมพัก ~{cfg.human_break_rest_minutes} นาที",
+                f"😴 เปิดตารางพักเบรกเสมือนคนเล่นจริง: ฟาร์ม ~{cfg.human_break_work_hours} ชม. แล้วปิดเกมพัก ~{cfg.human_break_rest_minutes} นาที{brk_note}",
                 "info",
             )
 
@@ -8654,6 +9203,7 @@ class RobloxRejoinerApp:
             if not cur_batch:
                 if len(shifts) > 1:
                     shift_idx = (shift_idx + 1) % len(shifts)
+                    skip_initial_next = False
                     if all(all(self._is_account_banned_for_session(u) for u in sh) for sh in shifts):
                         break
                     continue
@@ -8672,48 +9222,63 @@ class RobloxRejoinerApp:
                 shift_deadline=shift_deadline,
                 break_deadline=work_deadline,
                 shift_label=shift_label,
+                skip_initial_launch=skip_initial_next,
             )
+            skip_initial_next = False
 
             if self.stop_event.is_set() or outcome == "stopped":
                 break
 
             if outcome == "human_break":
                 rest_sec = self._jittered_seconds(cfg.human_break_rest_minutes * 60.0, 0.15, cfg.safe_anti_ban_mode)
-                self.log(
-                    f"😴 ครบเวลาฟาร์มแล้ว — ปิดจอ Roblox ทั้งหมดเพื่อพักเบรกเหมือนคนเล่นจริง ({int(rest_sec // 60)} นาที {int(rest_sec % 60)} วิ)",
-                    "warn",
-                )
-                self.telegram.notify(
-                    "😴",
-                    "เริ่มช่วงพักเบรกอัตโนมัติ (Human Break)",
-                    f"ปิดเกมพัก ~{int(rest_sec // 60)} นาที เพื่อป้องกันการออนไลน์ 24 ชม. ต่อเนื่อง",
-                )
-                self.monitor.close_all_games(include_tray=True)
-                self._close_all_security_popups()
-                for u_rst in cur_batch:
-                    st_r = self.tracked_states.get(u_rst)
-                    if st_r and not self._is_account_banned_for_session(u_rst):
-                        st_r.pid = None
-                        st_r.log_path = None
-                        st_r.awaiting_verification = False
-                        st_r.status = "idle"
-                        st_r.status_detail = "😴 พักเบรก"
-                        self._update_account_badge(u_rst, "idle", "😴 พักเบรก")
-                rest_end = time.monotonic() + rest_sec
-                while not self.stop_event.is_set():
-                    rem = rest_end - time.monotonic()
-                    if rem <= 0:
+                if self._use_stealth_interleaved(cfg):
+                    if not self._stealth_gradual_human_break(cfg, cur_batch, rest_sec):
                         break
-                    mins, secs = divmod(int(rem + 0.999), 60)
-                    self._set_run_banner(
-                        "😴 กำลังพักเบรกเสมือนคนเล่นจริง (Human Break)",
-                        f"กลับมาฟาร์มต่ออัตโนมัติในอีก {mins:02d}:{secs:02d} (กด Esc เพื่อหยุด)",
-                        ACCENT_AMBER,
+                else:
+                    self.log(
+                        f"😴 ครบเวลาฟาร์มแล้ว — ทยอยปิดจอ Roblox เพื่อพักเบรกเหมือนคนเล่นจริง ({int(rest_sec // 60)} นาที {int(rest_sec % 60)} วิ)",
+                        "warn",
                     )
-                    self.stop_event.wait(min(1.0, rem))
-                if self.stop_event.is_set():
-                    break
-                self.log("☀️ หมดเวลาพักเบรกแล้ว — กลับมาเริ่มฟาร์มต่ออัตโนมัติ!", "success")
+                    self.telegram.notify(
+                        "😴",
+                        "เริ่มช่วงพักเบรกอัตโนมัติ (Human Break)",
+                        f"ปิดเกมพัก ~{int(rest_sec // 60)} นาที เพื่อป้องกันการออนไลน์ 24 ชม. ต่อเนื่อง",
+                    )
+                    protected_hb = self._get_security_protected_pids()
+                    self.monitor.close_all_games(
+                        include_tray=True,
+                        exclude_pids=protected_hb,
+                        stagger_range=(2.5, 6.0),
+                        stop_event=self.stop_event,
+                    )
+                    if not protected_hb:
+                        self._close_all_security_popups()
+                    for u_rst in cur_batch:
+                        st_r = self.tracked_states.get(u_rst)
+                        if st_r and not self._is_account_banned_for_session(u_rst):
+                            if st_r.pid and st_r.pid in protected_hb:
+                                continue
+                            st_r.pid = None
+                            st_r.log_path = None
+                            st_r.awaiting_verification = False
+                            st_r.status = "idle"
+                            st_r.status_detail = "😴 พักเบรก"
+                            self._update_account_badge(u_rst, "idle", "😴 พักเบรก")
+                    rest_end = time.monotonic() + rest_sec
+                    while not self.stop_event.is_set():
+                        rem = rest_end - time.monotonic()
+                        if rem <= 0:
+                            break
+                        mins, secs = divmod(int(rem + 0.999), 60)
+                        self._set_run_banner(
+                            "😴 กำลังพักเบรกเสมือนคนเล่นจริง (Human Break)",
+                            f"กลับมาฟาร์มต่ออัตโนมัติในอีก {mins:02d}:{secs:02d} (กด Esc เพื่อหยุด)",
+                            ACCENT_AMBER,
+                        )
+                        self.stop_event.wait(min(1.0, rem))
+                    if self.stop_event.is_set():
+                        break
+                self.log("☀️ หมดเวลาพักเบรกแล้ว — กลับมาเริ่มฟาร์มต่ออัตโนมัติทีละตัว!", "success")
                 work_deadline = time.monotonic() + self._jittered_seconds(
                     cfg.human_break_work_hours * 3600.0, 0.10, cfg.safe_anti_ban_mode
                 )
@@ -8723,36 +9288,275 @@ class RobloxRejoinerApp:
 
             if outcome == "rotate_shift":
                 next_idx = (shift_idx + 1) % len(shifts)
-                self.log(
-                    f"🔁 ครบเวลากะ {shift_idx + 1}/{len(shifts)} — ปิดจอกะเก่าและสลับไปยังกะ {next_idx + 1}/{len(shifts)} อัตโนมัติ",
-                    "info",
-                )
-                self.telegram.notify(
-                    "🔁",
-                    f"สลับกะอัตโนมัติ → กะ {next_idx + 1}/{len(shifts)}",
-                    f"ปิดจอกะเดิมและเตรียมเปิด {len(shifts[next_idx])} ไอดีของกะใหม่",
-                )
-                self.monitor.close_all_games(include_tray=True)
-                self._close_all_security_popups()
-                for u_rst in cur_batch:
-                    st_r = self.tracked_states.get(u_rst)
-                    if st_r and not self._is_account_banned_for_session(u_rst):
-                        st_r.pid = None
-                        st_r.log_path = None
-                        st_r.awaiting_verification = False
-                        st_r.status = "idle"
-                        st_r.status_detail = "🔁 รอกะถัดไป"
-                        self._update_account_badge(u_rst, "idle", "🔁 รอกะถัดไป")
-                gap_s = random.uniform(15.0, 28.0)
-                self._set_run_banner(
-                    f"🔁 กำลังสลับไปยังกะ {next_idx + 1}/{len(shifts)}",
-                    f"พักก่อนเปิดกะใหม่ {gap_s:.0f} วินาที...",
-                    ACCENT_BLUE_HOVER,
-                )
-                if self.stop_event.wait(gap_s):
-                    break
+                next_batch = [u for u in shifts[next_idx] if not self._is_account_banned_for_session(u)]
+                if self._use_stealth_interleaved(cfg):
+                    if not self._stealth_interleaved_shift_rotation(
+                        cfg, cur_batch, next_batch, next_idx + 1, len(shifts)
+                    ):
+                        break
+                    skip_initial_next = True
+                else:
+                    self.log(
+                        f"🔁 ครบเวลากะ {shift_idx + 1}/{len(shifts)} — ปิดจอกะเก่าและสลับไปยังกะ {next_idx + 1}/{len(shifts)} อัตโนมัติ",
+                        "info",
+                    )
+                    self.telegram.notify(
+                        "🔁",
+                        f"สลับกะอัตโนมัติ → กะ {next_idx + 1}/{len(shifts)}",
+                        f"ปิดจอกะเดิมและเตรียมเปิด {len(next_batch)} ไอดีของกะใหม่",
+                    )
+                    protected_sh = self._get_security_protected_pids()
+                    self.monitor.close_all_games(
+                        include_tray=True,
+                        exclude_pids=protected_sh,
+                        stagger_range=(2.5, 6.0),
+                        stop_event=self.stop_event,
+                    )
+                    if not protected_sh:
+                        self._close_all_security_popups()
+                    for u_rst in cur_batch:
+                        st_r = self.tracked_states.get(u_rst)
+                        if st_r and not self._is_account_banned_for_session(u_rst):
+                            if st_r.pid and st_r.pid in protected_sh:
+                                continue
+                            st_r.pid = None
+                            st_r.log_path = None
+                            st_r.awaiting_verification = False
+                            st_r.status = "idle"
+                            st_r.status_detail = "🔁 รอกะถัดไป"
+                            self._update_account_badge(u_rst, "idle", "🔁 รอกะถัดไป")
+                    gap_s = random.uniform(15.0, 28.0)
+                    self._set_run_banner(
+                        f"🔁 กำลังสลับไปยังกะ {next_idx + 1}/{len(shifts)}",
+                        f"พักก่อนเปิดกะใหม่ {gap_s:.0f} วินาที...",
+                        ACCENT_BLUE_HOVER,
+                    )
+                    if self.stop_event.wait(gap_s):
+                        break
                 shift_idx = next_idx
                 continue
+
+    def _use_stealth_interleaved(self, cfg: AppConfig) -> bool:
+        """True when Stealth / staggered one-by-one interleaved rotation & log-off should be used."""
+        return bool(
+            cfg.safe_anti_ban_mode
+            and (cfg.staggered_interleaved_rotation or cfg.anti_ban_preset == "stealth")
+        )
+
+    def _close_single_account_gracefully(
+        self, username: str, status_label: str, protected_pids: Set[int]
+    ) -> bool:
+        """Close ONLY one specific account's Roblox window(s), never touching Human Verification PIDs."""
+        st = self.tracked_states.get(username)
+        closed_any = False
+        if st and st.pid and self.monitor.is_pid_alive(st.pid):
+            if st.pid in protected_pids or st.awaiting_verification or (
+                st.log_path and self.monitor.is_log_awaiting_security(st.log_path)
+            ):
+                self.log(
+                    f"🛡 [{username}] คงหน้าต่างยืนยัน Security (PID {st.pid}) เปิดค้างไว้ระหว่างสลับกะ/พักเบรก",
+                    "warn",
+                )
+                return False
+            self.monitor.close_pid(st.pid)
+            closed_any = True
+
+        known_uid = (st.userid if st else None) or self.config.username_userids.get(username)
+        if known_uid:
+            for proc in self.monitor.find_pids_by_userid(known_uid):
+                if proc.pid in protected_pids or self.monitor.is_log_awaiting_security(proc.log_path):
+                    continue
+                if self.monitor.close_pid(proc.pid):
+                    closed_any = True
+
+        if st and not self._is_account_banned_for_session(username):
+            st.pid = None
+            st.log_path = None
+            st.awaiting_verification = False
+            st.verification_notified = False
+            st.status = "idle"
+            st.status_detail = status_label
+            self._update_account_badge(username, "idle", status_label)
+        return closed_any
+
+    def _stealth_gradual_human_break(
+        self, cfg: AppConfig, cur_batch: List[str], rest_sec: float
+    ) -> bool:
+        """
+        Stealth mode Human Break: gradually log off accounts one-by-one in random order
+        with randomized human-like gaps instead of closing everything simultaneously.
+        """
+        targets = [u for u in cur_batch if not self._is_account_banned_for_session(u)]
+        random.shuffle(targets)
+        total_t = len(targets)
+        break_start = time.monotonic()
+
+        self.log(
+            f"🥷 ครบเวลาฟาร์มแล้ว (โหมดเข้มงวดสุด) — ทยอย Log Off ทีละตัวแบบสุ่ม ({total_t} ไอดี) เพื่อพักเบรก ~{int(rest_sec // 60)} นาที",
+            "warn",
+        )
+        self.telegram.notify(
+            "😴",
+            "เริ่มทยอยพักเบรกทีละตัว (Stealth Human Break)",
+            f"ทยอยออกจากเกมทีละตัว ({total_t} ไอดี) แล้วพัก ~{int(rest_sec // 60)} นาที",
+        )
+
+        # Keep total wind-down smooth and proportional (e.g. 10–28s/account, capped at ~25% of rest_sec)
+        max_gap = min(28.0, max(10.0, (rest_sec * 0.25) / max(1, total_t)))
+        min_gap = max(6.0, max_gap * 0.45)
+
+        for idx, uname in enumerate(targets, start=1):
+            if self.stop_event.is_set():
+                return False
+            protected_hb = self._get_security_protected_pids()
+            closed = self._close_single_account_gracefully(uname, "😴 พักเบรก", protected_hb)
+            if closed:
+                self.log(f"😴 [พักเบรกทีละตัว {idx}/{total_t}] ปิดเกม {uname} แล้ว", "info")
+            if idx < total_t:
+                gap_s = random.uniform(min_gap, max_gap)
+                end_g = time.monotonic() + gap_s
+                while not self.stop_event.is_set():
+                    rem_g = end_g - time.monotonic()
+                    if rem_g <= 0:
+                        break
+                    self._set_run_banner(
+                        f"🥷 ทยอยพักเบรกทีละตัว ({idx}/{total_t})",
+                        f"ปิด {uname} แล้ว — ทยอยปิดตัวถัดไปในอีก {rem_g:.0f} วิ (กด Esc เพื่อหยุด)",
+                        ACCENT_AMBER,
+                    )
+                    self.stop_event.wait(min(0.5, rem_g))
+
+        if self.stop_event.is_set():
+            return False
+
+        # Clean up any leftover non-protected stray/tray Roblox processes quietly
+        protected_hb = self._get_security_protected_pids()
+        self.monitor.close_all_games(
+            include_tray=True,
+            exclude_pids=protected_hb,
+            stagger_range=(2.0, 4.5),
+            stop_event=self.stop_event,
+        )
+        if not protected_hb:
+            self._close_all_security_popups()
+
+        elapsed_wd = time.monotonic() - break_start
+        rem_rest = max(min(rest_sec, 60.0), rest_sec - elapsed_wd)
+        rest_end = time.monotonic() + rem_rest
+        while not self.stop_event.is_set():
+            rem = rest_end - time.monotonic()
+            if rem <= 0:
+                break
+            mins, secs = divmod(int(rem + 0.999), 60)
+            self._set_run_banner(
+                "😴 กำลังพักเบรกเสมือนคนเล่นจริง (Stealth Break)",
+                f"ทยอยกลับมาฟาร์มทีละตัวในอีก {mins:02d}:{secs:02d} (กด Esc เพื่อหยุด)",
+                ACCENT_AMBER,
+            )
+            self.stop_event.wait(min(1.0, rem))
+        return not self.stop_event.is_set()
+
+    def _stealth_interleaved_shift_rotation(
+        self,
+        cfg: AppConfig,
+        cur_batch: List[str],
+        next_batch: List[str],
+        next_shift_num: int,
+        total_shifts: int,
+    ) -> bool:
+        """
+        Stealth mode Shift Rotation: interleave closing 1 old-shift account and launching 1
+        new-shift account one-by-one with randomized human pauses (never bulk-closing or
+        bulk-launching all accounts at once, and never exceeding shift_max_concurrent).
+        """
+        cur_set = {u.lower() for u in cur_batch}
+        next_set = {u.lower() for u in next_batch}
+
+        to_close = [
+            u for u in cur_batch
+            if u.lower() not in next_set and not self._is_account_banned_for_session(u)
+        ]
+        to_open_raw = [
+            u for u in next_batch
+            if u.lower() not in cur_set and not self._is_account_banned_for_session(u)
+        ]
+        random.shuffle(to_close)
+        to_open = self._order_usernames_main_first(to_open_raw, cfg)
+
+        total_close = len(to_close)
+        total_open = len(to_open)
+        done_close = 0
+        done_open = 0
+        jpct = max(0.05, min(0.40, float(cfg.anti_ban_jitter_pct) / 100.0))
+        open_gap_base = max(25.0, float(cfg.delay_between_accounts))
+        eff_main = self._get_effective_main_account(next_batch, cfg)
+
+        self.log(
+            f"🥷 ครบเวลากะ (โหมดเข้มงวดสุด) — สลับกะไปยังกะ {next_shift_num}/{total_shifts} แบบปิด–เปิดสลับทีละตัว (ปิด {total_close} | เปิด {total_open})",
+            "info",
+        )
+        self.telegram.notify(
+            "🥷",
+            f"สลับกะแบบเข้มงวดทีละตัว → กะ {next_shift_num}/{total_shifts}",
+            f"สลับปิดกะเก่า {total_close} ตัว และเปิดกะใหม่ {total_open} ตัวทีละไอดีแบบสุ่มเวลา",
+        )
+
+        while (to_close or to_open) and not self.stop_event.is_set():
+            # Step 1: Close 1 old-shift account first (keeps concurrent count <= shift_max_concurrent)
+            if to_close:
+                u_old = to_close.pop(0)
+                done_close += 1
+                protected_sh = self._get_security_protected_pids()
+                self._close_single_account_gracefully(u_old, "🔁 รอกะถัดไป", protected_sh)
+                self.log(
+                    f"🥷 [สลับกะทีละตัว] ปิดกะเก่า {done_close}/{total_close}: {u_old} (เหลือปิด {len(to_close)} | เหลือเปิด {len(to_open)})",
+                    "info",
+                )
+                if to_open or to_close:
+                    pause_s = random.uniform(8.0, 20.0)
+                    if not self._sleep_interruptible(
+                        pause_s,
+                        title=f"🥷 สลับกะทีละตัว → กะ {next_shift_num}/{total_shifts}",
+                        countdown_prefix=f"ปิด {u_old} แล้ว — พักก่อนทำรายการถัดไป",
+                    ):
+                        return False
+
+            if self.stop_event.is_set():
+                break
+
+            # Step 2: Open 1 new-shift account
+            if to_open:
+                u_new = to_open.pop(0)
+                done_open += 1
+                if not self._wait_for_any_active_security():
+                    return False
+                self.log(
+                    f"🥷 [สลับกะทีละตัว] เปิดกะใหม่ {done_open}/{total_open}: {u_new} (เหลือปิด {len(to_close)} | เหลือเปิด {len(to_open)})",
+                    "info",
+                )
+                single_cfg = AppConfig(
+                    **{
+                        **cfg.__dict__,
+                        "selected_usernames": [u_new],
+                        "close_old_scope": "per_account",
+                        "main_account_username": (
+                            eff_main if cfg.action == "MainJoinOthersFollow" else cfg.main_account_username
+                        ),
+                    }
+                )
+                if not self._execute_one_round(single_cfg):
+                    return False
+
+                if to_close or to_open:
+                    next_wait = self._jittered_seconds(open_gap_base, jpct, True)
+                    if not self._sleep_interruptible(
+                        next_wait,
+                        title=f"🥷 สลับกะทีละตัว → กะ {next_shift_num}/{total_shifts}",
+                        countdown_prefix=f"เปิด {u_new} แล้ว — หน่วงก่อนสลับตัวถัดไป",
+                    ):
+                        return False
+
+        return not self.stop_event.is_set()
 
     def _run_watchdog_session(
         self,
@@ -8761,6 +9565,7 @@ class RobloxRejoinerApp:
         shift_deadline: Optional[float] = None,
         break_deadline: Optional[float] = None,
         shift_label: str = "",
+        skip_initial_launch: bool = False,
     ) -> str:
         usernames = [
             u
@@ -8780,7 +9585,7 @@ class RobloxRejoinerApp:
         )
 
         # Phase 1: Initial launch or smart UserID-based attach to existing Roblox windows
-        if cfg.watchdog_launch_initial and not (
+        if not skip_initial_launch and cfg.watchdog_launch_initial and not (
             cfg.close_old_before_rejoin and cfg.close_old_scope == "all_before_round"
         ):
             # First attach any accounts that are ALREADY online with matching UserID so we never open duplicates
@@ -8859,7 +9664,7 @@ class RobloxRejoinerApp:
                 if not self._execute_one_round(sub_cfg):
                     self._set_run_banner("สถานะ: หยุดเฝ้าระวังแล้ว", "ยกเลิกก่อนเริ่มเฝ้าระวัง", ACCENT_AMBER)
                     return "stopped"
-        elif cfg.watchdog_launch_initial:
+        elif not skip_initial_launch and cfg.watchdog_launch_initial:
             eff_main = self._get_effective_main_account(usernames, cfg)
             shift_cfg = AppConfig(
                 **{
@@ -9187,6 +9992,10 @@ class RobloxRejoinerApp:
                             if poll == "verify":
                                 if not self._wait_for_human_verification(username, st, max_wait_seconds=rj_wait):
                                     break
+                                if st.awaiting_verification and st.pid and self.monitor.is_pid_alive(st.pid):
+                                    # User clicked 'ทำต่อเลย' — leave Human Verification open without closing or relogging
+                                    rejoin_succeeded = False
+                                    break
                                 if st.needs_security_rejoin:
                                     self._sync_all_states_by_userid()
                                     if st.pid and self.monitor.is_pid_alive(st.pid) and (
@@ -9197,7 +10006,7 @@ class RobloxRejoinerApp:
                                         rejoin_succeeded = True
                                         break
                                     self._close_old_for_account(username, cfg, force_pid=True)
-                                    self._sleep_interruptible(3.0)
+                                    self._sleep_interruptible(random.uniform(3.0, 5.5))
                                     before_rj_pids = self.monitor.get_all_roblox_pids()
                                     self._launch_and_track_account(username, cfg, capture_timeout=14.0, close_own_old=False)
                                 rj_deadline = time.monotonic() + 25.0
@@ -9208,6 +10017,18 @@ class RobloxRejoinerApp:
                                 rejoin_succeeded = True
                                 break
                             if poll in ("failed", "dead"):
+                                if (
+                                    poll == "failed"
+                                    and st.pid
+                                    and self.monitor.is_pid_alive(st.pid)
+                                    and (st.awaiting_verification or self.monitor.is_log_awaiting_security(st.log_path))
+                                ):
+                                    st.awaiting_verification = True
+                                    st.status = "verify"
+                                    st.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
+                                    self._update_account_badge(username, "verify", st.status_detail)
+                                    rejoin_succeeded = False
+                                    break
                                 if poll == "dead" and (
                                     self.monitor.did_log_handoff_to_installer(st.log_path)
                                     or self.monitor.is_roblox_installer_running()
@@ -9231,12 +10052,25 @@ class RobloxRejoinerApp:
                                 else:
                                     if st.pid and self.monitor.is_pid_alive(st.pid):
                                         self.monitor.close_pid(st.pid)
-                                        self._sleep_interruptible(2.0)
+                                        self._sleep_interruptible(random.uniform(2.5, 5.0))
                                     st.pid = None
                                 break
                         self.stop_event.wait(0.4)
                     else:
-                        if st.status != "online":
+                        if (
+                            st.pid
+                            and self.monitor.is_pid_alive(st.pid)
+                            and (st.awaiting_verification or self.monitor.is_log_awaiting_security(st.log_path))
+                        ):
+                            st.awaiting_verification = True
+                            st.status = "verify"
+                            st.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
+                            self._update_account_badge(username, "verify", st.status_detail)
+                            self.log(
+                                f"🛡 [{username}] หน้าต่างยืนยัน Security (PID {st.pid}) ยังเปิดอยู่ — เปิดทิ้งไว้ให้ (ไม่ปิดและไม่ล็อกอินซ้ำ)",
+                                "warn",
+                            )
+                        elif st.status != "online":
                             if st.pid and self.monitor.is_pid_alive(st.pid):
                                 self.monitor.close_pid(st.pid)
                             else:
@@ -9247,7 +10081,7 @@ class RobloxRejoinerApp:
                             st.status_detail = f"ค้างเกิน {int(rj_wait)} วิ — เปิดใหม่รอบถัดไป"
                             self._update_account_badge(username, "disconnected", st.status_detail)
                             self.log(f"⏰ [{username}] Auto-Rejoin ค้าง/รอดึง PID เกิน {int(rj_wait)} วินาที — ปิดตัวค้างให้แล้ว (รอเปิดใหม่รอบถัดไป)", "warn")
-                            self._sleep_interruptible(2.0)
+                            self._sleep_interruptible(random.uniform(2.5, 5.0))
 
                     if self.stop_event.is_set():
                         break
@@ -9413,12 +10247,17 @@ class RobloxRejoinerApp:
             self._set_controls_running(False)
 
     def _get_security_protected_pids(self) -> Set[int]:
-        """Return PIDs currently awaiting Human Verification so they are never hidden/minimized."""
-        pids: Set[int] = set(self._security_popups.keys())
+        """Return PIDs currently awaiting Human Verification so they are never hidden, minimized, or auto-closed."""
+        pids: Set[int] = set(self._security_popups.keys()) | set(self._dismissed_security_pids)
         try:
             for st in list(self.tracked_states.values()):
                 if st.pid and (st.awaiting_verification or st.status == "verify"):
                     pids.add(int(st.pid))
+        except Exception:
+            pass
+        try:
+            for sec_pid, _lp in self.monitor.scan_active_security_prompts():
+                pids.add(int(sec_pid))
         except Exception:
             pass
         return pids

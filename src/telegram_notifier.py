@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 
 class TelegramNotifier:
@@ -74,6 +74,76 @@ class TelegramNotifier:
             return False, f"HTTP {exc.code}: {desc}"
         except Exception as exc:
             return False, str(exc)
+
+    @staticmethod
+    def discover_chat_ids(bot_token: str, timeout: float = 10.0) -> Tuple[bool, List[Tuple[str, str]], str]:
+        """
+        Query Telegram getUpdates to auto-discover recent Private Chat, Group, or Channel IDs
+        that interacted with this bot (zero external dependencies).
+        Returns (ok, [(chat_id_str, display_label), ...], message).
+        """
+        tok = (bot_token or "").strip()
+        if not tok:
+            return False, [], "กรุณากรอก Bot Token จาก @BotFather ก่อนครับ"
+        url = f"https://api.telegram.org/bot{tok}/getUpdates?limit=30"
+        req = urllib.request.Request(url, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if not body.get("ok"):
+                    return False, [], str(body.get("description") or "Telegram API returned ok=false")
+                results = body.get("result") or []
+                seen = set()
+                chats: List[Tuple[str, str]] = []
+
+                def _add_chat(chat_obj: object) -> None:
+                    if not isinstance(chat_obj, dict):
+                        return
+                    cid = chat_obj.get("id")
+                    if cid is None:
+                        return
+                    cid_str = str(cid)
+                    if cid_str in seen:
+                        return
+                    seen.add(cid_str)
+                    ctype = str(chat_obj.get("type") or "")
+                    title = str(chat_obj.get("title") or "").strip()
+                    uname = str(chat_obj.get("username") or "").strip()
+                    fname = str(chat_obj.get("first_name") or "").strip()
+                    label_name = title or (f"@{uname}" if uname else fname) or "Chat"
+                    type_th = {
+                        "private": "แชทส่วนตัว",
+                        "group": "กลุ่ม",
+                        "supergroup": "กลุ่มใหญ่",
+                        "channel": "Channel",
+                    }.get(ctype, ctype or "Chat")
+                    chats.append((cid_str, f"{type_th}: {label_name} ({cid_str})"))
+
+                for upd in reversed(results):
+                    if not isinstance(upd, dict):
+                        continue
+                    for key in ("message", "edited_message", "channel_post", "edited_channel_post", "my_chat_member"):
+                        sub = upd.get(key)
+                        if isinstance(sub, dict):
+                            _add_chat(sub.get("chat"))
+
+                if not chats:
+                    return (
+                        False,
+                        [],
+                        "ยังไม่พบข้อความถึงบอท — กรุณากด Start บอทใน Telegram (หรือโพสต์ 1 ข้อความใน Channel ที่เพิ่มบอทเป็น Admin แล้ว) จากนั้นกดปุ่มดึงอีกครั้ง",
+                    )
+                return True, chats, f"พบ {len(chats)} ห้องแชท/Channel"
+        except urllib.error.HTTPError as exc:
+            try:
+                err_body = exc.read().decode("utf-8", errors="ignore")
+                parsed = json.loads(err_body)
+                desc = parsed.get("description", err_body)
+            except Exception:
+                desc = str(exc)
+            return False, [], f"HTTP {exc.code}: {desc}"
+        except Exception as exc:
+            return False, [], str(exc)
 
     def send_sync(self, text: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None) -> Tuple[bool, str]:
         """Synchronously send a test message and return (ok, detail)."""

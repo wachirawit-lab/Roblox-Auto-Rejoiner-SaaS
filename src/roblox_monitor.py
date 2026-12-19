@@ -330,6 +330,12 @@ BANNED_ACCOUNT_PATTERNS = [
     re.compile(r"(?:403|unauthorized).*(?:banned|terminated|moderated)", re.IGNORECASE),
 ]
 
+# Pattern for SignalR / WebSocket 401 Unauthorized loops (logged-out zombie Roblox windows)
+AUTH_401_LOOP_PATTERN = re.compile(
+    r"(?:SignalRCoreError|WebSocketTraceError).*401\s+Unauthorized",
+    re.IGNORECASE,
+)
+
 # Log patterns indicating immediate disconnect/error dialog (not a normal in-game teleport)
 FATAL_DISCONNECT_PATTERNS = [
     re.compile(r"ErrorPrompt", re.IGNORECASE),
@@ -1408,14 +1414,35 @@ class RobloxMonitor:
             if p.userid == str(userid)
         ]
 
-    def close_pids_by_userid(self, userid: str, exclude_pid: Optional[int] = None) -> List[int]:
-        """Close every live Roblox window logged into `userid` (except exclude_pid if given)."""
+    def close_pids_by_userid(
+        self,
+        userid: str,
+        exclude_pid: Optional[int] = None,
+        stagger_range: Tuple[float, float] = (1.0, 2.5),
+        stop_event: Optional[threading.Event] = None,
+    ) -> List[int]:
+        """Close every live Roblox window logged into `userid` (except exclude_pid) with randomized stagger."""
+        targets = [
+            proc
+            for proc in self.find_pids_by_userid(userid)
+            if exclude_pid is None or proc.pid != exclude_pid
+        ]
+        if len(targets) > 1:
+            random.shuffle(targets)
         closed_pids: List[int] = []
-        for proc in self.find_pids_by_userid(userid):
-            if exclude_pid is not None and proc.pid == exclude_pid:
-                continue
+        lo, hi = stagger_range
+        for idx, proc in enumerate(targets):
+            if stop_event is not None and stop_event.is_set():
+                break
             if self.close_pid(proc.pid):
                 closed_pids.append(proc.pid)
+                if idx < len(targets) - 1 and hi > 0:
+                    delay = random.uniform(max(0.0, lo), max(lo, hi))
+                    if stop_event is not None:
+                        if stop_event.wait(delay):
+                            break
+                    else:
+                        time.sleep(delay)
         return closed_pids
 
     def resolve_log_for_pid(self, pid: int) -> Optional[Path]:
@@ -1464,17 +1491,38 @@ class RobloxMonitor:
         self._crash_handler_cache.pop(pid, None)
 
     def close_all_games(
-        self, exclude_pids: Optional[Set[int]] = None, include_tray: bool = False
+        self,
+        exclude_pids: Optional[Set[int]] = None,
+        include_tray: bool = False,
+        stagger_range: Tuple[float, float] = (1.5, 4.5),
+        stop_event: Optional[threading.Event] = None,
     ) -> int:
-        """Close all open Roblox game windows (optionally including --launch-to-tray)."""
+        """
+        Close open Roblox game windows (optionally including --launch-to-tray) one by one
+        in randomized order with a random delay between closes so Roblox does not flag bulk kills.
+        """
         exclude = exclude_pids or set()
-        games = self.list_game_processes(refresh_metadata=True, include_tray=include_tray)
+        games = [
+            proc
+            for proc in self.list_game_processes(refresh_metadata=True, include_tray=include_tray)
+            if proc.pid not in exclude
+        ]
+        if len(games) > 1:
+            random.shuffle(games)
         closed = 0
-        for proc in games:
-            if proc.pid in exclude:
-                continue
+        lo, hi = stagger_range
+        for idx, proc in enumerate(games):
+            if stop_event is not None and stop_event.is_set():
+                break
             if self.close_pid(proc.pid, graceful_timeout=1.2):
                 closed += 1
+                if idx < len(games) - 1 and hi > 0:
+                    delay = random.uniform(max(0.0, lo), max(lo, hi))
+                    if stop_event is not None:
+                        if stop_event.wait(delay):
+                            break
+                    else:
+                        time.sleep(delay)
         return closed
 
     def wait_for_new_game_pid(
@@ -1653,7 +1701,11 @@ class RobloxMonitor:
 
     @staticmethod
     def is_log_awaiting_security(log_path: Optional[Path]) -> bool:
-        """Check whether a Roblox log currently has an unresolved Security challenge."""
+        """
+        Check whether a Roblox log currently has an unresolved Security / Human Verification prompt.
+        Only clears once the challenge completes or enters a game — NEVER clears on leaveUGCGameInternal
+        or challengeInvalidated so stuck Human Verification windows stay open and are never force-closed.
+        """
         text = RobloxMonitor._read_filtered_log_tail(log_path)
         if not text:
             return False
@@ -1664,12 +1716,7 @@ class RobloxMonitor:
         )
         if last_challenge < 0:
             return False
-        done_patterns = (
-            CONNECTED_PATTERNS
-            + CHALLENGE_COMPLETED_PATTERNS
-            + CHALLENGE_FAILED_PATTERNS
-            + FATAL_DISCONNECT_PATTERNS
-        )
+        done_patterns = CONNECTED_PATTERNS + CHALLENGE_COMPLETED_PATTERNS
         last_done = max(
             (m.start() for pat in done_patterns for m in pat.finditer(text)),
             default=-1,
@@ -1792,8 +1839,10 @@ class RobloxMonitor:
                 saw_connected = False
                 saw_failed = False
             elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
-                saw_failed = True
-                failed_reason_line = line
+                # Never treat leaveUGCGameInternal / challengeInvalidated as fatal while Human Verification is open!
+                if not state.awaiting_verification:
+                    saw_failed = True
+                    failed_reason_line = line
 
         if saw_banned:
             state.awaiting_verification = False
@@ -1806,7 +1855,15 @@ class RobloxMonitor:
         if saw_connected:
             return "online"
 
-        if saw_failed:
+        if saw_failed and not state.awaiting_verification:
+            # Double-check log tail: if Human Verification is still unresolved, keep it open!
+            if state.log_path and self.is_log_awaiting_security(state.log_path):
+                state.awaiting_verification = True
+                if state.verify_started_at is None:
+                    state.verify_started_at = time.monotonic()
+                state.status = "verify"
+                state.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
+                return "verify"
             state.awaiting_verification = False
             state.verification_notified = False
             state.status = "disconnected"
@@ -1814,7 +1871,7 @@ class RobloxMonitor:
             if "276" in low_ln or "273" in low_ln or "another device" in low_ln or "same account" in low_ln:
                 state.status_detail = "ติด Error 276/273 (เปิดซ้ำ/หลุด)"
             else:
-                state.status_detail = "Security หมดเวลา/ติด Error 529"
+                state.status_detail = "เข้าเกมไม่สำเร็จ/ติด Error"
             return "failed"
 
         # Cross-check against full log tail so nothing is ever missed even if log_offset moved
@@ -1835,25 +1892,24 @@ class RobloxMonitor:
                 state.status = "online"
                 state.status_detail = f"ออนไลน์ (PID {state.pid})"
                 return "online"
-            failed, _why = self.is_log_challenge_failed(state.log_path)
-            if failed:
-                state.awaiting_verification = False
-                state.verification_notified = False
-                state.status = "disconnected"
-                state.status_detail = "Security หมดเวลา/ติด Error 529"
-                return "failed"
             if self.is_log_awaiting_security(state.log_path):
                 state.awaiting_verification = True
                 if state.verify_started_at is None:
                     state.verify_started_at = time.monotonic()
                 state.status = "verify"
-                state.status_detail = "รอกดยืนยัน Security"
+                state.status_detail = "รอกดยืนยัน Security (เปิดค้างไว้)"
                 return "verify"
             elif state.awaiting_verification:
                 # Security challenge is no longer active (e.g. challengeCompleted) -> wait briefly for game connect
                 state.awaiting_verification = False
                 if state.challenge_completed_at is None:
                     state.challenge_completed_at = time.monotonic()
+            else:
+                failed, _why = self.is_log_challenge_failed(state.log_path)
+                if failed:
+                    state.status = "disconnected"
+                    state.status_detail = "เข้าเกมไม่สำเร็จ/ติด Error"
+                    return "failed"
 
         # Fallback when Roblox pruned/omitted the log file on disk or already opened UDP
         if self.has_active_game_udp(state.pid) and (
@@ -1866,11 +1922,14 @@ class RobloxMonitor:
             state.status_detail = f"ออนไลน์ (PID {state.pid})"
             return "online"
 
-        # If challenge completed/cleared, but still no game connection after 18s -> Error 529 dialog is likely stuck on screen!
+        # If challenge completed/cleared, but still no game connection after 18s -> keep window open for user inspection
+        # rather than force-closing & causing duplicate logins.
         if state.challenge_completed_at is not None and (time.monotonic() - state.challenge_completed_at) >= 18.0:
-            state.status = "disconnected"
-            state.status_detail = "เข้าเกมไม่สำเร็จหลัง Security (Error 529)"
-            return "failed"
+            state.awaiting_verification = True
+            state.challenge_completed_at = None
+            state.status = "verify"
+            state.status_detail = "รอตรวจสอบหน้าต่าง Security (เปิดค้างไว้)"
+            return "verify"
 
         if state.awaiting_verification:
             return "verify"
@@ -2255,18 +2314,15 @@ class RobloxMonitor:
                 fatal_reason = ""
                 continue
 
-            # While waiting for human to complete Security verification, check for Error 529 / challengeInvalidated
+            # While waiting for human to complete Security verification, keep the window open!
+            # NEVER close or re-login on leaveUGCGameInternal / challengeInvalidated (prevents duplicate logins).
             if state.awaiting_verification:
-                if any(p.search(line) for p in CHALLENGE_COMPLETED_PATTERNS):
+                if any(p.search(line) for p in BANNED_ACCOUNT_PATTERNS):
+                    banned_reason = f"ตรวจพบบัญชีโดนแบนใน Log ({line.strip()[-100:]})"
+                elif any(p.search(line) for p in CHALLENGE_COMPLETED_PATTERNS):
                     state.awaiting_verification = False
                     if state.challenge_completed_at is None:
                         state.challenge_completed_at = now
-                elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS + FATAL_DISCONNECT_PATTERNS):
-                    state.awaiting_verification = False
-                    state.verification_notified = False
-                    state.status = "disconnected"
-                    state.status_detail = "ติด Error 529 / Security หมดเวลา"
-                    return True, "กด Security ช้าหรือติด Error (เช่น 529) — จะปิดและเปิดใหม่"
                 continue
 
             # Ban / termination trace takes highest priority
@@ -2301,37 +2357,44 @@ class RobloxMonitor:
             state.status_detail = "⛔ โดนแบน (ข้ามอัตโนมัติ)"
             return True, banned_reason
 
+        # Protect any live Human Verification window BEFORE checking fatal_reason or timeouts!
+        # NEVER close or auto-relogin a Human Verification window even if it stays stuck for a long time.
+        if not state.awaiting_verification and state.log_path and self.is_log_awaiting_security(state.log_path):
+            state.awaiting_verification = True
+            if state.verify_started_at is None:
+                state.verify_started_at = now
+
+        if state.awaiting_verification:
+            if (state.log_path and self.is_log_connected(state.log_path)) or self.has_active_game_udp(state.pid):
+                state.awaiting_verification = False
+                state.verification_notified = False
+                state.verify_started_at = None
+                state.challenge_completed_at = None
+                state.status = "online"
+                state.status_detail = f"ออนไลน์ (PID {state.pid})"
+                return False, ""
+            if state.log_path and not self.is_log_awaiting_security(state.log_path):
+                # User completed verification; give Roblox a moment to connect
+                state.awaiting_verification = False
+                state.verification_notified = False
+                if state.challenge_completed_at is None:
+                    state.challenge_completed_at = now
+            else:
+                if state.verify_started_at is None:
+                    state.verify_started_at = now
+                mins_w = int(max(0.0, now - state.verify_started_at) // 60)
+                state.status = "verify"
+                state.status_detail = (
+                    f"รอกดยืนยัน Security ({mins_w} นาที • เปิดค้างไว้)"
+                    if mins_w >= 1
+                    else "รอกดยืนยัน Security (เปิดค้างไว้)"
+                )
+                return False, ""
+
         if fatal_reason:
             state.status = "disconnected"
             state.status_detail = "หลุด/โดนเตะ"
             return True, fatal_reason
-
-        # If Roblox is showing Security / human verification, check failed/timeout (>60s) so it never gets stuck
-        if state.awaiting_verification:
-            if state.log_path:
-                failed, _why = self.is_log_challenge_failed(state.log_path)
-                if failed:
-                    state.awaiting_verification = False
-                    state.verification_notified = False
-                    state.status = "disconnected"
-                    state.status_detail = "ติด Error 529 / Security หมดเวลา"
-                    return True, "กด Security ช้าหรือติด Error (เช่น 529) — จะปิดและเปิดใหม่"
-                if not self.is_log_awaiting_security(state.log_path):
-                    state.awaiting_verification = False
-                    state.verification_notified = False
-                    if state.challenge_completed_at is None:
-                        state.challenge_completed_at = now
-            if state.awaiting_verification:
-                if state.verify_started_at is not None and (now - state.verify_started_at) >= wait_limit:
-                    state.awaiting_verification = False
-                    state.verification_notified = False
-                    state.verify_started_at = None
-                    state.status = "disconnected"
-                    state.status_detail = f"รอ Security เกิน {int(wait_limit)} วิ"
-                    return True, f"รอยืนยัน Security เกิน {int(wait_limit)} วินาที — ปิดและเปิดใหม่เพื่อกัน Error 529"
-                state.status = "verify"
-                state.status_detail = "รอกดยืนยัน Security"
-                return False, ""
 
         # Post-Security connect failure (silent Error 529 after challengeCompleted)
         if state.challenge_completed_at is not None:
@@ -2339,15 +2402,19 @@ class RobloxMonitor:
                 state.challenge_completed_at = None
                 state.verify_started_at = None
             elif (now - state.challenge_completed_at) >= 18.0:
+                # Keep window open in verify state rather than force-closing & causing duplicate logins
+                state.awaiting_verification = True
                 state.challenge_completed_at = None
-                state.status = "disconnected"
-                state.status_detail = "ติด Error 529 หลัง Security"
-                return True, "ยืนยัน Security แล้วแต่เข้าเกมไม่ได้ (Error 529) — จะปิดและเปิดใหม่"
+                state.status = "verify"
+                state.status_detail = "รอตรวจสอบหน้าต่าง Security (เปิดค้างไว้)"
+                return False, ""
 
         # Stuck loading > pid_wait_timeout without Connection accepted and without UDP (never got into game)
         if (
             now - state.launched_at >= wait_limit
             and state.status == "joining"
+            and not state.awaiting_verification
+            and not (state.log_path and self.is_log_awaiting_security(state.log_path))
             and not self.is_log_connected(state.log_path)
             and not self.has_active_game_udp(state.pid)
         ):
@@ -3403,3 +3470,142 @@ class RobloxMonitor:
         finally:
             if restore_cursor and has_orig:
                 user32.SetCursorPos(orig_pt.x, orig_pt.y)
+
+    @staticmethod
+    def is_log_auth_401_zombie(log_path: Optional[Path], min_hits: int = 4) -> bool:
+        """
+        Return True ONLY when a Roblox log shows repeated 401 Unauthorized SignalR/WebSocket
+        loops with NO userid, NO active game connection, and NO Human Verification prompt.
+        Catches logged-out zombie windows that otherwise sit in RAM spamming 401 every 30s.
+        """
+        if not log_path or not log_path.is_file():
+            return False
+        if RobloxMonitor.is_log_awaiting_security(log_path):
+            return False
+        if RobloxMonitor.is_log_connected(log_path):
+            return False
+        if RobloxMonitor.extract_userid_from_log(log_path):
+            return False
+        text = RobloxMonitor._read_filtered_log_tail(log_path)
+        if not text:
+            return False
+        hits = 0
+        for _m in AUTH_401_LOOP_PATTERN.finditer(text):
+            hits += 1
+            if hits >= min_hits:
+                return True
+        return False
+
+    def cleanup_auth_401_zombies(
+        self,
+        exclude_pids: Optional[Set[int]] = None,
+        min_age_seconds: float = 90.0,
+        stop_event: Optional[object] = None,
+    ) -> List[int]:
+        """
+        Close idle logged-out Roblox processes stuck in a 401 Unauthorized SignalR loop
+        (never touches connected games, Human Verification windows, or excluded PIDs).
+        """
+        skip = set(exclude_pids or ())
+        now_ts = time.time()
+        procs = self.list_game_processes(refresh_metadata=True, include_tray=True)
+        zombies: List[int] = []
+        for proc in procs:
+            if proc.pid in skip:
+                continue
+            if self.has_active_game_udp(proc.pid):
+                continue
+            started = self._get_process_start_time(proc.pid)
+            if started is not None and (now_ts - started) < min_age_seconds:
+                continue
+            log_p = proc.log_path or self.resolve_log_for_pid(proc.pid)
+            if log_p and self.is_log_auth_401_zombie(log_p):
+                zombies.append(proc.pid)
+        if len(zombies) > 1:
+            random.shuffle(zombies)
+        closed: List[int] = []
+        for idx, pid in enumerate(zombies):
+            if stop_event is not None and getattr(stop_event, "is_set", lambda: False)():
+                break
+            if self.close_pid(pid, graceful_timeout=1.2):
+                closed.append(pid)
+                if idx < len(zombies) - 1:
+                    delay_s = random.uniform(1.0, 2.5)
+                    if stop_event is not None and hasattr(stop_event, "wait"):
+                        if stop_event.wait(delay_s):
+                            break
+                    else:
+                        time.sleep(delay_s)
+        return closed
+
+    def prune_old_roblox_logs(
+        self,
+        max_age_hours: float = 36.0,
+        max_total_mb: float = 250.0,
+    ) -> Tuple[int, float]:
+        """
+        Delete stale closed Roblox log files in %LOCALAPPDATA%\\Roblox\\logs to prevent
+        multi-GB disk bloat during 24/7 Multi-Roblox runs. Never deletes logs owned by live PIDs.
+        Returns (deleted_count, freed_mb).
+        """
+        log_dir = self.logs_dir
+        if not log_dir or not log_dir.is_dir():
+            return 0, 0.0
+
+        active_paths: Set[str] = set()
+        try:
+            for proc in self.list_game_processes(refresh_metadata=True, include_tray=True):
+                lp = proc.log_path or self.resolve_log_for_pid(proc.pid)
+                if lp:
+                    active_paths.add(str(lp).lower())
+        except Exception:
+            pass
+
+        now_ts = time.time()
+        cutoff_ts = now_ts - max(1.0, float(max_age_hours)) * 3600.0
+        deleted = 0
+        freed_bytes = 0
+        survivors: List[Tuple[float, int, Path]] = []
+
+        try:
+            entries = list(log_dir.glob("*.log"))
+        except Exception:
+            return 0, 0.0
+
+        for path in entries:
+            if str(path).lower() in active_paths:
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            if st.st_mtime < cutoff_ts:
+                try:
+                    path.unlink(missing_ok=True)
+                    deleted += 1
+                    freed_bytes += st.st_size
+                except OSError:
+                    pass
+            else:
+                survivors.append((st.st_mtime, st.st_size, path))
+
+        # Enforce total size cap for inactive logs (oldest first)
+        budget_bytes = int(max(20.0, float(max_total_mb)) * 1024 * 1024)
+        total_bytes = sum(sz for _, sz, _ in survivors)
+        if total_bytes > budget_bytes:
+            survivors.sort(key=lambda item: item[0])
+            for mtime, sz, path in survivors:
+                if total_bytes <= budget_bytes:
+                    break
+                # Keep very recent logs (<10 min) untouched
+                if (now_ts - mtime) < 600.0:
+                    continue
+                try:
+                    path.unlink(missing_ok=True)
+                    deleted += 1
+                    freed_bytes += sz
+                    total_bytes -= sz
+                except OSError:
+                    pass
+
+        return deleted, round(freed_bytes / (1024.0 * 1024.0), 2)
