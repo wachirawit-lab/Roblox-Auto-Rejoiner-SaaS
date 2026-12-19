@@ -3522,17 +3522,19 @@ class RobloxMonitor:
         if cw < 120 or ch < 120:
             return False, "หน้าต่างเล็กเกินไป"
 
-        # Choose a button-free empty spot (avoids topbar, bottom hotbar, left/right sidebars,
-        # dead-center dialogs, and high-contrast UI buttons/badges).
+        # Choose a button-free empty spot strictly inside the safe playfield area
+        # (avoids left sidebar, top HUD/controls, bottom HUD/hero bar, and open popup/shop modals).
         try:
             from gem_ocr import find_safe_empty_click_point
-            rx, ry = find_safe_empty_click_point(hwnd)
+            picked_pt = find_safe_empty_click_point(hwnd)
+            if picked_pt is None:
+                return False, "พบหน้าต่าง Popup/ร้านค้าเปิดอยู่ — ข้ามการคลิกเพื่อกันโดนปุ่ม"
+            rx, ry = picked_pt
         except Exception:
             corridors = (
-                (0.28, 0.41, 0.24, 0.39),
-                (0.59, 0.71, 0.24, 0.39),
-                (0.28, 0.40, 0.58, 0.70),
-                (0.60, 0.71, 0.58, 0.70),
+                (0.18, 0.68, 0.25, 0.44),
+                (0.36, 0.66, 0.44, 0.54),
+                (0.28, 0.80, 0.70, 0.76),
             )
             x_lo, x_hi, y_lo, y_hi = random.choice(corridors)
             rx = random.uniform(x_lo, x_hi)

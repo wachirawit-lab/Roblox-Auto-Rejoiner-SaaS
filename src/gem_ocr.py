@@ -235,22 +235,24 @@ def find_popup_close_button(img: Image.Image) -> Optional[Tuple[int, int]]:
             for y in range(by0 + 2, by1 - 1):
                 for x in range(bx0 + 2, bx1 - 1):
                     inner_total += 1
-                    if dark[y][x]:
+                    r_in, g_in, b_in = px[x, y]
+                    # Accept either pure-black X stroke or downscale-blended dark-red X outline
+                    if dark[y][x] or (r_in <= 155 and g_in <= 75 and b_in <= 85):
                         inner_dark += 1
             if inner_total == 0:
                 continue
             dark_ratio = inner_dark / float(inner_total)
-            if not (0.06 <= dark_ratio <= 0.34):
+            if not (0.05 <= dark_ratio <= 0.42):
                 continue
 
             def _edge_dark(coords: List[Tuple[int, int]]) -> float:
                 return sum(1 for xx, yy in coords if dark[yy][xx]) / float(max(1, len(coords)))
 
-            e_top = max(_edge_dark([(x, max(0, by0 - d)) for x in range(bx0, bx1 + 1)]) for d in (1, 2, 3))
-            e_bot = max(_edge_dark([(x, min(sh - 1, by1 + d)) for x in range(bx0, bx1 + 1)]) for d in (1, 2, 3))
-            e_lft = max(_edge_dark([(max(0, bx0 - d), y) for y in range(by0, by1 + 1)]) for d in (1, 2, 3))
-            e_rgt = max(_edge_dark([(min(sw - 1, bx1 + d), y) for y in range(by0, by1 + 1)]) for d in (1, 2, 3))
-            border_edges = sum(1 for v in (e_top, e_bot, e_lft, e_rgt) if v >= 0.45)
+            e_top = max(_edge_dark([(x, max(0, by0 - d)) for x in range(bx0, bx1 + 1)]) for d in (1, 2, 3, 4))
+            e_bot = max(_edge_dark([(x, min(sh - 1, by1 + d)) for x in range(bx0, bx1 + 1)]) for d in (1, 2, 3, 4, 5))
+            e_lft = max(_edge_dark([(max(0, bx0 - d), y) for y in range(by0, by1 + 1)]) for d in (1, 2, 3, 4))
+            e_rgt = max(_edge_dark([(min(sw - 1, bx1 + d), y) for y in range(by0, by1 + 1)]) for d in (1, 2, 3, 4))
+            border_edges = sum(1 for v in (e_top, e_bot, e_lft, e_rgt) if v >= 0.40)
             if border_edges < 3:
                 continue
 
@@ -1226,8 +1228,7 @@ def send_window_input_norm(
             return False, "foreground_failed"
         time.sleep(0.08)
         user32.SetCursorPos(sx1, sy1)
-        user32.mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0)
-        time.sleep(0.04)
+        time.sleep(0.05)
 
         if act == "click":
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
@@ -1237,23 +1238,8 @@ def send_window_input_norm(
         elif act == "hold":
             hold_sec = max(0.25, min(12.0, float(duration_ms or 1500) / 1000.0))
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            # Subtle natural micro-drift (±1 px inside client bounds) instead of freezing on 1 pixel
-            end_hold = time.monotonic() + hold_sec
-            cur_x, cur_y = sx1, sy1
-            min_sx, max_sx = int(tl.x + 2), int(tl.x + cw - 3)
-            min_sy, max_sy = int(tl.y + 2), int(tl.y + ch - 3)
-            while True:
-                rem = end_hold - time.monotonic()
-                if rem <= 0:
-                    break
-                step = min(rem, random.uniform(0.45, 1.15))
-                time.sleep(step)
-                if end_hold - time.monotonic() > 0.15 and random.random() < 0.65:
-                    nx = max(min_sx, min(max_sx, sx1 + random.randint(-1, 1)))
-                    ny = max(min_sy, min(max_sy, sy1 + random.randint(-1, 1)))
-                    if nx != cur_x or ny != cur_y:
-                        cur_x, cur_y = nx, ny
-                        user32.SetCursorPos(cur_x, cur_y)
+            # Keep cursor completely still while holding; only the initial landing point (sx1, sy1) is randomized.
+            time.sleep(hold_sec)
             user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
             time.sleep(0.18)
         elif act == "drag":
@@ -1289,37 +1275,45 @@ def send_window_input_norm(
 
 
 _SAFE_EMPTY_CORRIDORS: Tuple[Tuple[float, float, float, float], ...] = (
-    # Avoid topbar/menu (0..22%), bottom hotbar (72..100%), left/right icon grids (0..27%, 72..100%),
-    # and dead-center character/dialog buttons (42..58% X, 40..58% Y).
-    (0.28, 0.41, 0.24, 0.39),  # Upper-mid-left open space
-    (0.59, 0.71, 0.24, 0.39),  # Upper-mid-right open space
-    (0.28, 0.40, 0.58, 0.70),  # Lower-mid-left open space
-    (0.60, 0.71, 0.58, 0.70),  # Lower-mid-right open space
+    # Strictly inside the open playfield background (avoids left sidebar 0..18%, top HUD/controls 0..25%,
+    # right HUD/toast banners 70..100% upper, and bottom HUD/hero portraits/summon 77..100%).
+    (0.18, 0.68, 0.25, 0.44),  # Upper-middle arena background
+    (0.36, 0.66, 0.44, 0.54),  # Center open backdrop above fighters
+    (0.28, 0.80, 0.70, 0.76),  # Lower-middle empty floor above bottom HUD
 )
 
 
-def pick_safe_empty_point_from_image(img: Image.Image) -> Tuple[float, float]:
-    """Pick a random normalized (rx, ry) on calm, button-free empty background space.
+def pick_safe_empty_point_from_image(img: Image.Image) -> Optional[Tuple[float, float]]:
+    """Pick a random normalized (rx, ry) strictly on calm, button-free playfield background.
 
-    Samples 16 random candidates across 4 UI-free corridors and evaluates local edge
-    energy + UI-badge saturation on a tiny 160x120 thumbnail (<2ms), then chooses
-    randomly among the top 3 flattest spots so repeated clicks never hit the same pixel.
+    Returns None if a popup/shop modal with a red [X] close button is open, so random clicks
+    never accidentally press Shop/Robux/dialog buttons.
+    Otherwise samples 20 random candidates inside the HUD-free playfield corridors and evaluates
+    local edge energy + UI-button saturation on a 160x120 thumbnail (<2ms), choosing randomly
+    among the top 3 calmest spots so repeated clicks never hit the same pixel.
     """
+    try:
+        if find_popup_close_button(img) is not None:
+            return None
+    except Exception:
+        pass
+
     tw, th = 160, 120
     thumb = img.convert("RGB").resize((tw, th), Image.Resampling.BILINEAR)
     px = thumb.load()
 
     scored: List[Tuple[float, float, float]] = []
-    for _ in range(16):
+    for _ in range(20):
         x_lo, x_hi, y_lo, y_hi = random.choice(_SAFE_EMPTY_CORRIDORS)
         rx = random.uniform(x_lo, x_hi)
         ry = random.uniform(y_lo, y_hi)
         cx = max(5, min(tw - 6, int(round(rx * tw))))
         cy = max(5, min(th - 6, int(round(ry * th))))
 
-        # Measure local gradient/edge energy + high-saturation UI button penalty in 9x9 patch
+        # Measure local gradient/edge energy + high-saturation UI button/healthbar penalty in 9x9 patch
         edge_sum = 0.0
         sat_hits = 0
+        bright_hits = 0
         cnt = 0
         for yy in range(cy - 4, cy + 5):
             for xx in range(cx - 4, cx + 5):
@@ -1332,14 +1326,18 @@ def pick_safe_empty_point_from_image(img: Image.Image) -> Tuple[float, float]:
                 )
                 mx = max(r, g, b)
                 mn = min(r, g, b)
-                # Bright vivid button/badge fill or crisp white UI text on dark button border
-                if (mx - mn) >= 115 and mx >= 155:
+                # Vivid button/badge/HP bar/skill-effect pixels
+                if (mx - mn) >= 110 and mx >= 150:
                     sat_hits += 1
+                # Bright white/gold UI text or popup panel border
+                if r >= 210 and g >= 210 and b >= 200:
+                    bright_hits += 1
                 cnt += 1
         avg_edge = edge_sum / float(max(1, cnt))
         sat_ratio = sat_hits / float(max(1, cnt))
-        # Lower score = flatter, calmer empty background (not a UI button/icon/text)
-        score = avg_edge + (sat_ratio * 180.0)
+        bright_ratio = bright_hits / float(max(1, cnt))
+        # Lower score = flatter, calmer empty background (not a UI button/icon/character/text)
+        score = avg_edge + (sat_ratio * 200.0) + (bright_ratio * 160.0)
         scored.append((score, rx, ry))
 
     scored.sort(key=lambda t: t[0])
@@ -1348,10 +1346,11 @@ def pick_safe_empty_point_from_image(img: Image.Image) -> Tuple[float, float]:
     return best_rx, best_ry
 
 
-def find_safe_empty_click_point(hwnd: int) -> Tuple[float, float]:
+def find_safe_empty_click_point(hwnd: int) -> Optional[Tuple[float, float]]:
     """Capture window once (when Random Screen Click fires) and return a button-free (rx, ry).
 
-    Falls back cleanly to a random point inside the 4 safe corridors if capture is unavailable.
+    Returns None when a popup/shop modal is open so the caller safely skips clicking.
+    Falls back to a random point strictly inside the safe playfield corridors if capture fails.
     """
     try:
         if hwnd and user32.IsWindow(hwnd) and not user32.IsIconic(hwnd):

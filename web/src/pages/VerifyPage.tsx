@@ -30,7 +30,7 @@ interface VerifySessionRow {
   updated_at: string;
 }
 
-type PointerMode = "click" | "hold" | "drag";
+type PointerMode = "hold" | "click" | "drag";
 
 const SESSION_COLS =
   "id,device_id,device_label,username,pid,status,frame_b64,frame_w,frame_h,frame_seq,frame_updated_at,expires_at,updated_at";
@@ -70,7 +70,7 @@ export function VerifyPage({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [sending, setSending] = useState(false);
-  const [mode, setMode] = useState<PointerMode>("click");
+  const [mode, setMode] = useState<PointerMode>("hold");
   const [holdingMs, setHoldingMs] = useState<number>(0);
   const [lastHoldMs, setLastHoldMs] = useState<number>(0);
   const [holdAttemptsBySession, setHoldAttemptsBySession] = useState<Record<string, number>>({});
@@ -480,17 +480,6 @@ export function VerifyPage({
             <div className="border-t border-slate-800 p-3 space-y-2.5">
               <div className="grid grid-cols-3 gap-1.5">
                 <button
-                  onClick={() => setMode("click")}
-                  className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold cursor-pointer ${
-                    mode === "click"
-                      ? "border-blue-500 bg-blue-600/25 text-blue-200"
-                      : "border-slate-700 bg-slate-950 text-slate-400"
-                  }`}
-                >
-                  <MousePointerClick className="h-3.5 w-3.5" />
-                  แตะ (Click)
-                </button>
-                <button
                   onClick={() => setMode("hold")}
                   className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold cursor-pointer ${
                     mode === "hold"
@@ -500,6 +489,17 @@ export function VerifyPage({
                 >
                   <Hand className="h-3.5 w-3.5" />
                   กดค้าง (Hold)
+                </button>
+                <button
+                  onClick={() => setMode("click")}
+                  className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold cursor-pointer ${
+                    mode === "click"
+                      ? "border-blue-500 bg-blue-600/25 text-blue-200"
+                      : "border-slate-700 bg-slate-950 text-slate-400"
+                  }`}
+                >
+                  <MousePointerClick className="h-3.5 w-3.5" />
+                  แตะ (Click)
                 </button>
                 <button
                   onClick={() => setMode("drag")}
