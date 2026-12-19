@@ -39,6 +39,17 @@ export interface Env {
   GAS_EMAIL_URL?: string;
   EMAIL_WEBHOOK_SECRET?: string;
 
+  DISCORD_PUBLIC_KEY?: string;
+  DISCORD_BOT_TOKEN?: string;
+  DISCORD_APP_ID?: string;
+  DISCORD_GUILD_ID?: string;
+  DISCORD_ROLE_MEMBER_ID?: string;
+  DISCORD_ROLE_CUSTOMER_ID?: string;
+  DISCORD_ROLE_VIP_ID?: string;
+  DISCORD_ALERT_CHANNEL_ID?: string;
+  DISCORD_SUPPORT_CATEGORY_ID?: string;
+  DISCORD_ORDER_LOG_CHANNEL_ID?: string;
+
   ASSETS?: { fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
 }
 

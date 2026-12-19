@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for Roblox Auto Rejoiner
 #define MyAppName "SAAS - Roblox Smart Auto-rejoin & Account System"
-#define MyAppVersion "1.4.27"
+#define MyAppVersion "1.4.28"
 #define MyAppPublisher "SAAS - Roblox Smart Auto-rejoin & Account System"
 #define MyAppExeName "RobloxAutoRejoiner.exe"
 
@@ -39,5 +39,16 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-ram ""{app}\Roblox Account Manager"""; StatusMsg: "Downloading and installing Roblox Account Manager (RAM)..."; Flags: runhidden waituntilterminated
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-ram ""{app}\Roblox Account Manager"""; StatusMsg: "Downloading and installing Roblox Account Manager (RAM)..."; Flags: runhidden waituntilterminated skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  { Ensure no lingering/hidden RobloxAutoRejoiner.exe holds DLL locks before overwriting files }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#MyAppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Result := '';
+end;

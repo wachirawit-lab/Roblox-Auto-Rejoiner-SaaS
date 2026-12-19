@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Check, Cloud, Copy, CreditCard, Download, Info, KeyRound, Laptop, PlusCircle, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Activity, Check, Cloud, Copy, CreditCard, Download, Info, KeyRound, Laptop, Link2, PlusCircle, RefreshCw, ShieldCheck, Trash2, Unlink } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import type { RouteName } from "../components/Navbar";
 
@@ -63,6 +63,10 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [resettingId, setResettingId] = useState<string | null>(null);
+  const [discordLinked, setDiscordLinked] = useState(false);
+  const [discordUsername, setDiscordUsername] = useState<string | null>(null);
+  const [discordCode, setDiscordCode] = useState<string>("");
+  const [discordBusy, setDiscordBusy] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -70,6 +74,13 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
     try {
       const res = await apiFetch<DashboardData>("/api/license/me");
       setData(res);
+      try {
+        const dc = await apiFetch<{ linked: boolean; discord_username: string | null }>("/api/discord/link-code");
+        setDiscordLinked(Boolean(dc.linked));
+        setDiscordUsername(dc.discord_username || null);
+      } catch {
+        // Ignore if discord migration hasn't run yet
+      }
       try {
         const cb = await apiFetch<{ backups: CloudBackupItem[] }>("/api/cloud-sync/list");
         setCloudBackups(cb.backups || []);
@@ -82,6 +93,36 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
       setError((err as Error).message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleGenerateDiscordCode() {
+    setDiscordBusy(true);
+    setError("");
+    try {
+      const res = await apiFetch<{ code: string }>("/api/discord/link-code", { method: "POST", body: "{}" });
+      setDiscordCode(res.code);
+      setMsg("สร้างรหัสเชื่อม Discord สำเร็จ (มีอายุ 10 นาที)");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDiscordBusy(false);
+    }
+  }
+
+  async function handleUnlinkDiscord() {
+    if (!confirm("ต้องการยกเลิกการเชื่อมบัญชี Discord ใช่หรือไม่?")) return;
+    setDiscordBusy(true);
+    try {
+      await apiFetch("/api/discord/link-code", { method: "DELETE" });
+      setDiscordLinked(false);
+      setDiscordUsername(null);
+      setDiscordCode("");
+      setMsg("ยกเลิกการเชื่อม Discord แล้ว");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDiscordBusy(false);
     }
   }
 
@@ -321,6 +362,56 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Discord Server & Bot Link */}
+      <div className="rounded-2xl border border-indigo-500/30 bg-[#151922] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Link2 className="h-5 w-5 text-indigo-400" />
+            <h2 className="text-base font-bold text-white">เชื่อมบัญชี Discord (คุมฟาร์ม + รับแจ้งเตือน + ยศ VIP)</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleGenerateDiscordCode}
+              disabled={discordBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              {discordLinked ? "สร้างรหัสเชื่อมใหม่" : "สร้างรหัสเชื่อม Discord"}
+            </button>
+            {discordLinked && (
+              <button
+                onClick={handleUnlinkDiscord}
+                disabled={discordBusy}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-rose-600/80 hover:text-white cursor-pointer"
+              >
+                <Unlink className="h-3.5 w-3.5" />
+                ยกเลิกเชื่อม
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-slate-400">
+          {discordLinked
+            ? `✅ เชื่อมต่อแล้วกับ Discord: ${discordUsername || "สมาชิก"} — สามารถใช้คำสั่ง /farm, /verify, /mykey, /vip และรับแจ้งเตือนใน Discord ได้ทันที`
+            : "กด 'สร้างรหัสเชื่อม Discord' แล้วนำรหัส 8 หลักไปกดปุ่มเชื่อมบัญชีในห้อง #link-account หรือพิมพ์ /link ใน Discord Server"}
+        </p>
+        {discordCode && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/40 bg-[#0e1118] px-4 py-2.5">
+            <div>
+              <span className="text-xs text-slate-400">รหัสเชื่อมบัญชี (หมดอายุใน 10 นาที): </span>
+              <code className="ml-1 text-sm font-extrabold tracking-widest text-indigo-300">{discordCode}</code>
+            </div>
+            <button
+              onClick={() => copyKey("discord-code", discordCode)}
+              className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
+            >
+              {copiedId === "discord-code" ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedId === "discord-code" ? "คัดลอกแล้ว" : "คัดลอกรหัส"}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Encrypted Cloud Backups (E2EE) */}

@@ -4886,11 +4886,31 @@ class RobloxRejoinerApp:
             "    Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue\n"
             "    Start-Sleep -Milliseconds 600\n"
             "}\n"
-            "Write-Log 'Old process exited. Launching installer...'\n"
+            "# Also stop any duplicate/hidden RobloxAutoRejoiner.exe processes before replacing files\n"
+            "$allOld = Get-Process -Name 'RobloxAutoRejoiner' -ErrorAction SilentlyContinue\n"
+            "if ($allOld) {\n"
+            "    foreach ($op in $allOld) {\n"
+            "        Write-Log ('Stopping leftover process PID=' + $op.Id)\n"
+            "        Stop-Process -Id $op.Id -Force -ErrorAction SilentlyContinue\n"
+            "    }\n"
+            "    Start-Sleep -Milliseconds 700\n"
+            "}\n"
+            "Write-Log 'Old process(es) exited. Launching installer...'\n"
             f"$setup = '{inst_esc}'\n"
             f"$argsList = @('/SP-', '/SILENT', '/SUPPRESSMSGBOXES', '{scope_flag}', '/DIR=\"{dir_esc}\"', '/CLOSEAPPLICATIONS', '/FORCECLOSEAPPLICATIONS', '/NORESTART')\n"
-            "$p = Start-Process -FilePath $setup -ArgumentList $argsList -PassThru -Wait\n"
-            "Write-Log ('Installer exited with code: ' + $p.ExitCode)\n"
+            "Write-Log ('Setup args: ' + ($argsList -join ' '))\n"
+            "try {\n"
+            "    $p = Start-Process -FilePath $setup -ArgumentList $argsList -PassThru\n"
+            "    if (-not $p.WaitForExit(180000)) {\n"
+            "        Write-Log 'Installer timed out after 180s — killing setup and any stuck app process'\n"
+            "        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue\n"
+            "        Get-Process -Name 'RobloxAutoRejoiner' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+            "    } else {\n"
+            "        Write-Log ('Installer exited with code: ' + $p.ExitCode)\n"
+            "    }\n"
+            "} catch {\n"
+            "    Write-Log ('Installer error: ' + $_.Exception.Message)\n"
+            "}\n"
             "Start-Sleep -Milliseconds 800\n"
             "$candidates = @(\n"
             f"    '{exe_esc}',\n"
@@ -4899,8 +4919,9 @@ class RobloxRejoinerApp:
             ")\n"
             "foreach ($c in $candidates) {\n"
             "    if ($c -and (Test-Path $c)) {\n"
-            "        Write-Log ('Relaunching: ' + $c)\n"
-            "        Start-Process -FilePath $c\n"
+            "        $workDir = Split-Path -Parent $c\n"
+            "        Write-Log ('Relaunching: ' + $c + ' (cwd=' + $workDir + ')')\n"
+            "        Start-Process -FilePath $c -WorkingDirectory $workDir\n"
             "        break\n"
             "    }\n"
             "}\n"
@@ -11061,6 +11082,28 @@ class RobloxRejoinerApp:
         if not getattr(self, "_vip_checked_on_start", False):
             self._vip_checked_on_start = True
             threading.Thread(target=_refresh_vip_once, daemon=True).start()
+
+        def _poll_device_cmds_bg() -> None:
+            if not self.account_client.is_logged_in or self.stop_event.is_set():
+                return
+            try:
+                dev_id, _ = self._get_farm_device_identity()
+                cmds = self.account_client.poll_device_commands(dev_id)
+                for cmd in cmds:
+                    cid = str(cmd.get("id") or "")
+                    cname = str(cmd.get("command") or "")
+                    if cname == "start_farm":
+                        self.root.after(0, lambda: self.start_work("watchdog"))
+                    elif cname == "stop_farm":
+                        self.root.after(0, self.stop_work)
+                    elif cname == "scan_gems":
+                        self.root.after(0, self.scan_gems_now)
+                    self.account_client.ack_device_command(cid, "done")
+            except Exception:
+                pass
+
+        if self.account_client.is_logged_in:
+            threading.Thread(target=_poll_device_cmds_bg, daemon=True).start()
         self.root.after(10000, self._schedule_live_telemetry)
 
     def _get_farm_device_identity(self) -> Tuple[str, str]:
@@ -11330,6 +11373,17 @@ class RobloxRejoinerApp:
 
                 verify_url = f"{self.account_client.site_url}/verify?session={sid}"
                 _send_verify_tg_once(btn_url=verify_url)
+                if self.account_client.is_logged_in:
+                    threading.Thread(
+                        target=lambda u=username, s=sid, p=pid: self.account_client.send_discord_notify(
+                            "verify",
+                            "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
+                            f"PID {p} — แตะปุ่มด้านล่างเพื่อกดยืนยันผ่านเว็บมือถือทันที",
+                            username=u,
+                            session_id=s,
+                        ),
+                        daemon=True,
+                    ).start()
                 self.root.after(
                     0,
                     lambda u=username: self.log(
@@ -11740,6 +11794,9 @@ def main() -> None:
             idx = sys.argv.index("--install-ram")
             target_dir = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else str(get_bundled_ram_dir())
             cfg = load_config()
+            # Skip redundant GitHub download if user already has a valid RAM folder configured
+            if cfg.ram_folder and (Path(cfg.ram_folder) / "Roblox Account Manager.exe").is_file():
+                return
             target_path = Path(target_dir)
             if not (target_path / "Roblox Account Manager.exe").is_file():
                 repo = normalize_github_repo(cfg.ram_github_repo)

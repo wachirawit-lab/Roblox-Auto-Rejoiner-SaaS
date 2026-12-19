@@ -1142,3 +1142,59 @@ class AccountClient:
             timeout=8.0,
         )
         return ok, reason
+
+    def send_discord_notify(
+        self,
+        category: str,
+        title: str,
+        detail: str = "",
+        username: str = "",
+        session_id: str = "",
+    ) -> Tuple[bool, str]:
+        """Forward Verify / Gem / Error alerts to user's linked Discord DM or Private Thread via Workers API."""
+        if not self.is_logged_in:
+            return False, "not_logged_in"
+        try:
+            res = self._auth_request(
+                "/api/discord/notify",
+                method="POST",
+                body={
+                    "category": category,
+                    "title": title[:180],
+                    "detail": detail[:900],
+                    "username": username[:64],
+                    "session_id": session_id[:64],
+                },
+                timeout=8.0,
+            )
+            return bool(res.get("ok")), str(res.get("detail") or res.get("reason") or "ok")
+        except Exception as exc:
+            return False, str(exc)[:120]
+
+    def poll_device_commands(self, device_id: str) -> List[Dict[str, Any]]:
+        """Poll queued Discord/Web remote commands (start_farm, stop_farm, scan_gems) for this PC."""
+        if not self.is_logged_in or not device_id:
+            return []
+        now_q = urllib.parse.quote(datetime.now(timezone.utc).isoformat(), safe="")
+        dev_q = urllib.parse.quote(device_id[:64], safe="")
+        ok, data, _ = self._sb_authed_json(
+            f"device_commands?device_id=eq.{dev_q}&status=eq.queued&expires_at=gt.{now_q}&select=id,command,payload&order=created_at.asc&limit=5",
+            method="GET",
+            timeout=6.0,
+        )
+        return data if (ok and isinstance(data, list)) else []
+
+    def ack_device_command(self, cmd_id: str, status: str = "done") -> None:
+        if not cmd_id or not self.is_logged_in:
+            return
+        cid_q = urllib.parse.quote(cmd_id, safe="")
+        self._sb_authed_json(
+            f"device_commands?id=eq.{cid_q}",
+            method="PATCH",
+            body={
+                "status": "done" if status == "done" else "error",
+                "acked_at": datetime.now(timezone.utc).isoformat(),
+            },
+            prefer="return=minimal",
+            timeout=5.0,
+        )

@@ -11,6 +11,9 @@ import * as apiConfig from "./functions/api/config";
 import * as cloudSyncDelete from "./functions/api/cloud-sync/delete";
 import * as cloudSyncList from "./functions/api/cloud-sync/list";
 import * as cloudSyncPush from "./functions/api/cloud-sync/push";
+import * as discordInteractions from "./functions/api/discord/interactions";
+import * as discordLinkCode from "./functions/api/discord/link-code";
+import * as discordNotify from "./functions/api/discord/notify";
 import * as licenseClaimTrial from "./functions/api/license/claim-trial";
 import * as licenseMe from "./functions/api/license/me";
 import * as licenseResetHwid from "./functions/api/license/reset-hwid";
@@ -39,6 +42,9 @@ const ROUTES: Record<string, RouteModule> = {
   "/api/cloud-sync/push": cloudSyncPush,
   "/api/cloud-sync/list": cloudSyncList,
   "/api/cloud-sync/delete": cloudSyncDelete,
+  "/api/discord/interactions": discordInteractions,
+  "/api/discord/link-code": discordLinkCode,
+  "/api/discord/notify": discordNotify,
   "/api/license/verify": licenseVerify,
   "/api/license/me": licenseMe,
   "/api/license/claim-trial": licenseClaimTrial,
