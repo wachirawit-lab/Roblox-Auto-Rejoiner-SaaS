@@ -39,7 +39,6 @@ interface LandingProps {
 
 export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [latestVer, setLatestVer] = useState<string>("");
   const [trialEligible, setTrialEligible] = useState<boolean | null>(null);
   const [claimingTrial, setClaimingTrial] = useState(false);
   const [trialError, setTrialError] = useState("");
@@ -63,12 +62,6 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
       .then(({ data }) => {
         if (data) setPlans(data as Plan[]);
       });
-    fetch("/api/releases/latest")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { release?: { version?: string } } | null) => {
-        if (d?.release?.version) setLatestVer(d.release.version);
-      })
-      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -148,7 +141,6 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
       <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#161b26] via-[#131722] to-[#0f131c] p-8 text-center sm:p-14">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
           🎁 สมัครสมาชิกวันนี้ ทดลองใช้ SAAS ฟรี 7 วันทันที! • Windows 10 / 11
-          {latestVer ? ` • เวอร์ชันล่าสุด v${latestVer}` : ""}
         </span>
         <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-4 py-1 text-xs font-bold tracking-wide text-cyan-200">
           <span>SAAS</span>
@@ -236,7 +228,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/15 px-3 py-0.5 text-[11px] font-bold text-cyan-300 ring-1 ring-cyan-500/30">
-                🎬 วิดีโอแนะนำ SAAS ({latestVer ? `v${latestVer}` : "v1.4.8"}) • ตัวอย่างการใช้งานจริง &amp; การตั้งค่ากันแบน
+                🎬 วิดีโอแนะนำ SAAS • ตัวอย่างการใช้งานจริง &amp; การตั้งค่ากันแบน
               </span>
               <h2 className="mt-2 text-lg font-bold text-white sm:text-xl">
                 ชมตัวอย่างการใช้งาน SAAS เปิดหลายจอ ตั้งค่ากันแบน &amp; เฝ้าระวังหลุด 24 ชม.
@@ -259,8 +251,8 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
           <div className="relative overflow-hidden rounded-xl border border-slate-700/80 bg-[#0b0e14] aspect-video">
             <video
               ref={promoVideoRef}
-              src="/videos/saas-promo-v1.4.8.mp4"
-              poster="/videos/saas-promo-v1.4.8.jpg"
+              src="/videos/saas-promo.mp4"
+              poster="/videos/saas-promo.jpg"
               controls
               playsInline
               preload="metadata"
