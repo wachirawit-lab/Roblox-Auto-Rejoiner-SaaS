@@ -371,7 +371,15 @@ export function DashboardPage({ navigate }: { navigate: (r: RouteName, search?: 
             <Link2 className="h-5 w-5 text-indigo-400" />
             <h2 className="text-base font-bold text-white">เชื่อมบัญชี Discord (คุมฟาร์ม + รับแจ้งเตือน + ยศ VIP)</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="https://discord.gg/uqB98J8DM"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865F2] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#4752C4]"
+            >
+              เข้า Discord Server
+            </a>
             <button
               onClick={handleGenerateDiscordCode}
               disabled={discordBusy}

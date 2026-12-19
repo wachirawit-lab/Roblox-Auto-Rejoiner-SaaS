@@ -924,7 +924,29 @@ class RobloxRejoinerApp:
             padx=8,
             pady=3,
         )
-        self.btn_cloud_sync.pack(side="left", padx=(0, 8), pady=6)
+        self.btn_cloud_sync.pack(side="left", padx=(0, 6), pady=6)
+
+        self._discord_btn_icon = self._make_discord_icon(16)
+        self.btn_discord_link = tk.Button(
+            lic_bar,
+            text=" Discord",
+            image=self._discord_btn_icon if self._discord_btn_icon else "",
+            compound="left",
+            command=self.open_discord_link_dialog,
+            bg="#5865F2",
+            fg="#FFFFFF",
+            activebackground="#4752C4",
+            activeforeground="#FFFFFF",
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            font=(UI_FONT, 8, "bold"),
+            padx=8,
+            pady=3,
+        )
+        self.btn_discord_link.bind("<Enter>", lambda _e: self.btn_discord_link.configure(bg="#4752C4"))
+        self.btn_discord_link.bind("<Leave>", lambda _e: self.btn_discord_link.configure(bg="#5865F2"))
+        self.btn_discord_link.pack(side="left", padx=(0, 8), pady=6)
 
         self.lbl_license_status = tk.Label(
             lic_bar,
@@ -4662,6 +4684,148 @@ class RobloxRejoinerApp:
             return cfg
         except Exception:
             return self.config
+
+    @staticmethod
+    def _make_discord_icon(size: int = 16):
+        """Render a crisp white Discord emblem icon via Pillow (zero external asset needed)."""
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+
+            s = size * 2
+            im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle((2, 6, s - 3, s - 7), radius=s // 4, fill=(255, 255, 255, 255))
+            d.polygon([(5, s - 9), (9, s - 4), (12, s - 9)], fill=(255, 255, 255, 255))
+            d.polygon([(s - 6, s - 9), (s - 10, s - 4), (s - 13, s - 9)], fill=(255, 255, 255, 255))
+            er = max(2, s // 10)
+            cy = s // 2
+            d.ellipse((s // 3 - er, cy - er, s // 3 + er, cy + er), fill=(88, 101, 242, 255))
+            d.ellipse((2 * s // 3 - er, cy - er, 2 * s // 3 + er, cy + er), fill=(88, 101, 242, 255))
+            im = im.resize((size, size), Image.Resampling.LANCZOS)
+            return ImageTk.PhotoImage(im)
+        except Exception:
+            return None
+
+    def open_discord_link_dialog(self) -> None:
+        """Require SAAS login, then generate/show 8-char Discord link code + invite button."""
+        if not self._require_saas_login("💬 เชื่อมบัญชี Discord"):
+            return
+
+        discord_url = "https://discord.gg/uqB98J8DM"
+        dlg = tk.Toplevel(self.root)
+        dlg.title("💬 เชื่อมบัญชี SAAS ↔ Discord")
+        dlg.configure(bg=BG_CARD)
+        dlg.geometry("470x320")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+
+        tk.Label(
+            dlg,
+            text="💬 เชื่อมบัญชี SAAS ↔ Discord",
+            font=(UI_FONT, 12, "bold"),
+            fg="#FFFFFF",
+            bg=BG_CARD,
+        ).pack(anchor="w", padx=18, pady=(14, 4))
+
+        lbl_status = tk.Label(
+            dlg,
+            text="กำลังตรวจสอบสถานะการเชื่อม Discord...",
+            font=(UI_FONT, 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+            justify="left",
+        )
+        lbl_status.pack(anchor="w", padx=18, pady=(0, 10))
+
+        code_box = tk.Frame(dlg, bg=BG_INPUT, highlightbackground="#5865F2", highlightthickness=1)
+        code_box.pack(fill="x", padx=18, pady=(0, 12))
+        var_code = tk.StringVar(value="--------")
+        tk.Label(
+            code_box,
+            text="รหัสเชื่อมบัญชี 8 หลัก (อายุ 10 นาที):",
+            font=(UI_FONT, 8),
+            fg=FG_MUTED,
+            bg=BG_INPUT,
+        ).pack(anchor="w", padx=12, pady=(8, 2))
+        tk.Label(
+            code_box,
+            textvariable=var_code,
+            font=("Consolas", 18, "bold"),
+            fg="#A5B4FC",
+            bg=BG_INPUT,
+        ).pack(anchor="w", padx=12, pady=(0, 10))
+
+        btn_row = tk.Frame(dlg, bg=BG_CARD)
+        btn_row.pack(fill="x", padx=18, pady=(0, 10))
+
+        def _copy_code() -> None:
+            val = var_code.get().strip()
+            if not val or val == "--------":
+                return
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(val)
+                self.root.update()
+            except Exception:
+                pass
+            self.log(f"📋 คัดลอกรหัสเชื่อม Discord แล้ว: {val}", "success")
+            lbl_status.configure(text=f"📋 คัดลอกรหัส {val} แล้ว — นำไปวางในห้อง #link-account ได้เลย", fg=ACCENT_GREEN_HOVER)
+
+        def _gen_code() -> None:
+            btn_gen.configure(state="disabled")
+            lbl_status.configure(text="⏳ กำลังสร้างรหัสเชื่อม 8 หลัก...", fg=FG_MUTED)
+
+            def _bg() -> None:
+                try:
+                    st = self.account_client.get_discord_link_status()
+                    res = self.account_client.create_discord_link_code()
+                    code = str(res.get("code") or "")
+                    linked_name = str(st.get("discord_username") or "")
+
+                    def _ui() -> None:
+                        if not dlg.winfo_exists():
+                            return
+                        btn_gen.configure(state="normal")
+                        if code:
+                            var_code.set(code)
+                        if linked_name:
+                            lbl_status.configure(
+                                text=f"✅ เชื่อมแล้วกับ Discord: {linked_name} (สร้างรหัสใหม่ให้แล้ว)",
+                                fg=ACCENT_GREEN_HOVER,
+                            )
+                        else:
+                            lbl_status.configure(
+                                text="นำรหัส 8 หลักด้านล่างไปกดปุ่ม 🔗 ในห้อง #link-account ของ Discord",
+                                fg="#E2E8F0",
+                            )
+                    self.root.after(0, _ui)
+                except Exception as exc:
+                    err_s = str(exc)[:120]
+                    self.root.after(
+                        0,
+                        lambda: dlg.winfo_exists()
+                        and (
+                            btn_gen.configure(state="normal"),
+                            lbl_status.configure(text=f"❌ สร้างรหัสไม่สำเร็จ: {err_s}", fg=ACCENT_RED_HOVER),
+                        ),
+                    )
+
+            threading.Thread(target=_bg, daemon=True).start()
+
+        btn_gen = self._make_btn(btn_row, "🔑 ขอรหัสใหม่", _gen_code, bg="#5865F2", hover="#4752C4", font=(UI_FONT, 9, "bold"), padx=10, pady=5)
+        btn_gen.pack(side="left", padx=(0, 8))
+        self._make_btn(btn_row, "📋 คัดลอกรหัส", _copy_code, bg="#174E3E", hover=ACCENT_GREEN, font=(UI_FONT, 9, "bold"), padx=10, pady=5).pack(side="left", padx=(0, 8))
+        self._make_btn(btn_row, "💬 เข้า Discord Server", lambda: webbrowser.open(discord_url), bg="#263B52", hover=ACCENT_BLUE, font=(UI_FONT, 9, "bold"), padx=10, pady=5).pack(side="left")
+
+        tk.Label(
+            dlg,
+            text="วิธีใช้: เข้า Discord Server → ห้อง #link-account → กด '🔗 กรอกรหัสเชื่อม 8 หลัก'",
+            font=(UI_FONT, 8),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(anchor="w", padx=18, pady=(4, 0))
+
+        _gen_code()
 
     def open_account_hub_dialog(self, initial_tab: str = "account") -> None:
         if self._account_hub_dlg and self._account_hub_dlg.dlg.winfo_exists():

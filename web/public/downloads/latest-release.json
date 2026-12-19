@@ -1,8 +1,8 @@
 {
-  "version": "1.4.30",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.30.exe",
-  "sha256": "f2003be7af1b356b520e70b91b98a01a7e9c5f819f6588c0580bc49ea03a399d",
-  "changelog": "อัปเดต Roblox Auto Rejoiner v1.4.30",
+  "version": "1.4.31",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.31.exe",
+  "sha256": "d542a3513a5ff089096cd99c73cef92e2ef0ba76b244ae2f68fa2775981bc0c1",
+  "changelog": "อัปเดต Roblox Auto Rejoiner v1.4.31",
   "is_mandatory": false,
-  "published_at": "2026-12-19T16:12:56Z"
+  "published_at": "2026-12-19T17:21:22Z"
 }

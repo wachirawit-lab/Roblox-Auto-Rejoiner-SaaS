@@ -1198,3 +1198,9 @@ class AccountClient:
             prefer="return=minimal",
             timeout=5.0,
         )
+
+    def get_discord_link_status(self) -> Dict[str, Any]:
+        return self._auth_request("/api/discord/link-code", method="GET", timeout=10.0)
+
+    def create_discord_link_code(self) -> Dict[str, Any]:
+        return self._auth_request("/api/discord/link-code", method="POST", body={}, timeout=10.0)
