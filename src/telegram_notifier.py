@@ -45,7 +45,11 @@ class TelegramNotifier:
 
     @staticmethod
     def _clean_mini_app_name(name: str) -> str:
-        clean = (name or "").strip().strip("/")
+        raw = (name or "").strip()
+        if "t.me/" in raw.lower():
+            # Handle full link pasted from BotFather like http://t.me/MyBot/saas or https://t.me/MyBot/saas?startapp=...
+            raw = raw.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+        clean = raw.strip("/")
         clean = re.sub(r"[^A-Za-z0-9_]", "", clean)
         return clean[:64]
 
@@ -271,17 +275,16 @@ class TelegramNotifier:
             and "127.0.0.1" not in clean_url
         ):
             btn_lbl = (button_text or "🔓 เปิดหน้ากด Verify บนมือถือ").strip()
-            link_url = clean_url
             is_private_chat = bool(cid) and not cid.lstrip().startswith("-")
+            mini_btn: Optional[dict] = None
+            mini_link_url = ""
 
             if use_mini_app:
                 sep = "&" if "?" in clean_url else "?"
                 mini_web_url = f"{clean_url}{sep}tg=1" if "tg=" not in clean_url else clean_url
                 if is_private_chat:
                     # Private chat supports web_app inline button natively (zero BotFather setup!)
-                    btn_lbl = btn_lbl.replace("🔓 เปิดหน้า Verify", "⚡ เปิด Verify ใน Telegram")
-                    reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "web_app": {"url": mini_web_url}}]]}
-                    fallback_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
+                    mini_btn = {"text": "⚡ เปิด Verify ใน Telegram (Mini App)", "web_app": {"url": mini_web_url}}
                 elif mini_app_name:
                     # Group / Channel requires BotFather /newapp Direct Mini App link: t.me/<bot>/<app>?startapp=s_<sid>
                     bot_uname = self._get_bot_username(tok)
@@ -290,21 +293,29 @@ class TelegramNotifier:
                         qs = urllib.parse.parse_qs(parsed.query)
                         sid = (qs.get("session") or [""])[0].strip()
                         if sid and re.fullmatch(r"[A-Za-z0-9_-]{1,56}", sid):
-                            link_url = f"https://t.me/{bot_uname}/{mini_app_name}?startapp=s_{sid}"
+                            mini_link_url = f"https://t.me/{bot_uname}/{mini_app_name}?startapp=s_{sid}"
                         else:
-                            link_url = f"https://t.me/{bot_uname}/{mini_app_name}?startapp=verify"
-                        btn_lbl = btn_lbl.replace("🔓 เปิดหน้า Verify", "⚡ เปิด Verify ใน Telegram")
-                        reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": link_url}]]}
-                        fallback_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
+                            mini_link_url = f"https://t.me/{bot_uname}/{mini_app_name}?startapp=verify"
+                        mini_btn = {"text": "⚡ เปิด Verify ใน Telegram (Mini App)", "url": mini_link_url}
 
-            if reply_markup is None:
-                reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": link_url}]]}
+            web_btn = {"text": ("🌐 เปิดบนเว็บเบราว์เซอร์" if mini_btn else btn_lbl), "url": clean_url}
+            if mini_btn is not None:
+                # VIP / Admin get 2 options in Telegram: (1) Mini App inside Telegram, (2) Direct Web Browser
+                reply_markup = {"inline_keyboard": [[mini_btn], [web_btn]]}
+                fallback_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
+            else:
+                reply_markup = {"inline_keyboard": [[web_btn]]}
 
-            safe_href = html.escape(link_url, quote=True)
-            safe_lbl = html.escape(btn_lbl)
-            # Always include a clickable HTML link inside the message text as well as the inline button,
-            # so even if Telegram drops reply_markup or the user clicks from a group preview, the link is always there.
-            line += f'\n🔗 <a href="{safe_href}">{safe_lbl}</a>'
+            safe_web_href = html.escape(clean_url, quote=True)
+            if mini_link_url:
+                safe_mini_href = html.escape(mini_link_url, quote=True)
+                line += (
+                    f'\n⚡ <a href="{safe_mini_href}">เปิด Verify ใน Telegram (Mini App)</a>'
+                    f'\n🌐 <a href="{safe_web_href}">เปิดบนเว็บเบราว์เซอร์</a>'
+                )
+            else:
+                safe_lbl = html.escape(btn_lbl)
+                line += f'\n🔗 <a href="{safe_web_href}">{safe_lbl}</a>'
 
         line += f"\n<i>เวลา {ts}</i>"
 

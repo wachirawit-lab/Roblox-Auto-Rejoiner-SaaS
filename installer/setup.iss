@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for Roblox Auto Rejoiner
 #define MyAppName "SAAS - Roblox Smart Auto-rejoin & Account System"
-#define MyAppVersion "1.4.26"
+#define MyAppVersion "1.4.27"
 #define MyAppPublisher "SAAS - Roblox Smart Auto-rejoin & Account System"
 #define MyAppExeName "RobloxAutoRejoiner.exe"
 

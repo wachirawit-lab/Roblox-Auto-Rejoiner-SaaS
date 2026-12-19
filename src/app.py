@@ -2398,6 +2398,10 @@ class RobloxRejoinerApp:
         else:
             # Preserve saved selection when RAM is not yet connected so saving/closing never wipes it
             selected = list(self.config.selected_usernames)
+        raw_mini = self.var_tg_mini_app.get().strip()
+        clean_mini = TelegramNotifier._clean_mini_app_name(raw_mini)
+        if clean_mini != raw_mini:
+            self.var_tg_mini_app.set(clean_mini)
         return AppConfig(
             ram_folder=self.var_ram_folder.get().strip(),
             auto_launch_ram=self.var_auto_launch_ram.get(),
@@ -2437,7 +2441,7 @@ class RobloxRejoinerApp:
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
             telegram_silent_normal=self.var_tg_silent_normal.get(),
-            telegram_mini_app_name=self.var_tg_mini_app.get().strip().strip("/"),
+            telegram_mini_app_name=clean_mini,
             pc_alert_sound_enabled=self.var_pc_alert_sound.get(),
             safe_anti_ban_mode=self.var_safe_anti_ban.get(),
             night_mode_enabled=self.var_night_mode_enabled.get(),
@@ -11338,6 +11342,7 @@ class RobloxRejoinerApp:
                 last_cmd_at = started_at
                 last_status_chk = started_at
                 last_frame_at = started_at
+                last_verify_done_chk = started_at
                 max_life_sec = float(eff_ttl)
 
                 while not stop_ev.is_set() and not self.stop_event.is_set():
@@ -11352,6 +11357,27 @@ class RobloxRejoinerApp:
                     if not hwnd:
                         final_status = "resolved"
                         break
+
+                    # Auto-close session immediately once Roblox passes Security / joins the game
+                    if (now_m - started_at) >= 3.0 and (now_m - last_verify_done_chk) >= 2.0:
+                        last_verify_done_chk = now_m
+                        cur_st_obj = self.tracked_states.get(username)
+                        if (
+                            cur_st_obj is not None
+                            and cur_st_obj.status in ("online", "joining")
+                            and not cur_st_obj.awaiting_verification
+                        ):
+                            final_status = "resolved"
+                            break
+                        try:
+                            log_p = getattr(cur_st_obj, "log_path", None) if cur_st_obj else None
+                            if not log_p:
+                                log_p = self.monitor.resolve_log_for_pid(pid)
+                            if log_p and not RobloxMonitor.is_log_awaiting_security_incremental(log_p):
+                                final_status = "resolved"
+                                break
+                        except Exception:
+                            pass
 
                     # Check if user closed session from web UI every ~4s
                     if (now_m - last_status_chk) >= 4.0:

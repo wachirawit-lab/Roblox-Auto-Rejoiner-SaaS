@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.26"
+APP_VERSION = "1.4.27"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -278,7 +278,10 @@ def load_config() -> AppConfig:
         if isinstance(raw.get("telegram_silent_normal"), bool):
             cfg.telegram_silent_normal = raw["telegram_silent_normal"]
         if isinstance(raw.get("telegram_mini_app_name"), str):
-            cfg.telegram_mini_app_name = raw["telegram_mini_app_name"].strip().strip("/")[:64]
+            m_raw = raw["telegram_mini_app_name"].strip()
+            if "t.me/" in m_raw.lower():
+                m_raw = m_raw.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+            cfg.telegram_mini_app_name = m_raw.strip("/")[:64]
         if isinstance(raw.get("pc_alert_sound_enabled"), bool):
             cfg.pc_alert_sound_enabled = raw["pc_alert_sound_enabled"]
         if isinstance(raw.get("gem_ocr_enabled"), bool):

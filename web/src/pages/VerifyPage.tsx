@@ -78,6 +78,7 @@ export function VerifyPage({
   const [tableMissing, setTableMissing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [resolvedBanner, setResolvedBanner] = useState("");
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<PointerMode>("hold");
   const [holdingMs, setHoldingMs] = useState<number>(0);
@@ -90,6 +91,8 @@ export function VerifyPage({
   const holdTimerRef = useRef<number | null>(null);
   const isVisibleRef = useRef<boolean>(typeof document !== "undefined" ? !document.hidden : true);
   const initialQueryAppliedRef = useRef(false);
+  const hadSelectedRef = useRef<{ id: string; username: string } | null>(null);
+  const interactedSessionIdsRef = useRef<Set<string>>(new Set());
 
   const fetchSessions = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -119,6 +122,16 @@ export function VerifyPage({
         return !Number.isFinite(exp) || exp > nowMs;
       });
       setSessions(active);
+
+      const trackedPrev = hadSelectedRef.current;
+      if (
+        trackedPrev &&
+        !active.some((s) => s.id === trackedPrev.id) &&
+        interactedSessionIdsRef.current.has(trackedPrev.id)
+      ) {
+        setResolvedBanner(`✅ [${trackedPrev.username}] ยืนยัน Verify สำเร็จ! ปิดเซสชันอัตโนมัติแล้ว`);
+        hadSelectedRef.current = null;
+      }
 
       if (!initialQueryAppliedRef.current) {
         initialQueryAppliedRef.current = true;
@@ -181,6 +194,12 @@ export function VerifyPage({
     [sessions, selectedId]
   );
 
+  useEffect(() => {
+    if (activeSession) {
+      hadSelectedRef.current = { id: activeSession.id, username: activeSession.username };
+    }
+  }, [activeSession]);
+
   function showNotice(text: string) {
     setNotice(text);
     window.setTimeout(() => {
@@ -197,6 +216,9 @@ export function VerifyPage({
     durationMs = 0
   ) {
     if (!activeSession) return;
+    if (action === "click" || action === "drag" || action === "hold") {
+      interactedSessionIdsRef.current.add(activeSession.id);
+    }
     setSending(true);
     try {
       const { data: sessData } = await supabase.auth.getSession();
@@ -388,6 +410,20 @@ export function VerifyPage({
       {notice && (
         <div className="mb-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200">
           {notice}
+        </div>
+      )}
+
+      {resolvedBanner && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-semibold text-emerald-200">
+          <span>{resolvedBanner}</span>
+          {isTgMiniApp && tgWebApp?.close && sessions.length === 0 && (
+            <button
+              onClick={() => tgWebApp.close?.()}
+              className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              ปิดหน้าต่างกลับ Telegram
+            </button>
+          )}
         </div>
       )}
 
