@@ -8605,12 +8605,15 @@ class RobloxRejoinerApp:
         if state.pid:
             self.root.after(0, lambda p=state.pid, u=username: self._show_security_popup(p, u))
         else:
+            fallback_url = f"{self.account_client.site_url}/verify"
             self.telegram.notify(
                 "🔔",
                 "ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
                 "กรุณากดปุ่มค้างไว้ด้วยตัวเอง โปรแกรมเปิดหน้าต่างทิ้งไว้ให้แล้ว (ไม่ปิด/ไม่ล็อกอินซ้ำ)",
                 username=username,
                 category="verify",
+                button_text=f"🔓 เปิดหน้า Verify: {username}",
+                button_url=fallback_url,
             )
             try:
                 import winsound
@@ -10950,10 +10953,16 @@ class RobloxRejoinerApp:
         if not pid or not self.monitor.is_pid_alive(pid):
             return None
         try:
-            procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
+            procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=True)
             for p in procs:
                 if p.pid == pid and p.hwnd:
                     return int(p.hwnd)
+        except Exception:
+            pass
+        try:
+            hwnds = self.monitor.find_windows_for_pid(pid, visible_only=False)
+            if hwnds:
+                return int(hwnds[0])
         except Exception:
             pass
         return None
@@ -10973,14 +10982,28 @@ class RobloxRejoinerApp:
             pass
 
     def _trigger_remote_verify_alert(self, username: str, pid: Optional[int], title: str, detail: str) -> None:
-        """Create an ephemeral Remote Verify session (if enabled & logged in) and send a single Telegram alert with button."""
+        """Create an ephemeral Remote Verify session (if enabled & logged in) and send a single Telegram alert with link & button."""
         if not (
             self.config.remote_verify_enabled
             and self.account_client.is_logged_in
             and not self._remote_verify_table_missing
             and pid
         ):
-            self.telegram.notify("🔔", title, detail, username=username, category="verify")
+            extra_note = ""
+            if not self.account_client.is_logged_in:
+                extra_note = "\n⚠️ เครื่องนี้ยังไม่ได้ Login บัญชี SAAS ในโปรแกรม (เข้าสู่ระบบเพื่อรับภาพหน้าจอ Remote Verify)"
+            elif not self.config.remote_verify_enabled:
+                extra_note = "\nℹ️ Remote Verify ถูกปิดไว้ในการตั้งค่า"
+            fallback_url = f"{self.account_client.site_url}/verify"
+            self.telegram.notify(
+                "🔔",
+                title,
+                f"{detail}{extra_note}".strip(),
+                username=username,
+                category="verify",
+                button_text=f"🔓 เปิดหน้า Verify: {username}",
+                button_url=fallback_url,
+            )
             return
         self._start_remote_verify_session_async(
             username,
@@ -11034,7 +11057,21 @@ class RobloxRejoinerApp:
             and not self._remote_verify_table_missing
         ):
             if send_telegram:
-                self.telegram.notify("🔔", tg_title, tg_detail, username=username, category="verify")
+                extra_note = (
+                    "\n⚠️ เครื่องนี้ยังไม่ได้ Login บัญชี SAAS ในโปรแกรม"
+                    if not self.account_client.is_logged_in
+                    else ""
+                )
+                fallback_url = f"{self.account_client.site_url}/verify"
+                self.telegram.notify(
+                    "🔔",
+                    tg_title,
+                    f"{tg_detail}{extra_note}".strip(),
+                    username=username,
+                    category="verify",
+                    button_text=f"🔓 เปิดหน้า Verify: {username}",
+                    button_url=fallback_url,
+                )
             return
 
         with self._remote_verify_lock:
@@ -11095,6 +11132,7 @@ class RobloxRejoinerApp:
                         return
                     title_eff = tg_title
                     detail_eff = tg_detail
+            eff_url = (btn_url or "").strip() or f"{self.account_client.site_url}/verify"
             self.telegram.notify(
                 "🔔",
                 title_eff,
@@ -11105,8 +11143,8 @@ class RobloxRejoinerApp:
                 ),
                 username=username,
                 category="verify",
-                button_text=(f"🔓 เปิดหน้า Verify: {username}" if btn_url else ""),
-                button_url=btn_url,
+                button_text=f"🔓 เปิดหน้า Verify: {username}",
+                button_url=eff_url,
             )
 
         def _worker() -> None:
@@ -11123,16 +11161,22 @@ class RobloxRejoinerApp:
                 dev_id, dev_label = self._get_farm_device_identity()
                 vip_on = self.account_client.is_vip
                 eff_ttl = 1200 if vip_on else 600
-                sid, reason = self.account_client.upsert_verify_session(
-                    device_id=dev_id,
-                    device_label=dev_label,
-                    username=username,
-                    pid=pid,
-                    frame_b64=b64 if not cap_err else "",
-                    frame_w=fw,
-                    frame_h=fh,
-                    ttl_seconds=eff_ttl,
-                )
+                sid = None
+                reason = ""
+                for _up_try in range(2):
+                    sid, reason = self.account_client.upsert_verify_session(
+                        device_id=dev_id,
+                        device_label=dev_label,
+                        username=username,
+                        pid=pid,
+                        frame_b64=b64 if not cap_err else "",
+                        frame_w=fw,
+                        frame_h=fh,
+                        ttl_seconds=eff_ttl,
+                    )
+                    if sid or reason in ("migration_required", "not_logged_in", "session_expired"):
+                        break
+                    time.sleep(1.0)
                 if reason == "migration_required":
                     self._remote_verify_table_missing = True
                     self.root.after(
@@ -11143,6 +11187,14 @@ class RobloxRejoinerApp:
                         ),
                     )
                 if not sid:
+                    if reason and reason != "migration_required":
+                        self.root.after(
+                            0,
+                            lambda u=username, r=reason: self.log(
+                                f"⚠️ [{u}] สร้าง Remote Verify session ไม่สำเร็จ ({r}) — แนบลิงก์ /verify แทน",
+                                "warn",
+                            ),
+                        )
                     _send_verify_tg_once()
                     return
 

@@ -220,17 +220,23 @@ class TelegramNotifier:
 
         if safe_detail:
             line += f"\n<code>{safe_detail}</code>"
-        line += f"\n<i>เวลา {ts}</i>"
 
         reply_markup: Optional[dict] = None
         clean_url = (button_url or "").strip()
         if (
-            button_text
-            and clean_url.startswith(("https://", "http://"))
+            clean_url.startswith(("https://", "http://"))
             and "localhost" not in clean_url.lower()
             and "127.0.0.1" not in clean_url
         ):
-            reply_markup = {"inline_keyboard": [[{"text": button_text, "url": clean_url}]]}
+            btn_lbl = (button_text or "🔓 เปิดหน้ากด Verify บนมือถือ").strip()
+            safe_href = html.escape(clean_url, quote=True)
+            safe_lbl = html.escape(btn_lbl)
+            # Always include a clickable HTML link inside the message text as well as the inline button,
+            # so even if Telegram drops reply_markup or the user clicks from a group preview, the link is always there.
+            line += f'\n🔗 <a href="{safe_href}">{safe_lbl}</a>'
+            reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
+
+        line += f"\n<i>เวลา {ts}</i>"
 
         item = (line, disable_notif, reply_markup)
         try:
