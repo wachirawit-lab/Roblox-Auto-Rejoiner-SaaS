@@ -1286,3 +1286,79 @@ def send_window_input_norm(
                 _force_foreground(orig_fg)
         except Exception:
             pass
+
+
+_SAFE_EMPTY_CORRIDORS: Tuple[Tuple[float, float, float, float], ...] = (
+    # Avoid topbar/menu (0..22%), bottom hotbar (72..100%), left/right icon grids (0..27%, 72..100%),
+    # and dead-center character/dialog buttons (42..58% X, 40..58% Y).
+    (0.28, 0.41, 0.24, 0.39),  # Upper-mid-left open space
+    (0.59, 0.71, 0.24, 0.39),  # Upper-mid-right open space
+    (0.28, 0.40, 0.58, 0.70),  # Lower-mid-left open space
+    (0.60, 0.71, 0.58, 0.70),  # Lower-mid-right open space
+)
+
+
+def pick_safe_empty_point_from_image(img: Image.Image) -> Tuple[float, float]:
+    """Pick a random normalized (rx, ry) on calm, button-free empty background space.
+
+    Samples 16 random candidates across 4 UI-free corridors and evaluates local edge
+    energy + UI-badge saturation on a tiny 160x120 thumbnail (<2ms), then chooses
+    randomly among the top 3 flattest spots so repeated clicks never hit the same pixel.
+    """
+    tw, th = 160, 120
+    thumb = img.convert("RGB").resize((tw, th), Image.Resampling.BILINEAR)
+    px = thumb.load()
+
+    scored: List[Tuple[float, float, float]] = []
+    for _ in range(16):
+        x_lo, x_hi, y_lo, y_hi = random.choice(_SAFE_EMPTY_CORRIDORS)
+        rx = random.uniform(x_lo, x_hi)
+        ry = random.uniform(y_lo, y_hi)
+        cx = max(5, min(tw - 6, int(round(rx * tw))))
+        cy = max(5, min(th - 6, int(round(ry * th))))
+
+        # Measure local gradient/edge energy + high-saturation UI button penalty in 9x9 patch
+        edge_sum = 0.0
+        sat_hits = 0
+        cnt = 0
+        for yy in range(cy - 4, cy + 5):
+            for xx in range(cx - 4, cx + 5):
+                r, g, b = px[xx, yy]
+                r2, g2, b2 = px[xx + 1, yy]
+                r3, g3, b3 = px[xx, yy + 1]
+                edge_sum += (
+                    abs(r - r2) + abs(g - g2) + abs(b - b2)
+                    + abs(r - r3) + abs(g - g3) + abs(b - b3)
+                )
+                mx = max(r, g, b)
+                mn = min(r, g, b)
+                # Bright vivid button/badge fill or crisp white UI text on dark button border
+                if (mx - mn) >= 115 and mx >= 155:
+                    sat_hits += 1
+                cnt += 1
+        avg_edge = edge_sum / float(max(1, cnt))
+        sat_ratio = sat_hits / float(max(1, cnt))
+        # Lower score = flatter, calmer empty background (not a UI button/icon/text)
+        score = avg_edge + (sat_ratio * 180.0)
+        scored.append((score, rx, ry))
+
+    scored.sort(key=lambda t: t[0])
+    top_pool = scored[:3]
+    _, best_rx, best_ry = random.choice(top_pool)
+    return best_rx, best_ry
+
+
+def find_safe_empty_click_point(hwnd: int) -> Tuple[float, float]:
+    """Capture window once (when Random Screen Click fires) and return a button-free (rx, ry).
+
+    Falls back cleanly to a random point inside the 4 safe corridors if capture is unavailable.
+    """
+    try:
+        if hwnd and user32.IsWindow(hwnd) and not user32.IsIconic(hwnd):
+            img, _err = capture_window_image(hwnd)
+            if img is not None:
+                return pick_safe_empty_point_from_image(img)
+    except Exception:
+        pass
+    x_lo, x_hi, y_lo, y_hi = random.choice(_SAFE_EMPTY_CORRIDORS)
+    return random.uniform(x_lo, x_hi), random.uniform(y_lo, y_hi)

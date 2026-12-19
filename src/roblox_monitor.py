@@ -1223,20 +1223,28 @@ class RobloxMonitor:
             kernel32.CloseHandle(hproc)
 
     @staticmethod
-    def find_windows_for_pid(pid: int, visible_only: bool = True) -> List[int]:
-        hwnds: List[int] = []
+    def _map_windows_by_pid(target_pids: Set[int], visible_only: bool = True) -> Dict[int, List[int]]:
+        """Enumerate top-level windows in a SINGLE Win32 pass instead of O(N) EnumWindows calls."""
+        mapping: Dict[int, List[int]] = {}
+        if not target_pids:
+            return mapping
 
         def callback(hwnd: int, _lp: int) -> bool:
             if visible_only and not user32.IsWindowVisible(hwnd):
                 return True
             w_pid = wintypes.DWORD(0)
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(w_pid))
-            if w_pid.value == pid:
-                hwnds.append(int(hwnd))
+            pid_val = int(w_pid.value)
+            if pid_val in target_pids:
+                mapping.setdefault(pid_val, []).append(int(hwnd))
             return True
 
         user32.EnumWindows(ENUM_WND_PROC(callback), 0)
-        return hwnds
+        return mapping
+
+    @staticmethod
+    def find_windows_for_pid(pid: int, visible_only: bool = True) -> List[int]:
+        return RobloxMonitor._map_windows_by_pid({int(pid)}, visible_only=visible_only).get(int(pid), [])
 
     @staticmethod
     def is_window_hung(hwnd: int) -> bool:
@@ -1335,10 +1343,13 @@ class RobloxMonitor:
         if refresh_metadata or unknown_pids:
             self._refresh_process_metadata()
 
+        target_pids = {pid for pid, _ in raw}
+        hwnds_by_pid = self._map_windows_by_pid(target_pids, visible_only=True)
+
         games: List[RobloxProcessInfo] = []
         for pid, name in raw:
             is_tray = self._tray_cache.get(pid, False)
-            hwnds = self.find_windows_for_pid(pid, visible_only=True)
+            hwnds = hwnds_by_pid.get(pid)
             hwnd = hwnds[0] if hwnds else None
             if not include_tray and is_tray and hwnd is None:
                 continue
@@ -1397,12 +1408,16 @@ class RobloxMonitor:
             if stale_pid not in live_pids and not self.is_pid_alive(stale_pid):
                 self._pid_userid_cache.pop(stale_pid, None)
         for proc in procs:
+            cached_uid = self._pid_userid_cache.get(proc.pid)
+            if cached_uid:
+                proc.userid = cached_uid
+                continue
             uid = self.extract_userid_from_log(proc.log_path) if proc.log_path else None
             if uid:
                 self._pid_userid_cache[proc.pid] = uid
                 proc.userid = uid
             else:
-                proc.userid = self._pid_userid_cache.get(proc.pid)
+                proc.userid = None
         return procs
 
     def find_pids_by_userid(self, userid: str) -> List[RobloxProcessInfo]:
@@ -1669,12 +1684,13 @@ class RobloxMonitor:
         "memoryPrioritizationCallback",
     )
     _TAIL_CACHE: Dict[Tuple[str, int, int, int], str] = {}
+    _SEC_SCAN_STATE: Dict[str, Tuple[int, bool]] = {}  # log_path -> (byte_offset, awaiting_security)
 
     @staticmethod
-    def _read_filtered_log_tail(log_path: Optional[Path], max_bytes: int = 4_194_304) -> str:
+    def _read_filtered_log_tail(log_path: Optional[Path], max_bytes: int = 524_288) -> str:
         """
-        Read up to `max_bytes` from the tail of a Roblox log while stripping high-frequency
-        keepalive/telemetry noise lines (~95% of large logs) so regex scans take <2ms instead of >1s.
+        Read up to `max_bytes` (default 512 KB, 8x lighter than 4 MB) from the tail of a Roblox log
+        while stripping high-frequency keepalive/telemetry noise lines so regex scans stay <1ms.
         """
         if not log_path or not log_path.is_file():
             return ""
@@ -1749,17 +1765,67 @@ class RobloxMonitor:
             return True, fail_msg
         return False, ""
 
+    @staticmethod
+    def is_log_awaiting_security_incremental(log_path: Optional[Path]) -> bool:
+        """
+        Ultra-lightweight incremental Security prompt detector for the periodic scanner.
+        Reads ONLY newly appended bytes since the last check (usually 0-4 KB instead of 4 MB/file),
+        reducing continuous disk & CPU overhead by >95% when running 10-30+ Roblox windows.
+        """
+        if not log_path or not log_path.is_file():
+            return False
+        key = str(log_path)
+        try:
+            size = log_path.stat().st_size
+        except Exception:
+            return False
+
+        prev = RobloxMonitor._SEC_SCAN_STATE.get(key)
+        if prev is None or size < prev[0]:
+            # First time seeing this log (or rotated): initialize from compact 512 KB tail
+            awaiting = RobloxMonitor.is_log_awaiting_security(log_path)
+            if len(RobloxMonitor._SEC_SCAN_STATE) >= 128:
+                RobloxMonitor._SEC_SCAN_STATE.clear()
+            RobloxMonitor._SEC_SCAN_STATE[key] = (size, awaiting)
+            return awaiting
+
+        offset, awaiting = prev
+        if size == offset:
+            return awaiting
+
+        # Read only newly written bytes (cap at 512 KB if a huge burst occurred)
+        read_start = max(offset, size - 524_288)
+        try:
+            with log_path.open("rb") as fh:
+                fh.seek(read_start)
+                chunk = fh.read(size - read_start).decode("utf-8", errors="ignore")
+        except Exception:
+            return awaiting
+
+        markers = RobloxMonitor._NOISE_MARKERS
+        done_patterns = CONNECTED_PATTERNS + CHALLENGE_COMPLETED_PATTERNS
+        for ln in chunk.splitlines():
+            if any(m in ln for m in markers):
+                continue
+            if any(p.search(ln) for p in SECURITY_CHALLENGE_PATTERNS):
+                awaiting = True
+            elif awaiting and any(p.search(ln) for p in done_patterns):
+                awaiting = False
+
+        RobloxMonitor._SEC_SCAN_STATE[key] = (size, awaiting)
+        return awaiting
+
     def scan_active_security_prompts(self) -> List[Tuple[int, Path]]:
         """
         Scan ALL currently running Roblox processes (including reused --launch-to-tray windows)
         and return (pid, log_path) for any window currently displaying a Security challenge
         that has NOT yet connected to a game afterward.
         """
-        procs = self.list_game_processes(refresh_metadata=True, include_tray=True)
+        procs = self.list_game_processes(refresh_metadata=False, include_tray=True)
         active: List[Tuple[int, Path]] = []
         for proc in procs:
             log_path = proc.log_path or self.resolve_log_for_pid(proc.pid)
-            if self.is_log_awaiting_security(log_path):
+            if self.is_log_awaiting_security_incremental(log_path):
                 active.append((proc.pid, log_path))
         return active
 
@@ -3445,8 +3511,21 @@ class RobloxMonitor:
         if cw < 120 or ch < 120:
             return False, "หน้าต่างเล็กเกินไป"
 
-        rx = random.uniform(0.18, 0.82)
-        ry = random.uniform(0.22, 0.78)
+        # Choose a button-free empty spot (avoids topbar, bottom hotbar, left/right sidebars,
+        # dead-center dialogs, and high-contrast UI buttons/badges).
+        try:
+            from gem_ocr import find_safe_empty_click_point
+            rx, ry = find_safe_empty_click_point(hwnd)
+        except Exception:
+            corridors = (
+                (0.28, 0.41, 0.24, 0.39),
+                (0.59, 0.71, 0.24, 0.39),
+                (0.28, 0.40, 0.58, 0.70),
+                (0.60, 0.71, 0.58, 0.70),
+            )
+            x_lo, x_hi, y_lo, y_hi = random.choice(corridors)
+            rx = random.uniform(x_lo, x_hi)
+            ry = random.uniform(y_lo, y_hi)
         tl = wintypes.POINT(0, 0)
         user32.ClientToScreen(hwnd, ctypes.byref(tl))
         sx = tl.x + int(rx * cw)

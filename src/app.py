@@ -1891,7 +1891,7 @@ class RobloxRejoinerApp:
         self.var_rand_click_enabled = tk.BooleanVar(value=False)
         self._make_check(
             rclick_row,
-            "🖱 สุ่มคลิกหน้าจอสลับทีละไอดี (เวลาไม่ซ้ำกัน)",
+            "🖱 สุ่มคลิกจุดว่างปลอดภัยสลับทีละไอดี (หลบปุ่ม/HUD อัตโนมัติ)",
             self.var_rand_click_enabled,
             command=self._on_rand_click_toggle,
         ).pack(side="left")
@@ -4244,6 +4244,13 @@ class RobloxRejoinerApp:
             ts = datetime.now().strftime("%H:%M:%S")
             self.txt_log.configure(state="normal")
             self.txt_log.insert("end", f"[{ts}] {message}\n", level)
+            # Keep tk.Text bounded (max ~1,200 lines) so long overnight runs never slow down the GUI thread
+            try:
+                line_cnt = int(str(self.txt_log.index("end-1c")).split(".")[0])
+                if line_cnt > 1250:
+                    self.txt_log.delete("1.0", f"{line_cnt - 1000}.0")
+            except Exception:
+                pass
             self.txt_log.see("end")
             self.txt_log.configure(state="disabled")
 
@@ -4272,13 +4279,13 @@ class RobloxRejoinerApp:
 
     def _schedule_status_poll(self) -> None:
         self._update_status_bar()
-        self.root.after(3000, self._schedule_status_poll)
+        self.root.after(4000, self._schedule_status_poll)
 
     def _schedule_idle_status_sync(self) -> None:
         """Continuously detect running/closed Roblox windows per account even when idle."""
         if not self.is_running and self.accounts and not self._idle_sync_busy:
             self._detect_running_statuses_async(log_summary=False)
-        self.root.after(5000, self._schedule_idle_status_sync)
+        self.root.after(8000, self._schedule_idle_status_sync)
 
     def _detect_running_statuses_async(self, log_summary: bool = False) -> None:
         """Resolve missing UserIDs (via Roblox public API) and match live Roblox windows."""
@@ -5309,7 +5316,7 @@ class RobloxRejoinerApp:
                 self.root.after(0, lambda: self._handle_global_security_scan(found))
 
             threading.Thread(target=_scan, daemon=True).start()
-        self.root.after(2500, self._schedule_security_scan)
+        self.root.after(3500, self._schedule_security_scan)
 
     def _find_username_for_pid(self, pid: int) -> str:
         for u, st in self.tracked_states.items():
@@ -5744,44 +5751,81 @@ class RobloxRejoinerApp:
         return "skip"
 
     def _update_status_bar(self) -> None:
-        status = self.controller.get_status()
-        rbx_count = self.monitor.count_game_clients()
-        used_gb, total_gb, pct = self.monitor.get_system_ram_gb()
-        self.lbl_roblox_count.configure(text=f"   |   จอ Roblox: {rbx_count}")
-        ram_color = ACCENT_RED_HOVER if pct >= 90 else (ACCENT_AMBER if pct >= 80 else FG_MUTED)
-        self.lbl_ram_usage.configure(text=f"   |   RAM: {used_gb}/{total_gb} GB ({pct}%)", fg=ram_color)
+        """Poll RAM/Roblox counts asynchronously off the Tkinter main thread (eliminates periodic UI stutter)."""
+        if getattr(self, "_status_bar_busy", False):
+            return
+        self._status_bar_busy = True
+        ram_folder_snap = self.config.ram_folder or self.var_ram_folder.get().strip()
 
-        if status.connected:
-            ram_info = get_installed_ram_info(self.config.ram_folder or self.var_ram_folder.get().strip())
-            ver_s = f" v{ram_info['version']}" if ram_info.get("version") else ""
-            vis = self.controller.is_main_window_visible()
-            if vis is False:
-                vis_note = " (ซ่อนเบื้องหลัง)"
-            elif status.is_minimized:
-                vis_note = " (พับหน้าต่างอยู่)"
-            else:
-                vis_note = ""
-            self.lbl_ram_status.configure(
-                text=f"● เชื่อมต่อ RAM{ver_s} ({status.account_count} ไอดี){vis_note}",
-                fg=ACCENT_GREEN_HOVER,
-            )
-            if hasattr(self, "btn_toggle_ram_vis"):
-                self.btn_toggle_ram_vis.configure(
-                    text="👁 แสดง RAM" if vis is False else "👁 ซ่อน RAM",
-                    state="normal",
-                )
-        else:
-            has_exe = bool(resolve_ram_exe(self.var_ram_folder.get().strip() or self.config.ram_folder))
-            self.lbl_ram_status.configure(
-                text=(
-                    "● ยังไม่ได้เปิด RAM (กด 'เปิด RAM')"
-                    if has_exe
-                    else "● ยังไม่ได้ติดตั้ง RAM (กด 'โหลด/อัปเดต RAM')"
-                ),
-                fg=ACCENT_AMBER if has_exe else ACCENT_RED_HOVER,
-            )
-            if hasattr(self, "btn_toggle_ram_vis"):
-                self.btn_toggle_ram_vis.configure(text="👁 ซ่อน RAM", state="disabled")
+        def _bg() -> None:
+            try:
+                status = self.controller.get_status()
+                rbx_count = self.monitor.count_game_clients()
+                used_gb, total_gb, pct = self.monitor.get_system_ram_gb()
+                vis: Optional[bool] = None
+                ver_s = ""
+                has_exe = False
+                if status.connected:
+                    now_m = time.monotonic()
+                    cached_info = getattr(self, "_ram_info_cache", None)
+                    cached_at = float(getattr(self, "_ram_info_cache_at", 0.0))
+                    cached_dir = str(getattr(self, "_ram_info_cache_dir", ""))
+                    if cached_info is not None and cached_dir == ram_folder_snap and (now_m - cached_at) < 60.0:
+                        ram_info = cached_info
+                    else:
+                        ram_info = get_installed_ram_info(ram_folder_snap)
+                        self._ram_info_cache = ram_info
+                        self._ram_info_cache_at = now_m
+                        self._ram_info_cache_dir = ram_folder_snap
+                    ver_s = f" v{ram_info['version']}" if ram_info.get("version") else ""
+                    vis = self.controller.is_main_window_visible()
+                else:
+                    has_exe = bool(resolve_ram_exe(ram_folder_snap))
+
+                def _apply() -> None:
+                    try:
+                        self.lbl_roblox_count.configure(text=f"   |   จอ Roblox: {rbx_count}")
+                        ram_color = ACCENT_RED_HOVER if pct >= 90 else (ACCENT_AMBER if pct >= 80 else FG_MUTED)
+                        self.lbl_ram_usage.configure(
+                            text=f"   |   RAM: {used_gb}/{total_gb} GB ({pct}%)", fg=ram_color
+                        )
+                        if status.connected:
+                            if vis is False:
+                                vis_note = " (ซ่อนเบื้องหลัง)"
+                            elif status.is_minimized:
+                                vis_note = " (พับหน้าต่างอยู่)"
+                            else:
+                                vis_note = ""
+                            self.lbl_ram_status.configure(
+                                text=f"● เชื่อมต่อ RAM{ver_s} ({status.account_count} ไอดี){vis_note}",
+                                fg=ACCENT_GREEN_HOVER,
+                            )
+                            if hasattr(self, "btn_toggle_ram_vis"):
+                                self.btn_toggle_ram_vis.configure(
+                                    text="👁 แสดง RAM" if vis is False else "👁 ซ่อน RAM",
+                                    state="normal",
+                                )
+                        else:
+                            self.lbl_ram_status.configure(
+                                text=(
+                                    "● ยังไม่ได้เปิด RAM (กด 'เปิด RAM')"
+                                    if has_exe
+                                    else "● ยังไม่ได้ติดตั้ง RAM (กด 'โหลด/อัปเดต RAM')"
+                                ),
+                                fg=ACCENT_AMBER if has_exe else ACCENT_RED_HOVER,
+                            )
+                            if hasattr(self, "btn_toggle_ram_vis"):
+                                self.btn_toggle_ram_vis.configure(text="👁 ซ่อน RAM", state="disabled")
+                    except Exception:
+                        pass
+
+                self.root.after(0, _apply)
+            except Exception:
+                pass
+            finally:
+                self._status_bar_busy = False
+
+        threading.Thread(target=_bg, daemon=True).start()
 
     # ── Managed RAM Engine (Phase 1–4: Updater, Settings, Visibility, Accounts) ─
 
@@ -10051,8 +10095,10 @@ class RobloxRejoinerApp:
                         disconnected = True
                         reason = f"PID ซ้อนเป็นของไอดี {owner} — คืนให้เจ้าของจริงแล้วเตรียม Rejoin ใหม่"
                     else:
-                        self._remember_userid(username, st.userid)
-                        self._deduplicate_same_userid(username, st, cfg)
+                        # Avoid O(N^2) per-account rescan: _sync_all_states_by_userid() already deduplicated all live PIDs
+                        # at the top of this watchdog tick; only deduplicate here if a brand-new UserID was just learned.
+                        if self._remember_userid(username, st.userid):
+                            self._deduplicate_same_userid(username, st, cfg)
                 self._update_account_badge(username, st.status, st.status_detail)
 
                 # If kicked with Error 276 / 273 (same account launched on another device):
