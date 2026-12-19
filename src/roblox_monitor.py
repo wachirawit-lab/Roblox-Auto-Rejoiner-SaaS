@@ -890,8 +890,8 @@ class RobloxMonitor:
         )
         rc = wintypes.RECT()
         if user32.GetWindowRect(first_hwnd, ctypes.byref(rc)):
-            actual_w = max(200, rc.right - rc.left)
-            actual_h = max(150, rc.bottom - rc.top)
+            actual_w = max(160, rc.right - rc.left)
+            actual_h = max(120, rc.bottom - rc.top)
         else:
             actual_w, actual_h = int(width), int(height)
 
@@ -905,7 +905,7 @@ class RobloxMonitor:
         elif actual_w * cols <= work_w:
             step_x = float(actual_w)
         else:
-            step_x = max(24.0, (work_w - actual_w) / float(cols - 1))
+            step_x = max(16.0, (work_w - actual_w) / float(cols - 1))
 
         # Vertical step: fit `num_rows` cleanly across work_h (overlapping evenly if needed)
         if num_rows == 1:
@@ -913,7 +913,7 @@ class RobloxMonitor:
         elif actual_h * num_rows <= work_h:
             step_y = float(actual_h)
         else:
-            step_y = max(32.0, (work_h - actual_h) / float(num_rows - 1))
+            step_y = max(20.0, (work_h - actual_h) / float(num_rows - 1))
 
         # Position in clean reading order (left-to-right, top-to-bottom) with neat Z-order cascade
         prev_hwnd = None

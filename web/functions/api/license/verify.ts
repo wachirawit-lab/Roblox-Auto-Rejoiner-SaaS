@@ -11,7 +11,11 @@ interface LicenseRow {
   expires_at: string;
   status: string;
   is_trial: boolean;
+  last_seen_at: string | null;
+  app_version: string | null;
 }
+
+const LAST_SEEN_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   try {
@@ -32,7 +36,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const db = new SupabaseAdmin(env);
     const rows = await db.select<LicenseRow>(
       "licenses",
-      `license_key=eq.${encodeURIComponent(licenseKey)}&select=id,user_id,license_key,hwid,expires_at,status,is_trial`
+      `license_key=eq.${encodeURIComponent(licenseKey)}&select=id,user_id,license_key,hwid,expires_at,status,is_trial,last_seen_at,app_version`
     );
 
     if (!rows.length) {
@@ -87,11 +91,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       }
     }
 
-    await db.update("licenses", `id=eq.${encodeURIComponent(lic.id)}`, {
-      hwid: boundHwid,
-      last_seen_at: new Date().toISOString(),
-      app_version: appVersion || null,
-    });
+    const nextVersion = appVersion || null;
+    const lastSeenMs = lic.last_seen_at ? new Date(lic.last_seen_at).getTime() : 0;
+    const shouldUpdateLicense =
+      !lic.hwid ||
+      lic.app_version !== nextVersion ||
+      Number.isNaN(lastSeenMs) ||
+      now - lastSeenMs >= LAST_SEEN_UPDATE_INTERVAL_MS;
+
+    if (shouldUpdateLicense) {
+      await db.update("licenses", `id=eq.${encodeURIComponent(lic.id)}`, {
+        hwid: boundHwid,
+        last_seen_at: new Date().toISOString(),
+        app_version: nextVersion,
+      });
+    }
 
     const latestRelease = await getSyncedLatestRelease(db, env, request.url);
 

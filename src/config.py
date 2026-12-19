@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.9"
+APP_VERSION = "1.4.10"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -236,9 +236,9 @@ def load_config() -> AppConfig:
         if isinstance(raw.get("auto_resize_windows"), bool):
             cfg.auto_resize_windows = raw["auto_resize_windows"]
         if isinstance(raw.get("window_width"), (int, float)):
-            cfg.window_width = max(320, int(raw["window_width"]))
+            cfg.window_width = max(200, int(raw["window_width"]))
         if isinstance(raw.get("window_height"), (int, float)):
-            cfg.window_height = max(240, int(raw["window_height"]))
+            cfg.window_height = max(150, int(raw["window_height"]))
         if isinstance(raw.get("windows_per_row"), (int, float)):
             cfg.windows_per_row = max(1, min(20, int(raw["windows_per_row"])))
         if isinstance(raw.get("auto_trim_ram"), bool):

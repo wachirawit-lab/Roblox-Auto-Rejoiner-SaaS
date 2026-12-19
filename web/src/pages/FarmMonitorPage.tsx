@@ -58,8 +58,8 @@ type Lang = "th" | "en";
 type StatusFilter = "all" | "online" | "verify" | "disconnected" | "banned";
 
 const PAGE_SIZE = 25;
-const STALE_NODE_MS = 25 * 60_000; // 25 min (> 15m desktop steady heartbeat + jitter)
-const SMART_POLL_MS = 60_000; // Poll every 60s only while tab is visible & user is active
+const STALE_NODE_MS = 45 * 60_000; // 45 min (> 30m desktop steady heartbeat + jitter)
+const SMART_POLL_MS = 120_000; // Poll every 120s only while tab is visible & user is active
 const IDLE_PAUSE_MS = 5 * 60_000; // Auto-pause polling after 5 min of inactivity
 
 function formatDuration(sec: number): string {
@@ -526,7 +526,7 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                {lang === "th" ? "Smart Sync (60 วิ)" : "Smart Sync (60s)"}
+                {lang === "th" ? "Smart Sync (2 นาที)" : "Smart Sync (2m)"}
               </span>
             )}
           </div>
@@ -806,8 +806,8 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
             </p>
             <p className="mt-1.5 text-xs text-slate-500">
               {lang === "th"
-                ? "เปิดโปรแกรม SAAS (Roblox Smart Auto-rejoin & Account System) แล้วกด '👤 เข้าสู่ระบบ' ด้วยอีเมลเดียวกัน จากนั้นติ๊กถูก '📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard' (ส่งทันทีเมื่อสถานะเปลี่ยน + เช็กทุก 15 นาที • ไม่ใช้ Executor ปลอดภัย 100%)"
-                : "Sign into the same account in SAAS (Roblox Smart Auto-rejoin & Account System) desktop app and enable 'Send farm status to Web Dashboard' (event-driven + 15m heartbeat, 0% Executor)."}
+                ? "เปิดโปรแกรม SAAS (Roblox Smart Auto-rejoin & Account System) แล้วกด '👤 เข้าสู่ระบบ' ด้วยอีเมลเดียวกัน จากนั้นติ๊กถูก '📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard' (อัปเดตเมื่อสถานะเปลี่ยน + เช็กทุก 30 นาที • ไม่ใช้ Executor ปลอดภัย 100%)"
+                : "Sign into the same account in SAAS (Roblox Smart Auto-rejoin & Account System) desktop app and enable 'Send farm status to Web Dashboard' (event-driven + 30m heartbeat, 0% Executor)."}
             </p>
             {enrichedNodes.length === 0 && (
               <button

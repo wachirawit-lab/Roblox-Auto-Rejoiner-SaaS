@@ -384,7 +384,7 @@ class RobloxRejoinerApp:
         )
         settings_menu.add_separator()
         settings_menu.add_command(
-            label="โหมด 100 จอ (กราฟิกต่ำสุด + 15 FPS + ปิดเสียง)",
+            label="โหมด 100 จอ (กราฟิกต่ำสุด + 5 FPS + จอเล็กสุด + ปิดเสียง)",
             command=self.apply_ultra_low_10_mode,
         )
         settings_menu.add_command(
@@ -1390,9 +1390,11 @@ class RobloxRejoinerApp:
         res_row.pack(fill="x", pady=(2, 5))
         tk.Label(res_row, text="ขนาดจอ:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         self.var_res_preset = tk.StringVar(value="480x360")
-        self._make_radio(res_row, "เล็กสุด", self.var_res_preset, "480x360").pack(side="left", padx=(4, 6))
-        self._make_radio(res_row, "640x480", self.var_res_preset, "640x480").pack(side="left", padx=(0, 6))
-        self._make_radio(res_row, "800x600", self.var_res_preset, "800x600").pack(side="left", padx=(0, 10))
+        self._make_radio(res_row, "240x180", self.var_res_preset, "240x180").pack(side="left", padx=(4, 5))
+        self._make_radio(res_row, "320x240", self.var_res_preset, "320x240").pack(side="left", padx=(0, 5))
+        self._make_radio(res_row, "480x360", self.var_res_preset, "480x360").pack(side="left", padx=(0, 5))
+        self._make_radio(res_row, "640x480", self.var_res_preset, "640x480").pack(side="left", padx=(0, 5))
+        self._make_radio(res_row, "800x600", self.var_res_preset, "800x600").pack(side="left", padx=(0, 8))
         tk.Label(res_row, text="แถวละ:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD).pack(side="left")
         self.var_per_row = tk.StringVar(value="5")
         self._make_entry(res_row, self.var_per_row, width=4).pack(side="left", padx=(4, 4))
@@ -1402,7 +1404,7 @@ class RobloxRejoinerApp:
         opt_btns1.pack(fill="x", pady=(0, 4))
         self._make_btn(
             opt_btns1,
-            "โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)",
+            "โหมด 100 จอ (Lv1 + 5FPS + 240x180 + ปิดเสียง)",
             self.apply_ultra_low_10_mode,
             bg="#1F4A34",
             hover=ACCENT_GREEN,
@@ -1626,7 +1628,7 @@ class RobloxRejoinerApp:
         self.var_live_monitor = tk.BooleanVar(value=False)
         self._make_check(
             inner,
-            "📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard (ส่งทันทีเมื่อสถานะเปลี่ยน / เช็กทุก 15 นาที)",
+            "📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard (อัปเดตเมื่อสถานะเปลี่ยน / เช็กทุก 30 นาที)",
             self.var_live_monitor,
             command=self._on_live_monitor_toggle,
         ).pack(anchor="w", pady=(3, 0))
@@ -2097,7 +2099,7 @@ class RobloxRejoinerApp:
         self.var_stealth_hide.set(self.config.stealth_hide_windows)
         self.var_auto_mute.set(self.config.auto_mute_audio)
         preset = f"{self.config.window_width}x{self.config.window_height}"
-        if preset not in ("480x360", "640x480", "800x600"):
+        if preset not in ("240x180", "320x240", "480x360", "640x480", "800x600"):
             preset = "480x360"
         self.var_res_preset.set(preset)
         self.var_per_row.set(str(self.config.windows_per_row))
@@ -4298,7 +4300,7 @@ class RobloxRejoinerApp:
         return True
 
     def _schedule_license_heartbeat(self) -> None:
-        """Re-verify License Key every 30 minutes when connected to a License Server."""
+        """Re-verify License Key every 6 hours (±20m jitter) to stay well within Cloudflare Free 100k req/day at 1,000+ users."""
         if self.license_client.is_enforced and self.config.license_key:
             def _hb() -> None:
                 res = self.license_client.verify(self.config.license_key)
@@ -4315,7 +4317,8 @@ class RobloxRejoinerApp:
                         "warn",
                     )
             threading.Thread(target=_hb, daemon=True).start()
-        self.root.after(30 * 60 * 1000, self._schedule_license_heartbeat)
+        next_ms = int((6 * 3600 + random.uniform(-1200, 1200)) * 1000)
+        self.root.after(next_ms, self._schedule_license_heartbeat)
 
     def _update_account_buttons(self) -> None:
         if not hasattr(self, "btn_account_login"):
@@ -6236,12 +6239,12 @@ class RobloxRejoinerApp:
     # ── Header Actions ──────────────────────────────────────────────────────────
 
     def apply_ultra_low_10_mode(self) -> None:
-        ok, msg = self.monitor.apply_lowest_graphics_settings(fps_cap=15, mute_audio=True)
-        self.log(f"🚀 [โหมด 100 จอ] {msg}", "success" if ok else "error")
+        ok, msg = self.monitor.apply_lowest_graphics_settings(fps_cap=5, mute_audio=True)
+        self.log(f"🚀 [โหมด 100 จอ] {msg} | ตั้งขนาดจอเล็กสุด 240x180 (Roblox จะย่อให้เล็กที่สุดเท่าที่รองรับ)", "success" if ok else "error")
         self.var_auto_trim_ram.set(True)
         self.var_auto_resize.set(True)
         self.var_auto_mute.set(True)
-        self.var_res_preset.set("480x360")
+        self.var_res_preset.set("240x180")
         self._save_current_config()
         self.trim_ram_now()
 
@@ -6333,7 +6336,7 @@ class RobloxRejoinerApp:
             return lbl_num
 
         lbl_normal = _make_card(0, "โหมดปกติ", "กราฟิกปกติ\nเปิดหน้าต่างไว้", ACCENT_BLUE_HOVER)
-        lbl_low = _make_card(1, "โหมด 100 จอ", "Lv1 + 15FPS + ปิดเสียง\n+ ล้าง RAM อัตโนมัติ", ACCENT_GREEN_HOVER)
+        lbl_low = _make_card(1, "โหมด 100 จอ", "Lv1 + 5FPS + 240x180\n+ ปิดเสียง + ล้าง RAM", ACCENT_GREEN_HOVER)
         lbl_ultra = _make_card(2, "โหมดสูงสุด", "โหมด 100 จอ +\nพับจอ + Pagefile", "#A29BFE")
 
         # Bottleneck & Recommendations
@@ -10322,7 +10325,7 @@ class RobloxRejoinerApp:
             self._last_farm_push_at = 0.0
             self._last_farm_sig = ""
             self.log(
-                "📡 เปิดส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard แล้ว (อัปเดตทันทีเมื่อสถานะเปลี่ยน + เช็กชีพจรทุก 15 นาที)",
+                "📡 เปิดส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard แล้ว (อัปเดตเมื่อสถานะเปลี่ยน + เช็กทุก 30 นาที)",
                 "info",
             )
         else:
@@ -10466,7 +10469,7 @@ class RobloxRejoinerApp:
                 game_name = self.config.selected_game_name or ""
                 place_id = self.var_ram_place_id.get().strip() or self.config.ram_place_id
                 now = time.monotonic()
-                if self._last_farm_push_at == 0.0 or (now - self._last_farm_push_at) >= 15.0:
+                if self._last_farm_push_at == 0.0 or (now - self._last_farm_push_at) >= 60.0:
                     self._farm_push_busy = True
 
                     def _bg() -> None:
@@ -10476,14 +10479,14 @@ class RobloxRejoinerApp:
                             )
                             now_bg = time.monotonic()
                             changed = sig != self._last_farm_sig
-                            steady_interval = 900.0 + self._farm_heartbeat_jitter_sec
+                            steady_interval = 1800.0 + self._farm_heartbeat_jitter_sec
                             due_periodic = (now_bg - self._last_farm_push_at) >= steady_interval
                             if changed or due_periodic or self._last_farm_push_at == 0.0:
                                 ok, reason = self.account_client.push_farm_heartbeat(payload)
                                 if ok:
                                     self._last_farm_push_at = time.monotonic()
                                     self._last_farm_sig = sig
-                                    self._farm_heartbeat_jitter_sec = random.uniform(-30.0, 30.0)
+                                    self._farm_heartbeat_jitter_sec = random.uniform(-90.0, 90.0)
                                     self._farm_last_err_log_at = 0.0
                                 elif reason == "session_expired":
                                     def _handle_expired() -> None:

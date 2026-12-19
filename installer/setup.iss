@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for Roblox Auto Rejoiner
 #define MyAppName "Roblox Auto Rejoiner"
-#define MyAppVersion "1.4.9"
+#define MyAppVersion "1.4.10"
 #define MyAppPublisher "Roblox Auto Rejoiner"
 #define MyAppExeName "RobloxAutoRejoiner.exe"
 

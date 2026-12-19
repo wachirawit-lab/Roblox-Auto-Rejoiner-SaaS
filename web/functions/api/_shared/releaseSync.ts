@@ -98,19 +98,34 @@ export async function syncBundledReleaseToSupabase(
   return manifest;
 }
 
+const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
+let cachedRelease: ReleaseManifest | null = null;
+let cachedReleaseExpiresAt = 0;
+
 export async function getSyncedLatestRelease(
   db: SupabaseAdmin,
   env: Env,
   requestUrl: string
 ): Promise<ReleaseManifest | null> {
+  const now = Date.now();
+  if (cachedRelease && now < cachedReleaseExpiresAt) {
+    return cachedRelease;
+  }
+
   const manifest = await syncBundledReleaseToSupabase(db, env, requestUrl);
   const rows = await db.select<ReleaseManifest>(
     "app_releases",
     "select=version,download_url,sha256,changelog,is_mandatory,published_at&order=published_at.desc&limit=10"
   );
+  let latest: ReleaseManifest | null = manifest;
   if (rows.length > 0) {
     rows.sort((a, b) => compareVersionsDesc(a.version || "", b.version || ""));
-    return rows[0];
+    latest = rows[0];
   }
-  return manifest;
+
+  if (latest) {
+    cachedRelease = latest;
+    cachedReleaseExpiresAt = now + RELEASE_CACHE_TTL_MS;
+  }
+  return latest;
 }
