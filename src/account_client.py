@@ -303,7 +303,7 @@ class AccountClient:
         )
         return str(res.get("message") or f"ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ {clean_email} แล้ว")
 
-    def login_with_google(self, cancel_event: Optional[threading.Event] = None, timeout_sec: float = 120.0) -> Dict[str, Any]:
+    def login_with_google(self, cancel_event: Optional[threading.Event] = None, timeout_sec: float = 300.0) -> Dict[str, Any]:
         """
         Launch website Google OAuth via default browser and receive session securely
         via POST to an ephemeral 127.0.0.1 loopback server protected by a CSPRNG state nonce.

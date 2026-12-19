@@ -5,6 +5,7 @@ const STORAGE_KEY = "rbx_desktop_oauth_handoff";
 export interface DesktopHandoffTarget {
   port: number;
   state: string;
+  createdAt?: number;
 }
 
 export function captureDesktopParamsFromUrl(): DesktopHandoffTarget | null {
@@ -20,7 +21,7 @@ export function captureDesktopParamsFromUrl(): DesktopHandoffTarget | null {
     if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(rawState)) return null;
 
-    const target: DesktopHandoffTarget = { port, state: rawState };
+    const target: DesktopHandoffTarget = { port, state: rawState, createdAt: Date.now() };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(target));
     return target;
   } catch {
@@ -40,7 +41,11 @@ export function getPendingDesktopTarget(): DesktopHandoffTarget | null {
       typeof parsed.state === "string" &&
       /^[A-Za-z0-9_-]{16,128}$/.test(parsed.state)
     ) {
-      return { port: parsed.port, state: parsed.state };
+      if (typeof parsed.createdAt === "number" && Date.now() - parsed.createdAt > 10 * 60_000) {
+        clearDesktopTarget();
+        return null;
+      }
+      return { port: parsed.port, state: parsed.state, createdAt: parsed.createdAt };
     }
   } catch {
     // ignore malformed sessionStorage
@@ -94,11 +99,12 @@ export async function tryHandoffDesktopSession(): Promise<{
       ok: true,
       email: session.user?.email || "",
     };
-  } catch (err) {
+  } catch {
+    clearDesktopTarget();
     return {
       attempted: true,
       ok: false,
-      error: (err as Error).message || "ไม่สามารถส่ง Session กลับไปยังโปรแกรม Desktop",
+      error: "พอร์ตรับ Session บนโปรแกรมปิดอยู่หรือถูกบล็อกโดยเบราว์เซอร์",
     };
   }
 }
