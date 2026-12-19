@@ -247,7 +247,7 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
                 ชมตัวอย่างการใช้งาน SAAS เปิดหลายจอ ตั้งค่ากันแบน &amp; เฝ้าระวังหลุด 24 ชม.
               </h2>
               <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                ครบในคลิปเดียว: วิธีติดตั้งและโหลด RAM, ตัวหลัก Join + ตัวรอง Follow, ตั้งค่าหน่วง 30 วิ / โหมดเข้มงวดสุดสลับกะทีละตัว, ปกป้องจอ Human Verification และแจ้งเตือน Telegram รีโมตจากนอกบ้าน
+                ครบในคลิปเดียว: วิธีติดตั้งและโหลด RAM, ตัวหลัก Join + ตัวรอง Follow, โหมดสลับกะลดความเสี่ยง, ปกป้องจอ Human Verification และแจ้งเตือน Telegram กดยืนยันจากมือถือได้ทันที
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">

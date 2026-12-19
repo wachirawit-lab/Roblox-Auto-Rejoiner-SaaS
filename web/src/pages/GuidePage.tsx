@@ -40,13 +40,13 @@ const VIDEO_EPISODES: VideoEpisode[] = [
     id: "setup",
     ep: "ตอนที่ 1",
     title: "ติดตั้งและตั้งค่าเริ่มต้นให้พร้อมฟาร์ม",
-    subtitle: "ติดตั้ง RAM ในตัว + รีเซ็ต Multi-Roblox + หน่วง 30 วิ & Preset ปลอดภัย",
+    subtitle: "ติดตั้ง RAM ในตัว + รีเซ็ต Multi-Roblox พร้อมเริ่มใช้งาน",
     poster: "/guides/guide-01-setup.jpg",
     video: "/guides/guide-01-setup.mp4",
     bullets: [
       "กด 'โหลด/อัปเดต RAM' จากในโปรแกรมได้เลย ไม่ต้องโหลดแยก",
       "กด 'รีเซ็ต Multi-Roblox' 1 ครั้งก่อนเปิดหลายจอ",
-      "ค่าเริ่มต้นใหม่: หน่วงระหว่างไอดี 30 วิ + Preset ปลอดภัย",
+      "ตั้งค่าปลอดภัยให้พร้อมใช้งานทันทีตั้งแต่เริ่มเปิดโปรแกรม",
     ],
   },
   {
@@ -140,22 +140,6 @@ const RISK_TIERS = [
 
 const QUICK_HOVER_TIPS = [
   {
-    label: "หน่วงระหว่างไอดี 30 วิ",
-    bullets: [
-      "ค่าเริ่มต้นแนะนำเพื่อป้องกัน HTTP 403 บน Private Server",
-      "ระบบสุ่มบวก/ลบเวลาอัตโนมัติในโหมดปลอดภัย",
-      "ไม่ควรตั้งต่ำกว่า 15 วิ หากเปิดหลายจอบน IP เดียว",
-    ],
-  },
-  {
-    label: "Preset ปลอดภัย (ค่าเริ่มต้น)",
-    bullets: [
-      "สุ่มเวลา ±20%, คูลดาวน์รายไอดี 45 วิ, Burst 3 ครั้ง/15 นาที",
-      "มี Global Panic Brake หยุดอัตโนมัติหากเจอแบนหรือ 529 รัว",
-      "สุ่มลำดับการเปิดไอดีทุกรอบ + เมาส์โค้ง Bezier",
-    ],
-  },
-  {
     label: "โหมดเข้มงวดสุด (สลับทีละตัว)",
     bullets: [
       "ตอนเปลี่ยนกะจะปิดกะเก่า 1 ตัว → พักสุ่ม → เปิดกะใหม่ 1 ตัวสลับกัน",
@@ -210,9 +194,9 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
     {
       num: "1",
       icon: <Download className="h-5 w-5 text-emerald-400" />,
-      title: `ติดตั้งโปรแกรม SAAS (${verTag}) และ RAM ในตัวเดียว`,
+      title: "ติดตั้งโปรแกรม SAAS และ RAM ในตัวเดียว",
       items: [
-        `ดาวน์โหลดและติดตั้งตัวติดตั้ง RobloxAutoRejoiner_Setup_${verTag}.exe จากหน้าแดชบอร์ด`,
+        "ดาวน์โหลดและติดตั้งตัวติดตั้ง SAAS เวอร์ชันล่าสุดจากหน้าแดชบอร์ด",
         'หาก Windows ขึ้นหน้าต่างสีฟ้า "Windows protected your PC" ให้กด More info → Run anyway',
         "กดปุ่ม 'โหลด/อัปเดต RAM' ในตัวโปรแกรมเพื่อดาวน์โหลด Roblox Account Manager อัตโนมัติ พร้อมสำรอง AccountData.json / RAMSettings.ini เดิมไม่ให้สูญหาย",
       ],
@@ -306,7 +290,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
       {/* Hero Banner */}
       <div className="rounded-3xl border border-slate-800 bg-gradient-to-br from-[#161b26] via-[#131722] to-[#0f131c] p-7">
         <div className="inline-flex items-center gap-2 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-300">
-          <BookOpen className="h-3.5 w-3.5" /> คู่มือการตั้งค่าแบบละเอียด + คลิปสอนการ์ตูน Roblox ({verTag})
+          <BookOpen className="h-3.5 w-3.5" /> คู่มือการตั้งค่าและการใช้งาน SAAS
         </div>
         <h1 className="mt-3 text-2xl font-extrabold text-white sm:text-3xl">
           วิธีติดตั้ง ตั้งค่าให้ปลอดภัย และกด Verify จากนอกบ้าน
@@ -349,7 +333,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
-              <Video className="h-3.5 w-3.5" /> คลิปการ์ตูน Roblox สอนการตั้งค่าทีละหัวข้อ (เสียงพากย์ไทย)
+              <Video className="h-3.5 w-3.5" /> คลิปสอนการตั้งค่าทีละหัวข้อ (เสียงพากย์ไทย)
             </div>
             <h2 className="mt-2 text-lg font-extrabold text-white sm:text-xl">
               ดูจบเข้าใจทันทีใน 5 ตอนสั้นๆ
@@ -448,7 +432,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
               เปิดใช้งานกี่ไอดีปลอดภัย vs กี่ไอดีเสี่ยงโดนแบน? (ต่อ 1 IP / อินเทอร์เน็ต)
             </h2>
             <p className="text-xs text-slate-400">
-              ในโปรแกรมมีแถบประเมินความเสี่ยงอัตโนมัติใต้รายชื่อไอดี และตั้งค่าเริ่มต้นเป็น หน่วง 30 วิ + Preset ปลอดภัย ให้แล้ว
+              ในโปรแกรมมีแถบประเมินความเสี่ยงอัตโนมัติใต้รายชื่อไอดี ช่วยแนะนำการตั้งค่าให้เหมาะกับจำนวนจอที่เปิด
             </p>
           </div>
         </div>
