@@ -1,8 +1,8 @@
 {
-  "version": "1.4.10",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.10.exe",
-  "sha256": "a42cebb4ed658040b1c2fb181a3aef7fda59e87769222c95e1cc0168a30d485a",
-  "changelog": "โหมด 100 จอลด FPS เป็น 5 FPS และเพิ่มขนาดจอเล็กสุด 240x180 / 320x240 ช่วยประหยัด RAM และ GPU มากขึ้น, พร้อมปรับปรุงความเสถียรของระบบตรวจสอบสิทธิ์และสถานะฟาร์มหน้าเว็บให้รองรับผู้ใช้งานจำนวนมากได้ลื่นไหลยิ่งขึ้น",
+  "version": "1.4.11",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.11.exe",
+  "sha256": "b14263824d2e6b0814444eecd681b0aeb19153ed5b4f0a942800f6e30201bb6c",
+  "changelog": "อัปเดต Roblox Auto Rejoiner v1.4.11",
   "is_mandatory": false,
-  "published_at": "2026-12-19T07:22:49Z"
+  "published_at": "2026-12-19T08:05:47Z"
 }

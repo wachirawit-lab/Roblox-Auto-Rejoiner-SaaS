@@ -13,7 +13,7 @@ import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from account_client import AccountClient
 from account_dialogs import AccountHubDialog
@@ -43,6 +43,7 @@ from ram_manager import (
     ping_ram_webserver,
     save_ram_settings_ini,
 )
+from gem_ocr import close_popup_if_present, format_gem_compact, scan_windows_for_gems
 from roblox_games import (
     POPULAR_ROBLOX_GAMES,
     extract_place_id_from_text,
@@ -279,6 +280,9 @@ class RobloxRejoinerApp:
         self._farm_heartbeat_jitter_sec: float = random.uniform(-30.0, 30.0)
         self._farm_table_missing: bool = False
         self._farm_last_err_log_at: float = 0.0
+        self._gem_readings: Dict[str, Dict[str, object]] = {}
+        self._gem_scan_busy: bool = False
+        self._last_gem_scan_at: float = 0.0
         self._ui_btn_logged_in: Optional[bool] = None
         self._pid_start_wall_cache: Dict[int, float] = {}
         self._manual_rejoin_lock = threading.Lock()
@@ -306,6 +310,7 @@ class RobloxRejoinerApp:
         self._schedule_license_heartbeat()
         self._schedule_anti_afk_and_macro()
         self._schedule_live_telemetry()
+        self._schedule_gem_ocr()
         self.root.after(6000, self._stealth_sweep)
         import sys
         if "--check" not in sys.argv:
@@ -1633,6 +1638,34 @@ class RobloxRejoinerApp:
             command=self._on_live_monitor_toggle,
         ).pack(anchor="w", pady=(3, 0))
 
+        gem_row = tk.Frame(inner, bg=BG_CARD)
+        gem_row.pack(fill="x", pady=(3, 0))
+        self.var_gem_ocr_enabled = tk.BooleanVar(value=False)
+        self._make_check(
+            gem_row,
+            "💎 อ่าน Gem (เพชรฟ้า) OCR ทุก 30 นาที",
+            self.var_gem_ocr_enabled,
+            command=self._on_gem_ocr_toggle,
+        ).pack(side="left")
+        self.var_gem_ocr_min_size = tk.StringVar(value="480x360")
+        tk.Label(
+            gem_row,
+            text="(ปรับขนาดจออัตโนมัติ)",
+            font=(UI_FONT, 8),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(side="left", padx=(4, 8))
+        self._make_btn(
+            gem_row,
+            "สแกน Gem",
+            self.scan_gems_now,
+            bg="#1E4B63",
+            hover=ACCENT_BLUE,
+            font=(UI_FONT, 8, "bold"),
+            padx=7,
+            pady=2,
+        ).pack(side="left")
+
         # 7. Anti-AFK & Macro / Auto-Click
         tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=7)
         tk.Label(
@@ -2115,6 +2148,10 @@ class RobloxRejoinerApp:
         self.var_rand_click_enabled.set(self.config.random_screen_click_enabled)
         self.var_rand_click_sec.set(str(int(self.config.random_screen_click_interval_sec)))
         self.var_live_monitor.set(self.config.live_monitor_enabled)
+        self.var_gem_ocr_enabled.set(self.config.gem_ocr_enabled)
+        self.var_gem_ocr_min_size.set(
+            self.config.gem_ocr_min_size if self.config.gem_ocr_min_size in ("320x240", "480x360") else "320x240"
+        )
         self._refresh_macro_btn_label()
         self.telegram.configure(
             self.config.telegram_enabled,
@@ -2250,6 +2287,13 @@ class RobloxRejoinerApp:
             license_key=self.var_license_key.get().strip().upper() or self.config.license_key,
             license_api_url=self.config.license_api_url,
             live_monitor_enabled=self.var_live_monitor.get(),
+            gem_ocr_enabled=self.var_gem_ocr_enabled.get(),
+            gem_ocr_interval_min=self.config.gem_ocr_interval_min,
+            gem_ocr_min_size=(
+                self.var_gem_ocr_min_size.get()
+                if self.var_gem_ocr_min_size.get() in ("320x240", "480x360")
+                else "320x240"
+            ),
             username_userids=dict(self.config.username_userids),
             saved_games=list(self.config.saved_games),
             top_games_cache=list(self.config.top_games_cache),
@@ -3335,7 +3379,8 @@ class RobloxRejoinerApp:
                         try:
                             skip = self._get_security_protected_pids()
                             procs = self.monitor.list_game_processes(refresh_metadata=False, include_tray=False)
-                            live_pids = {p.pid for p in procs if p.hwnd}
+                            hwnd_by_pid = {p.pid: p.hwnd for p in procs if p.hwnd}
+                            live_pids = set(hwnd_by_pid.keys())
                             now_bg = time.monotonic()
 
                             if can_check_afk:
@@ -3404,6 +3449,15 @@ class RobloxRejoinerApp:
                                             pool = non_repeat if non_repeat else rc_due
                                             pool.sort(key=lambda item: item[0])
                                             _, rc_pid = pool[0]
+                                            rc_hwnd = hwnd_by_pid.get(rc_pid)
+                                            if rc_hwnd:
+                                                closed_pop, pop_pos = close_popup_if_present(rc_hwnd)
+                                                if closed_pop:
+                                                    uname_pop = self._find_username_for_pid(rc_pid)
+                                                    self.log(
+                                                        f"❎ [{uname_pop}] ปิด Popup (ปุ่ม X {pop_pos}) อัตโนมัติก่อนสุ่มคลิก",
+                                                        "info",
+                                                    )
                                             ok_rc, pos_info = self.monitor.send_random_human_click_to_pid(
                                                 rc_pid, restore_cursor=restore_cur
                                             )
@@ -3434,6 +3488,16 @@ class RobloxRejoinerApp:
                                     if self._physical_mouse_lock.acquire(blocking=False):
                                         try:
                                             if not self._ram_click_busy and not self._security_popups:
+                                                for m_pid, m_hwnd in hwnd_by_pid.items():
+                                                    if m_pid in skip:
+                                                        continue
+                                                    closed_pop, pop_pos = close_popup_if_present(m_hwnd)
+                                                    if closed_pop:
+                                                        uname_pop = self._find_username_for_pid(m_pid)
+                                                        self.log(
+                                                            f"❎ [{uname_pop}] ปิด Popup (ปุ่ม X {pop_pos}) อัตโนมัติก่อน Macro",
+                                                            "info",
+                                                        )
                                                 self._last_macro_at = time.monotonic()
                                                 self._next_macro_delay = self._jittered_seconds(float(mac_iv), min(0.25, jitter_pct), safe_mode)
                                                 n_mac = self.monitor.run_macro_points_on_windows(
@@ -6244,7 +6308,12 @@ class RobloxRejoinerApp:
         self.var_auto_trim_ram.set(True)
         self.var_auto_resize.set(True)
         self.var_auto_mute.set(True)
-        self.var_res_preset.set("240x180")
+        if self.var_gem_ocr_enabled.get():
+            target_sz = self.var_gem_ocr_min_size.get() or "320x240"
+            self.var_res_preset.set(target_sz)
+            self.log(f"💎 คงขนาดจอ {target_sz} เพื่อให้อ่านเลข Gem (เพชรฟ้า) ด้วย OCR ได้", "info")
+        else:
+            self.var_res_preset.set("240x180")
         self._save_current_config()
         self.trim_ram_now()
 
@@ -10404,18 +10473,22 @@ class RobloxRejoinerApp:
                         self._pid_start_wall_cache[pid] = st_ts if st_ts else time.time()
                     online_since_ts = int(self._pid_start_wall_cache[pid])
 
-            rows.append(
-                {
-                    "username": u[:64],
-                    "userid": uid[:32],
-                    "status": status,
-                    "detail": detail[:80],
-                    "pid": pid,
-                    "rejoin_count": rj,
-                    "online_since_ts": online_since_ts,
-                    "mem_mb": int(round(mem_mb)) if mem_mb else 0,
-                }
-            )
+            gem_info = self._gem_readings.get(u) or {}
+            row_item: Dict[str, object] = {
+                "username": u[:64],
+                "userid": uid[:32],
+                "status": status,
+                "detail": detail[:80],
+                "pid": pid,
+                "rejoin_count": rj,
+                "online_since_ts": online_since_ts,
+                "mem_mb": int(round(mem_mb)) if mem_mb else 0,
+            }
+            if gem_info.get("value") is not None:
+                row_item["gem_value"] = int(gem_info["value"])
+                row_item["gem_text"] = str(gem_info.get("text") or "")
+                row_item["gem_updated_at"] = int(gem_info.get("updated_at") or 0)
+            rows.append(row_item)
             sig_parts.append(f"{u}:{status}:{pid or 0}:{rj}")
 
         eff_mode = run_mode_override or self._current_run_mode or ("watchdog" if self.is_running else "idle")
@@ -10526,6 +10599,150 @@ class RobloxRejoinerApp:
         except Exception:
             pass
         self.root.after(10000, self._schedule_live_telemetry)
+
+    def _ensure_gem_ocr_window_size(self) -> Tuple[int, int]:
+        """Auto-enforce 480x360 (smallest preset that gives 100% accurate Gem OCR)."""
+        min_w, min_h = 480, 360
+        self.var_gem_ocr_min_size.set("480x360")
+        cur_preset = self.var_res_preset.get()
+        try:
+            cur_w, cur_h = (int(x) for x in cur_preset.split("x"))
+        except Exception:
+            cur_w, cur_h = 0, 0
+        if cur_w < min_w or cur_h < min_h:
+            self.var_res_preset.set("480x360")
+            self.log(
+                "💎 ปรับขนาดจออัตโนมัติเป็น 480x360 เพื่อให้อ่านเลข Gem (เพชรฟ้า) ได้แม่นยำ",
+                "info",
+            )
+            return min_w, min_h
+        return cur_w, cur_h
+
+    def _on_gem_ocr_toggle(self) -> None:
+        enabled = self.var_gem_ocr_enabled.get()
+        if enabled:
+            w, h = self._ensure_gem_ocr_window_size()
+            self.var_auto_resize.set(True)
+            self._save_current_config()
+            self.log(
+                f"💎 เปิดโหมดอ่าน Gem (เพชรฟ้า) ด้วย PrintWindow + Windows OCR ทุก {self.config.gem_ocr_interval_min or 30} นาที (ขั้นต่ำ {w}x{h})",
+                "success",
+            )
+            self._last_gem_scan_at = 0.0
+        else:
+            self._save_current_config()
+            self.log("💎 ปิดโหมดอ่าน Gem (เพชรฟ้า) แล้ว", "info")
+
+    def _collect_gem_scan_targets(self) -> List[Tuple[str, int, int]]:
+        """Collect [(username, pid, hwnd), ...] for currently open Roblox windows."""
+        procs = self.monitor.list_game_processes_with_userids(refresh_metadata=False)
+        hwnd_by_pid: Dict[int, int] = {}
+        for p in procs:
+            if p.pid and p.hwnd:
+                hwnd_by_pid[p.pid] = p.hwnd
+        targets: List[Tuple[str, int, int]] = []
+        seen_pids: set[int] = set()
+        for username, st in list(self.tracked_states.items()):
+            pid = st.pid if (st.pid and self.monitor.is_pid_alive(st.pid)) else None
+            if not pid or pid in seen_pids:
+                continue
+            hwnd = hwnd_by_pid.get(pid)
+            if not hwnd:
+                continue
+            seen_pids.add(pid)
+            targets.append((username, pid, hwnd))
+        return targets
+
+    def _run_gem_ocr_cycle(self, manual: bool = False) -> None:
+        if self._gem_scan_busy:
+            if manual:
+                self.log("💎 กำลังสแกน Gem รอบก่อนหน้าอยู่ กรุณารอสักครู่", "info")
+            return
+        self._gem_scan_busy = True
+        self._last_gem_scan_at = time.monotonic()
+
+        def _bg() -> None:
+            try:
+                targets = self._collect_gem_scan_targets()
+                if not targets:
+                    if manual:
+                        self.root.after(0, lambda: self.log("💎 ยังไม่พบหน้าต่าง Roblox ที่เปิดอยู่สำหรับสแกน Gem", "info"))
+                    return
+                results = scan_windows_for_gems(targets)
+                ok_rows = [r for r in results if r.ok and r.gem_value is not None]
+                total_gems = sum(int(r.gem_value) for r in ok_rows if r.gem_value is not None)
+                tg_lines: List[str] = []
+                per_id_logs: List[Tuple[str, str]] = []
+                err_labels = {
+                    "minimized": "หน้าต่างถูกพับอยู่",
+                    "blank_frame": "ภาพว่าง/ดำ",
+                    "gem_not_found": "ไม่พบตัวเลข Gem",
+                    "invalid_hwnd": "ไม่พบหน้าต่าง",
+                    "print_window_failed": "จับภาพไม่สำเร็จ",
+                }
+                for r in results:
+                    if r.ok and r.gem_value is not None:
+                        disp = r.gem_text or format_gem_compact(r.gem_value)
+                        self._gem_readings[r.username] = {
+                            "value": int(r.gem_value),
+                            "text": disp,
+                            "updated_at": int(r.updated_at or time.time()),
+                        }
+                        tags = []
+                        if r.popup_closed:
+                            tags.append("ปิด Popup แล้ว")
+                        if r.was_minimized:
+                            tags.append("คืนจอจากพับชั่วคราว")
+                        pop_note = f" ({' · '.join(tags)})" if tags else ""
+                        tg_lines.append(f"• {r.username}: {disp} Gem{pop_note}")
+                        per_id_logs.append((f"💎 [{r.username}] {disp} Gem{pop_note}", "info"))
+                    else:
+                        reason_th = err_labels.get(r.error, r.error or "ไม่พบเลข")
+                        pop_note = " | ปิด Popup แล้ว" if r.popup_closed else ""
+                        raw_hint = f" | raw='{r.raw_text}'" if r.raw_text else ""
+                        tg_lines.append(f"• {r.username}: อ่านไม่สำเร็จ ({reason_th})")
+                        per_id_logs.append((f"⚠️ [{r.username}] อ่าน Gem ไม่สำเร็จ ({reason_th}){pop_note}{raw_hint}", "warn"))
+
+                summary_txt = f"อ่านได้ {len(ok_rows)}/{len(results)} จอ | รวม {total_gems:,} ({format_gem_compact(total_gems)}) Gem"
+
+                def _emit_logs(s=summary_txt, rows=per_id_logs, has_ok=bool(ok_rows)) -> None:
+                    self.log(f"💎 [Gem OCR] {s}", "success" if has_ok else "warn")
+                    for line, lvl in rows:
+                        self.log(line, lvl)
+
+                self.root.after(0, _emit_logs)
+                if self.config.telegram_enabled and tg_lines:
+                    self.telegram.notify_gem_report(
+                        f"สรุปยอด Gem (เพชรฟ้า) — {len(ok_rows)}/{len(results)} จอ",
+                        tg_lines,
+                        footer=f"รวมทั้งหมด: {total_gems:,} ({format_gem_compact(total_gems)})",
+                    )
+            except Exception as exc:
+                msg = str(exc)[:140]
+                self.root.after(0, lambda m=msg: self.log(f"⚠️ [Gem OCR] สแกนไม่สำเร็จ: {m}", "warn"))
+            finally:
+                self._gem_scan_busy = False
+
+        threading.Thread(target=_bg, daemon=True).start()
+
+    def scan_gems_now(self) -> None:
+        self._ensure_gem_ocr_window_size()
+        self.log("💎 เริ่มสแกนเลข Gem (เพชรฟ้า) จากทุกหน้าต่าง Roblox ด้วย PrintWindow + OCR...", "info")
+        self._run_gem_ocr_cycle(manual=True)
+
+    def _schedule_gem_ocr(self) -> None:
+        try:
+            if self.var_gem_ocr_enabled.get() and not self._gem_scan_busy:
+                interval_sec = max(300.0, float(self.config.gem_ocr_interval_min or 30) * 60.0)
+                now = time.monotonic()
+                if self._last_gem_scan_at == 0.0:
+                    # Wait 60s after app startup before first auto scan so windows finish loading
+                    self._last_gem_scan_at = now - interval_sec + 60.0
+                elif (now - self._last_gem_scan_at) >= interval_sec:
+                    self._run_gem_ocr_cycle(manual=False)
+        except Exception:
+            pass
+        self.root.after(15000, self._schedule_gem_ocr)
 
     def _on_close(self) -> None:
         try:

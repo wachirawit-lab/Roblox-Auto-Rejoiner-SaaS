@@ -191,6 +191,30 @@ class TelegramNotifier:
             except Exception:
                 pass
 
+    def notify_gem_report(self, title: str, lines: List[str], footer: str = "") -> None:
+        """Queue a 15-minute Gem OCR summary report (sent whenever Telegram is enabled)."""
+        enabled, tok, cid, _mode = self._get_creds()
+        if not enabled or not tok or not cid:
+            return
+        ts = datetime.now().strftime("%H:%M:%S")
+        body_lines = [f"💎 <b>{html.escape(title)}</b>"]
+        for ln in lines[:40]:
+            body_lines.append(html.escape(ln))
+        if len(lines) > 40:
+            body_lines.append(f"...และอีก {len(lines) - 40} ไอดี")
+        if footer:
+            body_lines.append(f"<code>{html.escape(footer)}</code>")
+        body_lines.append(f"<i>เวลา {ts}</i>")
+        msg = "\n".join(body_lines)
+        try:
+            self._queue.put_nowait(msg)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+                self._queue.put_nowait(msg)
+            except Exception:
+                pass
+
     def _run_loop(self) -> None:
         while not self._stop.is_set():
             try:

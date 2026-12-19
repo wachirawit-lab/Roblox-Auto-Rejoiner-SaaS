@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.10"
+APP_VERSION = "1.4.11"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -165,6 +165,11 @@ class AppConfig:
     random_screen_click_interval_sec: int = 120
     banned_usernames: Dict[str, str] = field(default_factory=dict)
 
+    # Live Farm Monitor & Gem OCR settings
+    gem_ocr_enabled: bool = False
+    gem_ocr_interval_min: int = 30
+    gem_ocr_min_size: str = "480x360"  # Auto-enforced readable size when Gem OCR is enabled
+
     # SaaS License / Auto-Updater / Web Live Farm Monitor
     license_key: str = ""
     license_api_url: str = "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev"
@@ -257,6 +262,12 @@ def load_config() -> AppConfig:
             cfg.telegram_bot_token = raw["telegram_bot_token"].strip()
         if isinstance(raw.get("telegram_chat_id"), str):
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
+        if isinstance(raw.get("gem_ocr_enabled"), bool):
+            cfg.gem_ocr_enabled = raw["gem_ocr_enabled"]
+        if isinstance(raw.get("gem_ocr_interval_min"), (int, float)):
+            cfg.gem_ocr_interval_min = max(5, min(120, int(raw["gem_ocr_interval_min"])))
+        if raw.get("gem_ocr_min_size") in ("320x240", "480x360"):
+            cfg.gem_ocr_min_size = raw["gem_ocr_min_size"]
         if isinstance(raw.get("safe_anti_ban_mode"), bool):
             cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
         if raw.get("anti_ban_preset") in ("normal", "safe", "stealth", "custom"):

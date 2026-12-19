@@ -28,6 +28,9 @@ interface FarmAccountRow {
   rejoin_count?: number;
   online_since_ts?: number | null;
   mem_mb?: number;
+  gem_value?: number | null;
+  gem_text?: string;
+  gem_updated_at?: number | null;
 }
 
 interface FarmNodeRow {
@@ -81,6 +84,14 @@ function formatAgo(msDiff: number, lang: Lang): string {
   if (m < 60) return lang === "th" ? `${m} นาทีที่แล้ว` : `${m}m ago`;
   const h = Math.floor(m / 60);
   return lang === "th" ? `${h} ชม. ที่แล้ว` : `${h}h ago`;
+}
+
+function formatGemCompact(val: number): string {
+  const abs = Math.abs(val);
+  if (abs >= 1_000_000_000) return `${(val / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "")}B`;
+  if (abs >= 1_000_000) return `${(val / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+  if (abs >= 10_000) return `${(val / 1_000).toFixed(1).replace(/\.?0+$/, "")}K`;
+  return val.toLocaleString();
 }
 
 export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
@@ -323,11 +334,17 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
       const isOnlineNode = n.run_mode !== "offline" && ageMs <= STALE_NODE_MS;
       const sessMs = n.session_started_at ? new Date(n.session_started_at).getTime() : NaN;
       const sessionSec = isOnlineNode && !Number.isNaN(sessMs) ? Math.max(0, (nowMs - sessMs) / 1000) : 0;
+      const accList = Array.isArray(n.accounts) ? n.accounts : [];
+      const totalGems = accList.reduce(
+        (sum, a) => sum + (typeof a.gem_value === "number" && Number.isFinite(a.gem_value) ? a.gem_value : 0),
+        0
+      );
       return {
         ...n,
         ageMs,
         isOnlineNode,
         sessionSec,
+        totalGems,
       };
     });
   }, [nodes, nowMs]);
@@ -739,6 +756,11 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                       {n.verify_count > 0 && (
                         <span className="font-bold text-amber-300">⚠ Verify: {n.verify_count}  •  </span>
                       )}
+                      {n.totalGems > 0 && (
+                        <span className="font-bold text-cyan-300">
+                          💎 {formatGemCompact(n.totalGems)}  •{" "}
+                        </span>
+                      )}
                       Rejoin: {n.total_rejoins || 0}
                     </span>
                     <span>{formatAgo(n.ageMs, lang)}</span>
@@ -827,6 +849,7 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                   <th className="pb-2.5 pr-3 font-semibold">{t.colDevice}</th>
                   <th className="pb-2.5 pr-3 font-semibold">{t.colStatus}</th>
                   <th className="pb-2.5 pr-3 font-semibold">{t.colUptime}</th>
+                  <th className="pb-2.5 pr-3 font-semibold">{lang === "th" ? "เพชร (Gem)" : "Gems"}</th>
                   <th className="pb-2.5 pr-3 font-semibold">{t.colRejoin}</th>
                   <th className="pb-2.5 font-semibold">{t.colProc}</th>
                 </tr>
@@ -855,6 +878,15 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                       </td>
                       <td className="py-2.5 pr-3 font-mono font-semibold text-emerald-300">
                         {upSec > 0 ? formatDuration(upSec) : <span className="text-slate-600">-</span>}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-300">
+                        {typeof acc.gem_value === "number" && Number.isFinite(acc.gem_value) ? (
+                          <span title={acc.gem_value.toLocaleString()}>
+                            💎 {acc.gem_text || acc.gem_value.toLocaleString()}
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">-</span>
+                        )}
                       </td>
                       <td className="py-2.5 pr-3 text-slate-300">{acc.rejoin_count || 0}</td>
                       <td className="py-2.5 font-mono text-[11px] text-slate-400">
