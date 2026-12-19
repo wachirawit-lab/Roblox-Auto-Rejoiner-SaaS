@@ -11783,6 +11783,47 @@ class RobloxRejoinerApp:
         self.root.destroy()
 
 
+def _safe_clear_topmost(root: tk.Tk) -> None:
+    try:
+        if root.winfo_exists():
+            root.attributes("-topmost", False)
+    except Exception:
+        pass
+
+
+def _ensure_main_window_visible(root: tk.Tk, allow_topmost_pulse: bool = True) -> None:
+    """Guarantee the main Tkinter window is mapped, un-minimized, on-screen, and visible."""
+    import sys
+
+    try:
+        root.update_idletasks()
+        root.deiconify()
+        try:
+            root.state("zoomed")
+        except Exception:
+            pass
+        root.lift()
+        if allow_topmost_pulse:
+            try:
+                root.attributes("-topmost", True)
+                root.after(180, lambda: _safe_clear_topmost(root))
+            except Exception:
+                pass
+        if sys.platform == "win32":
+            import ctypes
+
+            u32 = ctypes.windll.user32
+            hwnd = u32.GetParent(root.winfo_id()) or root.winfo_id()
+            if hwnd:
+                if u32.IsIconic(hwnd):
+                    u32.ShowWindow(hwnd, 9)   # SW_RESTORE
+                u32.ShowWindow(hwnd, 3)       # SW_SHOWMAXIMIZED
+                u32.BringWindowToTop(hwnd)
+                u32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+
+
 def main() -> None:
     import sys
     import traceback
@@ -11820,13 +11861,12 @@ def main() -> None:
     try:
         root = tk.Tk()
         app_inst = RobloxRejoinerApp(root)
-        try:
-            root.state("zoomed")
-        except Exception:
-            pass
+        _ensure_main_window_visible(root, allow_topmost_pulse=True)
+        # Re-assert visibility after installer exits / Windows foreground lock settles
+        root.after(450, lambda: _ensure_main_window_visible(root, allow_topmost_pulse=False))
         # Non-blocking startup License Key & expiry verification
         if app_inst.license_client.is_enforced:
-            root.after(250, lambda: app_inst._verify_license_async(prompt_if_invalid=True))
+            root.after(600, lambda: app_inst._verify_license_async(prompt_if_invalid=True))
         root.mainloop()
     except Exception:
         err_text = traceback.format_exc()
