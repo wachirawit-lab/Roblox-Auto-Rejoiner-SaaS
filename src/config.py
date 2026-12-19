@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.13"
+APP_VERSION = "1.4.14"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -135,6 +135,8 @@ class AppConfig:
     telegram_notify_mode: str = "all"  # "all", "error_and_verify", "verify_only"
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    telegram_silent_normal: bool = True  # Send non-verify/non-error messages silently
+    pc_alert_sound_enabled: bool = True  # Play Windows alert chime on Verification
 
     # Anti-AFK & Macro / Auto-Click settings
     safe_anti_ban_mode: bool = True
@@ -262,6 +264,10 @@ def load_config() -> AppConfig:
             cfg.telegram_bot_token = raw["telegram_bot_token"].strip()
         if isinstance(raw.get("telegram_chat_id"), str):
             cfg.telegram_chat_id = raw["telegram_chat_id"].strip()
+        if isinstance(raw.get("telegram_silent_normal"), bool):
+            cfg.telegram_silent_normal = raw["telegram_silent_normal"]
+        if isinstance(raw.get("pc_alert_sound_enabled"), bool):
+            cfg.pc_alert_sound_enabled = raw["pc_alert_sound_enabled"]
         if isinstance(raw.get("gem_ocr_enabled"), bool):
             cfg.gem_ocr_enabled = raw["gem_ocr_enabled"]
         if isinstance(raw.get("gem_ocr_interval_min"), (int, float)):

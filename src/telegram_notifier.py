@@ -16,31 +16,54 @@ from typing import List, Optional, Tuple
 class TelegramNotifier:
     """Sends Telegram messages on a dedicated background worker thread so GUI never blocks."""
 
-    def __init__(self, enabled: bool = False, bot_token: str = "", chat_id: str = "", mode: str = "all") -> None:
+    def __init__(
+        self,
+        enabled: bool = False,
+        bot_token: str = "",
+        chat_id: str = "",
+        mode: str = "all",
+        silent_normal: bool = True,
+    ) -> None:
         self._lock = threading.Lock()
         self.enabled = enabled
         self.bot_token = bot_token.strip()
         self.chat_id = chat_id.strip()
         self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
+        self.silent_normal = bool(silent_normal)
 
-        self._queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=200)
+        self._queue: "queue.Queue[Optional[Tuple[str, bool]]]" = queue.Queue(maxsize=200)
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run_loop, daemon=True)
         self._worker.start()
 
-    def configure(self, enabled: bool, bot_token: str, chat_id: str, mode: str = "all") -> None:
+    def configure(
+        self,
+        enabled: bool,
+        bot_token: str,
+        chat_id: str,
+        mode: str = "all",
+        silent_normal: Optional[bool] = None,
+    ) -> None:
         with self._lock:
             self.enabled = bool(enabled)
             self.bot_token = bot_token.strip()
             self.chat_id = chat_id.strip()
             self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
+            if silent_normal is not None:
+                self.silent_normal = bool(silent_normal)
 
-    def _get_creds(self) -> Tuple[bool, str, str, str]:
+    def _get_creds(self) -> Tuple[bool, str, str, str, bool]:
         with self._lock:
-            return self.enabled, self.bot_token, self.chat_id, self.mode
+            return self.enabled, self.bot_token, self.chat_id, self.mode, self.silent_normal
 
     @staticmethod
-    def _post_message(bot_token: str, chat_id: str, html_text: str, timeout: float = 10.0) -> Tuple[bool, str]:
+    def _post_message(
+        bot_token: str,
+        chat_id: str,
+        html_text: str,
+        timeout: float = 10.0,
+        disable_notification: bool = False,
+    ) -> Tuple[bool, str]:
         if not bot_token or not chat_id:
             return False, "ยังไม่ได้กรอก Bot Token หรือ Chat ID"
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -50,6 +73,7 @@ class TelegramNotifier:
                 "text": html_text,
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,
+                "disable_notification": bool(disable_notification),
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -146,26 +170,29 @@ class TelegramNotifier:
             return False, [], str(exc)
 
     def send_sync(self, text: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None) -> Tuple[bool, str]:
-        """Synchronously send a test message and return (ok, detail)."""
-        _en, cur_tok, cur_cid, _mode = self._get_creds()
+        """Synchronously send a test message (with sound) and return (ok, detail)."""
+        _en, cur_tok, cur_cid, _mode, _sil = self._get_creds()
         tok = (bot_token if bot_token is not None else cur_tok).strip()
         cid = (chat_id if chat_id is not None else cur_cid).strip()
         ts = datetime.now().strftime("%H:%M:%S")
         msg = f"<b>[{ts}]</b> {html.escape(text)}"
-        return self._post_message(tok, cid, msg)
+        return self._post_message(tok, cid, msg, disable_notification=False)
 
     def notify(self, icon: str, title: str, detail: str = "", username: str = "", category: str = "action") -> None:
         """
         Queue a formatted per-account or system notification asynchronously.
         `category`: 'action' | 'error' | 'verify'
+        When `silent_normal` is enabled, only 'verify' and 'error' play Telegram notification sound.
         """
-        enabled, tok, cid, mode = self._get_creds()
+        enabled, tok, cid, mode, silent_normal = self._get_creds()
         if not enabled or not tok or not cid:
             return
         if mode == "verify_only" and category != "verify":
             return
         if mode == "error_and_verify" and category not in ("verify", "error"):
             return
+
+        disable_notif = bool(silent_normal and category not in ("verify", "error"))
 
         ts = datetime.now().strftime("%H:%M:%S")
         safe_title = html.escape(title)
@@ -181,19 +208,20 @@ class TelegramNotifier:
             line += f"\n<code>{safe_detail}</code>"
         line += f"\n<i>เวลา {ts}</i>"
 
+        item = (line, disable_notif)
         try:
-            self._queue.put_nowait(line)
+            self._queue.put_nowait(item)
         except queue.Full:
             # Drop oldest message if queue is saturated
             try:
                 self._queue.get_nowait()
-                self._queue.put_nowait(line)
+                self._queue.put_nowait(item)
             except Exception:
                 pass
 
     def notify_gem_report(self, title: str, lines: List[str], footer: str = "") -> None:
-        """Queue a 15-minute Gem OCR summary report (sent whenever Telegram is enabled)."""
-        enabled, tok, cid, _mode = self._get_creds()
+        """Queue a 30-minute Gem OCR summary report (silent when `silent_normal` is enabled)."""
+        enabled, tok, cid, _mode, silent_normal = self._get_creds()
         if not enabled or not tok or not cid:
             return
         ts = datetime.now().strftime("%H:%M:%S")
@@ -206,27 +234,29 @@ class TelegramNotifier:
             body_lines.append(f"<code>{html.escape(footer)}</code>")
         body_lines.append(f"<i>เวลา {ts}</i>")
         msg = "\n".join(body_lines)
+        item = (msg, bool(silent_normal))
         try:
-            self._queue.put_nowait(msg)
+            self._queue.put_nowait(item)
         except queue.Full:
             try:
                 self._queue.get_nowait()
-                self._queue.put_nowait(msg)
+                self._queue.put_nowait(item)
             except Exception:
                 pass
 
     def _run_loop(self) -> None:
         while not self._stop.is_set():
             try:
-                msg = self._queue.get(timeout=0.5)
+                item = self._queue.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if msg is None:
+            if item is None:
                 break
+            msg, disable_notif = item
             try:
-                enabled, tok, cid, _mode = self._get_creds()
+                enabled, tok, cid, _mode, _sil = self._get_creds()
                 if enabled and tok and cid:
-                    self._post_message(tok, cid, msg, timeout=10.0)
+                    self._post_message(tok, cid, msg, timeout=10.0, disable_notification=disable_notif)
             except Exception:
                 pass
                 # Gentle pacing (~3 msg/sec max) to stay well within Telegram group rate limits

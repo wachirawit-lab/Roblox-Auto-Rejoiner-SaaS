@@ -229,6 +229,8 @@ class RobloxRejoinerApp:
             enabled=self.config.telegram_enabled,
             bot_token=self.config.telegram_bot_token,
             chat_id=self.config.telegram_chat_id,
+            mode=self.config.telegram_notify_mode,
+            silent_normal=self.config.telegram_silent_normal,
         )
 
         self.accounts: List[AccountItem] = []
@@ -285,6 +287,7 @@ class RobloxRejoinerApp:
         self._last_gem_scan_at: float = 0.0
         self._per_account_verify_counts: Dict[str, int] = {}
         self._per_account_last_status: Dict[str, str] = {}
+        self._last_pc_alert_at: float = 0.0
         self._ui_btn_logged_in: Optional[bool] = None
         self._pid_start_wall_cache: Dict[int, float] = {}
         self._manual_rejoin_lock = threading.Lock()
@@ -1561,6 +1564,32 @@ class RobloxRejoinerApp:
         self._make_radio(tg_mode_box, "1. แจ้งเตือนทุก action", self.var_tg_mode, "all").pack(anchor="w", pady=1)
         self._make_radio(tg_mode_box, "2. แจ้งเตือน Error และ Human Verification", self.var_tg_mode, "error_and_verify").pack(anchor="w", pady=1)
         self._make_radio(tg_mode_box, "3. แจ้งเตือนเฉพาะ Human Verification", self.var_tg_mode, "verify_only").pack(anchor="w", pady=1)
+        self.var_tg_silent_normal = tk.BooleanVar(value=True)
+        self._make_check(
+            tg_mode_box,
+            "🔕 ข้อความทั่วไปเงียบ (มีเสียงเฉพาะ Verify / Error)",
+            self.var_tg_silent_normal,
+            command=self._save_current_config,
+        ).pack(anchor="w", pady=(2, 1))
+        self.var_pc_alert_sound = tk.BooleanVar(value=True)
+        pc_snd_row = tk.Frame(tg_mode_box, bg=BG_CARD)
+        pc_snd_row.pack(fill="x", pady=(1, 1))
+        self._make_check(
+            pc_snd_row,
+            "🔊 เสียงเตือนบนคอมเมื่อติด Verification",
+            self.var_pc_alert_sound,
+            command=self._save_current_config,
+        ).pack(side="left")
+        self._make_btn(
+            pc_snd_row,
+            "ลองเสียง",
+            lambda: self._play_pc_verify_alert(force=True),
+            bg="#263B52",
+            hover=ACCENT_BLUE,
+            font=(UI_FONT, 8, "bold"),
+            padx=6,
+            pady=1,
+        ).pack(side="left", padx=(6, 0))
 
         tg_grid = tk.Frame(inner, bg=BG_CARD)
         tg_grid.pack(fill="x", pady=(0, 4))
@@ -2142,6 +2171,8 @@ class RobloxRejoinerApp:
         self.var_tg_mode.set(self.config.telegram_notify_mode)
         self.var_tg_token.set(self.config.telegram_bot_token)
         self.var_tg_chat_id.set(self.config.telegram_chat_id)
+        self.var_tg_silent_normal.set(self.config.telegram_silent_normal)
+        self.var_pc_alert_sound.set(self.config.pc_alert_sound_enabled)
         self.var_safe_anti_ban.set(self.config.safe_anti_ban_mode)
         self.var_anti_afk_enabled.set(self.config.anti_afk_enabled)
         self.var_anti_afk_sec.set(str(int(self.config.anti_afk_interval_sec)))
@@ -2160,6 +2191,7 @@ class RobloxRejoinerApp:
             self.config.telegram_bot_token,
             self.config.telegram_chat_id,
             self.config.telegram_notify_mode,
+            silent_normal=self.config.telegram_silent_normal,
         )
 
     def _read_settings_from_ui(self) -> AppConfig:
@@ -2259,6 +2291,8 @@ class RobloxRejoinerApp:
             telegram_notify_mode=self.var_tg_mode.get(),
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
+            telegram_silent_normal=self.var_tg_silent_normal.get(),
+            pc_alert_sound_enabled=self.var_pc_alert_sound.get(),
             safe_anti_ban_mode=self.var_safe_anti_ban.get(),
             anti_ban_preset=self.config.anti_ban_preset,
             anti_ban_jitter_pct=self.config.anti_ban_jitter_pct,
@@ -2310,6 +2344,7 @@ class RobloxRejoinerApp:
                 self.config.telegram_bot_token,
                 self.config.telegram_chat_id,
                 self.config.telegram_notify_mode,
+                silent_normal=self.config.telegram_silent_normal,
             )
             save_config(self.config)
         except ValueError:
@@ -4422,6 +4457,7 @@ class RobloxRejoinerApp:
             self.config.telegram_bot_token,
             self.config.telegram_chat_id,
             self.config.telegram_notify_mode,
+            silent_normal=self.config.telegram_silent_normal,
         )
         for n in notes:
             self.log(f"☁️ {n}", "success")
@@ -10467,6 +10503,7 @@ class RobloxRejoinerApp:
                         "warn",
                     ),
                 )
+                self._play_pc_verify_alert()
             self._per_account_last_status[u] = status
             acct_vc = int(self._per_account_verify_counts.get(u, 0))
 
@@ -10530,6 +10567,29 @@ class RobloxRejoinerApp:
         }
         sig = f"{eff_mode}|{place_id}|{game_name}|" + ";".join(sig_parts)
         return payload, sig
+
+    def _play_pc_verify_alert(self, force: bool = False) -> None:
+        """Play a distinct 3-tone Windows alert chime when an account hits Verification."""
+        if not force and not self.config.pc_alert_sound_enabled:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_pc_alert_at) < 30.0:
+            return
+        self._last_pc_alert_at = now
+
+        def _beep() -> None:
+            try:
+                import winsound
+                for freq, dur in ((880, 140), (1175, 140), (1568, 220)):
+                    winsound.Beep(freq, dur)
+                    time.sleep(0.05)
+            except Exception:
+                try:
+                    self.root.after(0, self.root.bell)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_beep, daemon=True).start()
 
     def _schedule_live_telemetry(self) -> None:
         """
