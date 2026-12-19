@@ -59,11 +59,13 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
   const [notice, setNotice] = useState("");
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<PointerMode>("click");
-  const [holdSec, setHoldSec] = useState<number>(2.5);
+  const [holdingMs, setHoldingMs] = useState<number>(0);
+  const [lastHoldMs, setLastHoldMs] = useState<number>(0);
   const [marker, setMarker] = useState<{ x: number; y: number; x2?: number; y2?: number } | null>(null);
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; ts: number } | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
   const isVisibleRef = useRef<boolean>(typeof document !== "undefined" ? !document.hidden : true);
   const initialQueryAppliedRef = useRef(false);
 
@@ -184,7 +186,7 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
         y1: clamp01(y1),
         x2: x2 !== undefined ? clamp01(x2) : null,
         y2: y2 !== undefined ? clamp01(y2) : null,
-        duration_ms: Math.max(0, Math.min(6000, Math.round(durationMs))),
+        duration_ms: Math.max(0, Math.min(12000, Math.round(durationMs))),
         status: "queued",
         expires_at: expIso,
       });
@@ -233,11 +235,36 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
     };
   }
 
+  function stopHoldTimer() {
+    if (holdTimerRef.current !== null) {
+      window.clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setHoldingMs(0);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearInterval(holdTimerRef.current);
+      }
+    };
+  }, []);
+
   function handlePointerDown(e: React.PointerEvent<HTMLImageElement>) {
     if (!activeSession || sending) return;
     const pt = getNormPoint(e);
     if (!pt) return;
-    dragStartRef.current = { x: pt.x, y: pt.y, ts: Date.now() };
+    const startTs = Date.now();
+    dragStartRef.current = { x: pt.x, y: pt.y, ts: startTs };
+    if (mode === "hold") {
+      stopHoldTimer();
+      setHoldingMs(1);
+      holdTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.min(12000, Date.now() - startTs);
+        setHoldingMs(elapsed);
+      }, 45);
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -245,19 +272,27 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
     }
   }
 
+  function handlePointerCancel() {
+    dragStartRef.current = null;
+    stopHoldTimer();
+  }
+
   function handlePointerUp(e: React.PointerEvent<HTMLImageElement>) {
     const start = dragStartRef.current;
     dragStartRef.current = null;
+    stopHoldTimer();
     if (!start || !activeSession || sending) return;
     const end = getNormPoint(e) || start;
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
 
-    if (mode === "drag" || dist > 0.06) {
+    if (mode === "drag" || (mode === "click" && dist > 0.06)) {
       setMarker({ x: start.x, y: start.y, x2: end.x, y2: end.y });
       queueCommand("drag", start.x, start.y, end.x, end.y, 380);
     } else if (mode === "hold") {
+      const actualMs = Math.max(250, Math.min(12000, Date.now() - start.ts));
+      setLastHoldMs(actualMs);
       setMarker({ x: start.x, y: start.y });
-      queueCommand("hold", start.x, start.y, undefined, undefined, Math.round(holdSec * 1000));
+      queueCommand("hold", start.x, start.y, undefined, undefined, actualMs);
     } else {
       setMarker({ x: end.x, y: end.y });
       queueCommand("click", end.x, end.y);
@@ -376,6 +411,8 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
                     alt={`Roblox Verify ${activeSession.username}`}
                     onPointerDown={handlePointerDown}
                     onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerCancel}
+                    onContextMenu={(ev) => ev.preventDefault()}
                     draggable={false}
                     className="block w-full h-auto cursor-crosshair select-none touch-none"
                   />
@@ -435,23 +472,24 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
               </div>
 
               {mode === "hold" && (
-                <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-1.5 text-xs">
-                  <span className="text-slate-300">เวลากดค้าง:</span>
-                  <div className="flex gap-1.5">
-                    {[1.5, 2.5, 3.5, 5.0].map((sec) => (
-                      <button
-                        key={sec}
-                        onClick={() => setHoldSec(sec)}
-                        className={`rounded px-2 py-0.5 font-mono font-semibold cursor-pointer ${
-                          holdSec === sec
-                            ? "bg-amber-500 text-slate-950"
-                            : "bg-slate-800 text-slate-300"
-                        }`}
-                      >
-                        {sec}s
-                      </button>
-                    ))}
-                  </div>
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                  {holdingMs > 0 ? (
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>กำลังจับเวลากดค้างจริง… ปล่อยนิ้วเมื่อต้องการ</span>
+                      <span className="font-mono text-sm text-amber-300">{(holdingMs / 1000).toFixed(2)}s</span>
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-amber-200">
+                        แตะค้างจริงบนปุ่มในภาพแล้วปล่อยนิ้ว (จับเวลาจริง 0.25–12.0s ไม่ใช้ค่าคงที่ซ้ำๆ)
+                      </div>
+                      {lastHoldMs > 0 && (
+                        <div className="text-[11px] text-amber-100/80">
+                          รอบล่าสุดส่งกดค้างจริง: <span className="font-mono font-semibold">{(lastHoldMs / 1000).toFixed(2)}s</span> ({lastHoldMs} ms)
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

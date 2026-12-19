@@ -33,7 +33,7 @@ create table if not exists public.verify_commands (
     y1 real not null default 0 check (y1 between 0 and 1),
     x2 real null check (x2 is null or (x2 between 0 and 1)),
     y2 real null check (y2 is null or (y2 between 0 and 1)),
-    duration_ms integer not null default 0 check (duration_ms between 0 and 6000),
+    duration_ms integer not null default 0 check (duration_ms between 0 and 12000),
     status text not null default 'queued' check (status in ('queued', 'done', 'error')),
     created_at timestamptz not null default now(),
     expires_at timestamptz not null default (now() + interval '2 minutes')
@@ -102,4 +102,21 @@ begin
 exception
     when undefined_object then null;
     when object_not_in_prerequisite_state then null;
+end $$;
+
+-- Idempotent upgrade: allow up to 12,000 ms real human hold duration
+do $$
+begin
+    if exists (
+        select 1 from pg_constraint
+        where conname = 'verify_commands_duration_ms_check'
+          and conrelid = 'public.verify_commands'::regclass
+    ) then
+        alter table public.verify_commands drop constraint verify_commands_duration_ms_check;
+    end if;
+    alter table public.verify_commands
+        add constraint verify_commands_duration_ms_check
+        check (duration_ms between 0 and 12000);
+exception
+    when undefined_table then null;
 end $$;

@@ -13,6 +13,7 @@ import ctypes.wintypes as wintypes
 import io
 import json
 import os
+import random
 import re
 import subprocess
 import tempfile
@@ -1219,9 +1220,25 @@ def send_window_input_norm(
             user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
             time.sleep(0.18)
         elif act == "hold":
-            hold_sec = max(0.25, min(6.0, float(duration_ms or 1500) / 1000.0))
+            hold_sec = max(0.25, min(12.0, float(duration_ms or 1500) / 1000.0))
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            time.sleep(hold_sec)
+            # Subtle natural micro-drift (±1 px inside client bounds) instead of freezing on 1 pixel
+            end_hold = time.monotonic() + hold_sec
+            cur_x, cur_y = sx1, sy1
+            min_sx, max_sx = int(tl.x + 2), int(tl.x + cw - 3)
+            min_sy, max_sy = int(tl.y + 2), int(tl.y + ch - 3)
+            while True:
+                rem = end_hold - time.monotonic()
+                if rem <= 0:
+                    break
+                step = min(rem, random.uniform(0.45, 1.15))
+                time.sleep(step)
+                if end_hold - time.monotonic() > 0.15 and random.random() < 0.65:
+                    nx = max(min_sx, min(max_sx, sx1 + random.randint(-1, 1)))
+                    ny = max(min_sy, min(max_sy, sy1 + random.randint(-1, 1)))
+                    if nx != cur_x or ny != cur_y:
+                        cur_x, cur_y = nx, ny
+                        user32.SetCursorPos(cur_x, cur_y)
             user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
             time.sleep(0.18)
         elif act == "drag":
