@@ -288,6 +288,8 @@ class RobloxRejoinerApp:
         self._per_account_verify_counts: Dict[str, int] = {}
         self._per_account_last_status: Dict[str, str] = {}
         self._last_pc_alert_at: float = 0.0
+        self._night_mode_was_active: bool = False
+        self._night_paused_verify_users: Set[str] = set()
         self._ui_btn_logged_in: Optional[bool] = None
         self._pid_start_wall_cache: Dict[int, float] = {}
         self._manual_rejoin_lock = threading.Lock()
@@ -1728,6 +1730,34 @@ class RobloxRejoinerApp:
             pady=2,
         )
         btn_ab.pack(side="right")
+
+        night_row = tk.Frame(inner, bg=BG_CARD)
+        night_row.pack(fill="x", pady=(1, 2))
+        self.var_night_mode_enabled = tk.BooleanVar(value=False)
+        self._make_check(
+            night_row,
+            "🌙 โหมดตอนนอน (พักไอดีที่ติด Verify + ลด Rejoin)",
+            self.var_night_mode_enabled,
+            command=self._save_current_config,
+        ).pack(side="left")
+        self.var_night_start_hour = tk.StringVar(value="23")
+        self.var_night_end_hour = tk.StringVar(value="7")
+        tk.Label(night_row, text="เวลา", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(6, 2))
+        ent_ns = self._make_entry(night_row, self.var_night_start_hour, width=3)
+        ent_ns.pack(side="left")
+        ent_ns.bind("<FocusOut>", lambda _e: self._save_current_config())
+        tk.Label(night_row, text=":00–", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left")
+        ent_ne = self._make_entry(night_row, self.var_night_end_hour, width=3)
+        ent_ne.pack(side="left")
+        ent_ne.bind("<FocusOut>", lambda _e: self._save_current_config())
+        tk.Label(night_row, text=":00", font=(UI_FONT, 8), fg=FG_MUTED, bg=BG_CARD).pack(side="left", padx=(0, 6))
+        self.var_night_mute_pc_alert = tk.BooleanVar(value=True)
+        self._make_check(
+            night_row,
+            "🔕 ปิดเสียงคอม",
+            self.var_night_mute_pc_alert,
+            command=self._save_current_config,
+        ).pack(side="left")
         for _w in (chk_safe, btn_ab):
             self._attach_tooltip(
                 _w,
@@ -2174,6 +2204,10 @@ class RobloxRejoinerApp:
         self.var_tg_silent_normal.set(self.config.telegram_silent_normal)
         self.var_pc_alert_sound.set(self.config.pc_alert_sound_enabled)
         self.var_safe_anti_ban.set(self.config.safe_anti_ban_mode)
+        self.var_night_mode_enabled.set(self.config.night_mode_enabled)
+        self.var_night_start_hour.set(str(int(self.config.night_mode_start_hour)))
+        self.var_night_end_hour.set(str(int(self.config.night_mode_end_hour)))
+        self.var_night_mute_pc_alert.set(self.config.night_mode_mute_pc_alert)
         self.var_anti_afk_enabled.set(self.config.anti_afk_enabled)
         self.var_anti_afk_sec.set(str(int(self.config.anti_afk_interval_sec)))
         self.var_macro_enabled.set(self.config.macro_enabled)
@@ -2294,6 +2328,14 @@ class RobloxRejoinerApp:
             telegram_silent_normal=self.var_tg_silent_normal.get(),
             pc_alert_sound_enabled=self.var_pc_alert_sound.get(),
             safe_anti_ban_mode=self.var_safe_anti_ban.get(),
+            night_mode_enabled=self.var_night_mode_enabled.get(),
+            night_mode_start_hour=max(0, min(23, int((self.var_night_start_hour.get() or "23").strip())))
+            if (self.var_night_start_hour.get() or "").strip().isdigit()
+            else 23,
+            night_mode_end_hour=max(0, min(23, int((self.var_night_end_hour.get() or "7").strip())))
+            if (self.var_night_end_hour.get() or "").strip().isdigit()
+            else 7,
+            night_mode_mute_pc_alert=self.var_night_mute_pc_alert.get(),
             anti_ban_preset=self.config.anti_ban_preset,
             anti_ban_jitter_pct=self.config.anti_ban_jitter_pct,
             anti_ban_rejoin_cooldown_sec=self.config.anti_ban_rejoin_cooldown_sec,
@@ -9979,15 +10021,37 @@ class RobloxRejoinerApp:
                     self.stop_event.set()
                     break
 
+                # Night Mode: never auto-rejoin accounts awaiting Human Verification,
+                # and reduce rejoin frequency automatically while sleeping.
+                night_active = self._is_night_mode_active()
+                if night_active and (st.status == "verify" or st.awaiting_verification):
+                    if username not in self._night_paused_verify_users:
+                        self._night_paused_verify_users.add(username)
+                        self.root.after(
+                            0,
+                            lambda u=username: self.log(
+                                f"🌙 [Night Mode] พักไอดี [{u}] ที่ติด Verification จนกว่าจะกดยืนยันเอง",
+                                "warn",
+                            ),
+                        )
+                    st.status = "verify"
+                    st.status_detail = "🌙 พักรอ Verify (ตอนนอน)"
+                    self._update_account_badge(username, "verify", st.status_detail)
+                    continue
+                if username in self._night_paused_verify_users and st.status == "online":
+                    self._night_paused_verify_users.discard(username)
+
                 # Cooldown guard (avoid rapid spam if internet/Roblox is down; configurable in safe mode)
                 per_acc_cd = float(cfg.anti_ban_rejoin_cooldown_sec) if cfg.safe_anti_ban_mode else 15.0
+                if night_active:
+                    per_acc_cd = max(120.0, per_acc_cd * 2.5)
                 now_rj = time.monotonic()
                 if now_rj - st.last_rejoin_at < per_acc_cd:
                     continue
 
                 # Circuit breaker: if one account rejoins >= burst_max times within 15 min, pause it burst_pause_min
                 # to prevent Roblox HTTP 429/529 rate-limit flags and chain-ban enforcement
-                if cfg.safe_anti_ban_mode:
+                if cfg.safe_anti_ban_mode or night_active:
                     if st.burst_cooldown_until > now_rj:
                         rem_min = max(1, int((st.burst_cooldown_until - now_rj) / 60.0 + 0.9))
                         st.status = "disconnected"
@@ -9996,6 +10060,9 @@ class RobloxRejoinerApp:
                         continue
                     burst_limit = max(2, int(cfg.anti_ban_burst_max))
                     burst_pause_m = max(2, int(cfg.anti_ban_burst_pause_min))
+                    if night_active:
+                        burst_limit = max(2, burst_limit - 1)
+                        burst_pause_m = max(burst_pause_m, 15)
                     st.rejoin_timestamps = [t for t in st.rejoin_timestamps if now_rj - t <= 900.0]
                     if len(st.rejoin_timestamps) >= burst_limit:
                         st.burst_cooldown_until = now_rj + (burst_pause_m * 60.0)
@@ -10568,9 +10635,45 @@ class RobloxRejoinerApp:
         sig = f"{eff_mode}|{place_id}|{game_name}|" + ";".join(sig_parts)
         return payload, sig
 
+    def _is_night_mode_active(self) -> bool:
+        """Return True when Night Mode is enabled and local hour is inside [start, end)."""
+        if not self.config.night_mode_enabled:
+            if self._night_mode_was_active:
+                self._night_mode_was_active = False
+                self._night_paused_verify_users.clear()
+                self.root.after(0, lambda: self.log("☀️ ปิดโหมดตอนนอนแล้ว — กลับสู่โหมดปกติ", "info"))
+            return False
+        start_h = max(0, min(23, int(self.config.night_mode_start_hour)))
+        end_h = max(0, min(23, int(self.config.night_mode_end_hour)))
+        cur_h = datetime.now().hour
+        if start_h == end_h:
+            active = True
+        elif start_h < end_h:
+            active = start_h <= cur_h < end_h
+        else:
+            # Wraps past midnight (e.g. 23:00 -> 07:00)
+            active = cur_h >= start_h or cur_h < end_h
+
+        if active != self._night_mode_was_active:
+            self._night_mode_was_active = active
+            if active:
+                self.root.after(
+                    0,
+                    lambda s=start_h, e=end_h: self.log(
+                        f"🌙 เข้าสู่โหมดตอนนอน ({s:02d}:00–{e:02d}:00): พักไอดีที่ติด Verify + ลดความถี่ Rejoin",
+                        "info",
+                    ),
+                )
+            else:
+                self._night_paused_verify_users.clear()
+                self.root.after(0, lambda: self.log("☀️ สิ้นสุดช่วงโหมดตอนนอนแล้ว — กลับสู่ความถี่ Rejoin ปกติ", "info"))
+        return active
+
     def _play_pc_verify_alert(self, force: bool = False) -> None:
         """Play a distinct 3-tone Windows alert chime when an account hits Verification."""
         if not force and not self.config.pc_alert_sound_enabled:
+            return
+        if not force and self.config.night_mode_mute_pc_alert and self._is_night_mode_active():
             return
         now = time.monotonic()
         if not force and (now - self._last_pc_alert_at) < 30.0:

@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.14"
+APP_VERSION = "1.4.15"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -140,6 +140,10 @@ class AppConfig:
 
     # Anti-AFK & Macro / Auto-Click settings
     safe_anti_ban_mode: bool = True
+    night_mode_enabled: bool = False
+    night_mode_start_hour: int = 23        # 0..23 local hour
+    night_mode_end_hour: int = 7           # 0..23 local hour
+    night_mode_mute_pc_alert: bool = True  # Mute Windows Beep during Night Mode
     anti_ban_preset: str = "safe"          # "normal", "safe" (default), "stealth", or "custom"
     anti_ban_jitter_pct: int = 20          # ±% random time jitter (5..40)
     anti_ban_rejoin_cooldown_sec: int = 45 # per-account rejoin cooldown (15..300s)
@@ -276,6 +280,14 @@ def load_config() -> AppConfig:
             cfg.gem_ocr_min_size = raw["gem_ocr_min_size"]
         if isinstance(raw.get("safe_anti_ban_mode"), bool):
             cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
+        if isinstance(raw.get("night_mode_enabled"), bool):
+            cfg.night_mode_enabled = raw["night_mode_enabled"]
+        if isinstance(raw.get("night_mode_start_hour"), (int, float)):
+            cfg.night_mode_start_hour = max(0, min(23, int(raw["night_mode_start_hour"])))
+        if isinstance(raw.get("night_mode_end_hour"), (int, float)):
+            cfg.night_mode_end_hour = max(0, min(23, int(raw["night_mode_end_hour"])))
+        if isinstance(raw.get("night_mode_mute_pc_alert"), bool):
+            cfg.night_mode_mute_pc_alert = raw["night_mode_mute_pc_alert"]
         if raw.get("anti_ban_preset") in ("normal", "safe", "stealth", "custom"):
             cfg.anti_ban_preset = raw["anti_ban_preset"]
         if isinstance(raw.get("anti_ban_jitter_pct"), (int, float)):
