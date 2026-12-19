@@ -1,8 +1,8 @@
 {
-  "version": "1.4.7",
-  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.7.exe",
-  "sha256": "eccdab1e00f9393be8402898a11e5ba6b72800359e5c1b6b12d14acf8cdb4650",
-  "changelog": "ปลดล็อกปุ่ม ▶ Rejoin รายไอดีให้กดได้ทันทีแม้ขณะเปิดโหมด Watchdog หรือวนลูปตั้งเวลาอยู่ (ทำงานผ่านคิวปลอดภัยโดยไม่ต้องหยุดระบบ) และแก้บั๊กปุ่ม ▶ Rejoin โดนข้อความสถานะยาวดันตกขอบขวา",
+  "version": "1.4.8",
+  "download_url": "/downloads/RobloxAutoRejoiner_Setup_v1.4.8.exe",
+  "sha256": "8b79ee64407d335918eb99a414dc7688eb37170af1603a3c9b027a4647554115",
+  "changelog": "อัปเกรดกันแบนและฟาร์มระยะยาว: ป้องกันหน้าต่าง Human Verification ไม่ให้ปิดหรือล็อกอินซ้ำอัตโนมัติ, ทยอยปิดหน้าต่างแบบสุ่มเวลา, ตั้งค่าเริ่มต้นหน่วง 30 วิ + Preset ปลอดภัย, โหมดเข้มงวดสุด (Stealth) สลับกะ/พักเบรกทีละตัวสลับกัน, ปิดจอค้าง 401 Unauthorized และลบไฟล์ Log เก่าอัตโนมัติ, เพิ่ม Hover Tooltip แบบ Bullet + แถบประเมินความเสี่ยงจำนวนไอดี + ปุ่มดึง Chat/Channel ID Telegram อัตโนมัติ + คู่มือ Chrome Remote Desktop & คลิปการ์ตูนสอนบนเว็บ",
   "is_mandatory": false,
-  "published_at": "2026-12-18T02:50:54Z"
+  "published_at": "2026-12-19T06:16:35Z"
 }
