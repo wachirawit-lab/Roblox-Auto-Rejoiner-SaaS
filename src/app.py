@@ -1691,16 +1691,36 @@ class RobloxRejoinerApp:
             highlightcolor=ACCENT_BLUE,
             highlightthickness=1,
         )
-        ent_tg_mini.grid(row=2, column=1, columnspan=3, sticky="ew", padx=(6, 0), pady=2)
+        ent_tg_mini.grid(row=2, column=1, sticky="ew", padx=(6, 4), pady=2)
         ent_tg_mini.bind("<FocusOut>", lambda _e: self._save_current_config())
+        self._make_btn(
+            tg_grid,
+            "📋 คัดลอก URL",
+            self._copy_mini_app_url,
+            bg="#174E3E",
+            hover=ACCENT_GREEN,
+            font=(UI_FONT, 8, "bold"),
+            padx=7,
+            pady=2,
+        ).grid(row=2, column=2, padx=(0, 4), pady=2)
+        self._make_btn(
+            tg_grid,
+            "❓ วิธีตั้งค่า",
+            self._show_mini_app_guide,
+            bg="#263B52",
+            hover=ACCENT_BLUE,
+            font=(UI_FONT, 8, "bold"),
+            padx=7,
+            pady=2,
+        ).grid(row=2, column=3, pady=2)
         self._attach_tooltip(
             lbl_tg_mini,
             "⚡ กด Verify ใน Telegram ทันที (สำหรับ VIP)",
             [
                 "• แชทส่วนตัวกับบอท: ใช้ได้ทันทีอัตโนมัติ (ไม่ต้องกรอกช่องนี้)",
-                "• กลุ่ม / Channel: เปิด @BotFather → พิมพ์ /newapp → เลือกบอท →",
-                "  ใส่ URL เว็บ https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev/verify",
-                "  แล้วนำชื่อสั้นๆ (short name เช่น verify) มาวางในช่องนี้",
+                "• กลุ่ม / Channel: กดปุ่ม '📋 คัดลอก URL' แล้วไปตั้งใน @BotFather (/newapp)",
+                "  ตอน @BotFather ให้เลือกบอท (Select Bot) ให้กดเลือกบอทตัวเดียวกับ Token นี้",
+                "  แล้วนำชื่อสั้นๆ (Short Name เช่น verify) มาวางในช่องนี้",
             ],
         )
 
@@ -1757,7 +1777,7 @@ class RobloxRejoinerApp:
             rv_row,
             "📲 ส่งปุ่ม Remote Verify ไป Telegram (เปิดกดผ่านเว็บมือถือได้ทันที)",
             self.var_remote_verify_enabled,
-            command=self._save_current_config,
+            command=self._on_remote_verify_toggle,
         ).pack(anchor="w")
 
         pop_row = tk.Frame(inner, bg=BG_CARD)
@@ -4590,9 +4610,9 @@ class RobloxRejoinerApp:
         logged_in = self.account_client.is_logged_in
         self._ui_btn_logged_in = logged_in
         if logged_in:
-            uid = (self.account_client.user_id or "").strip()
-            short = f"{uid[:8]}..." if len(uid) > 12 else (uid or "สมาชิก")
-            self.btn_account_login.configure(text=f"👤 ID: {short}", bg="#174E3E")
+            uname = (self.account_client.display_name or "").strip() or "สมาชิก"
+            short = uname if len(uname) <= 22 else f"{uname[:19]}..."
+            self.btn_account_login.configure(text=f"👤 {short}", bg="#174E3E")
         else:
             self.btn_account_login.configure(text="👤 เข้าสู่ระบบ", bg="#1E3A5F")
 
@@ -10659,7 +10679,64 @@ class RobloxRejoinerApp:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _require_saas_login(self, feature_name: str) -> bool:
+        if self.account_client.is_logged_in:
+            return True
+        self.log(f"⚠️ โหมด '{feature_name}' ต้องเข้าสู่ระบบบัญชี SAAS ก่อนใช้งาน", "warn")
+        open_now = messagebox.askyesno(
+            "ต้องเข้าสู่ระบบก่อน",
+            f"โหมด {feature_name} ต้องเข้าสู่ระบบบัญชี SAAS ก่อนใช้งานครับ\n\nต้องการเปิดหน้าต่างเข้าสู่ระบบเลยไหม?",
+        )
+        if open_now:
+            self.open_account_hub_dialog("account")
+        return False
+
+    def _copy_mini_app_url(self) -> None:
+        url = f"{self.account_client.site_url}/verify"
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(url)
+            self.root.update()
+        except Exception:
+            pass
+        self.log(f"📋 คัดลอก URL สำหรับ Telegram Mini App แล้ว: {url}", "success")
+        messagebox.showinfo(
+            "คัดลอก URL สำเร็จ",
+            f"คัดลอกลิงก์ไว้ในคลิปบอร์ดแล้วครับ:\n{url}\n\n"
+            "นำไปวางในขั้นตอน Web App URL ของ @BotFather (/newapp) ได้เลยครับ",
+        )
+
+    def _show_mini_app_guide(self) -> None:
+        url = f"{self.account_client.site_url}/verify"
+        messagebox.showinfo(
+            "วิธีตั้งค่า Telegram Mini App (VIP) และวิธีเลือกบอท",
+            "⚡ หากแจ้งเตือนเข้า [แชทส่วนตัวกับบอท]:\n"
+            "• ใช้ได้ทันทีอัตโนมัติ (ไม่ต้องตั้งค่าเพิ่มใน @BotFather)\n\n"
+            "👥 หากแจ้งเตือนเข้า [กลุ่ม / Channel]:\n"
+            "1. กดปุ่ม '📋 คัดลอก URL' ในโปรแกรมนี้ก่อน\n"
+            "2. เปิด Telegram ค้นหา @BotFather แล้วพิมพ์ /newapp\n"
+            "3. วิธีเลือกบอท (Select Bot): @BotFather จะขึ้นปุ่มชื่อบอทของคุณมาให้กด\n"
+            "   (หรือพิมพ์ @ชื่อบอทของคุณ) → ให้กดเลือกบอทตัวเดียวกับที่ใช้ Bot Token ในโปรแกรมนี้\n"
+            "4. ตั้ง Title (เช่น SAAS Verify) และ Description สั้นๆ\n"
+            f"5. เมื่อถาม Web App URL ให้วาง: {url}\n"
+            "6. ขั้นตอนอัปโหลดรูป/GIF ให้พิมพ์ /empty เพื่อข้าม\n"
+            "7. ตั้ง Short Name (เช่น verify) แล้วนำคำนั้นมาวางในช่อง 'Mini App (VIP)' ในโปรแกรมนี้ครับ",
+        )
+
+    def _on_remote_verify_toggle(self) -> None:
+        if self.var_remote_verify_enabled.get() and not self._require_saas_login("📲 ส่งปุ่ม Remote Verify ไป Telegram"):
+            self.var_remote_verify_enabled.set(False)
+            self._save_current_config()
+            return
+        self._save_current_config()
+        state_lbl = "เปิด" if self.var_remote_verify_enabled.get() else "ปิด"
+        self.log(f"📲 {state_lbl}การส่งปุ่ม Remote Verify ไป Telegram แล้ว", "info")
+
     def _on_live_monitor_toggle(self) -> None:
+        if self.var_live_monitor.get() and not self._require_saas_login("📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard"):
+            self.var_live_monitor.set(False)
+            self._save_current_config()
+            return
         self._save_current_config()
         if self.var_live_monitor.get():
             self._farm_table_missing = False
@@ -10973,6 +11050,10 @@ class RobloxRejoinerApp:
         def _refresh_vip_once() -> None:
             if self.account_client.is_logged_in:
                 self.account_client.refresh_vip_status()
+                try:
+                    self.root.after(0, self._update_account_buttons)
+                except Exception:
+                    pass
         if not getattr(self, "_vip_checked_on_start", False):
             self._vip_checked_on_start = True
             threading.Thread(target=_refresh_vip_once, daemon=True).start()
@@ -11485,20 +11566,23 @@ class RobloxRejoinerApp:
 
     def _on_gem_interval_change(self) -> None:
         raw = self.var_gem_ocr_interval.get().strip()
-        if raw == "15" and self.account_client.is_logged_in and not self.account_client.is_vip:
-            self.var_gem_ocr_interval.set("30")
-            messagebox.showinfo(
-                "ฟีเจอร์ VIP Add-on",
-                "การสแกน Gem OCR ทุก 15 นาทีเป็นฟีเจอร์สำหรับ VIP ใช้ได้ทุกฟีเจอร์ (+49 บาท/เดือน) ครับ\n"
-                "สามารถอัปเกรดแยกจาก Serial Key ได้ที่หน้า 'เติมวันใช้งาน' บนเว็บครับ",
-            )
-            return
+        if raw == "15":
+            if not self._require_saas_login("💎 สแกน Gem OCR ทุก 15 นาที (VIP)"):
+                self.var_gem_ocr_interval.set("30")
+                return
+            if not self.account_client.is_vip:
+                self.var_gem_ocr_interval.set("30")
+                messagebox.showinfo(
+                    "ฟีเจอร์ VIP Add-on",
+                    "การสแกน Gem OCR ทุก 15 นาทีเป็นฟีเจอร์สำหรับ VIP ใช้ได้ทุกฟีเจอร์ (+49 บาท/เดือน) ครับ\n"
+                    "สามารถอัปเกรดแยกจาก Serial Key ได้ที่หน้า 'เติมวันใช้งาน' บนเว็บครับ",
+                )
+                return
         self._save_current_config()
 
     def open_vip_shift_groups_dialog(self) -> None:
         """Phase 2 VIP / Admin: Assign custom Night Mode hours per account (e.g. '23-7', '1-9')."""
-        if not self.account_client.is_logged_in:
-            messagebox.showinfo("กรุณาเข้าสู่ระบบ", "กรุณาเข้าสู่ระบบบัญชี SAAS ก่อนใช้งานกลุ่มพักรายไอดีครับ")
+        if not self._require_saas_login("👑 กลุ่มพัก Night Mode รายไอดี (VIP)"):
             return
         if not self.account_client.is_vip:
             self.account_client.refresh_vip_status()

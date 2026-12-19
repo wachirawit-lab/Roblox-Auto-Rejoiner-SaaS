@@ -75,6 +75,7 @@ class AccountClient:
         self._refresh_token: str = ""
         self._email: str = ""
         self._user_id: str = ""
+        self._display_name: str = ""
         self._is_vip: bool = False
         self._is_admin: bool = False
         self._vip_expires_at: str = ""
@@ -96,6 +97,10 @@ class AccountClient:
     @property
     def user_id(self) -> str:
         return self._user_id
+
+    @property
+    def display_name(self) -> str:
+        return self._display_name
 
     @property
     def is_vip(self) -> bool:
@@ -138,10 +143,15 @@ class AccountClient:
         self._refresh_token = str(data.get("refresh_token") or "")
         self._email = str(data.get("email") or "")
         self._user_id = str(data.get("user_id") or "")
-        if self._access_token and (not self._user_id or not self._email):
+        self._display_name = str(data.get("display_name") or "")
+        if self._access_token and (not self._user_id or not self._email or not self._display_name):
             claims = self._decode_jwt_payload(self._access_token)
             self._user_id = self._user_id or str(claims.get("sub") or "")
             self._email = self._email or str(claims.get("email") or "")
+            meta = claims.get("user_metadata") if isinstance(claims.get("user_metadata"), dict) else {}
+            self._display_name = self._display_name or str(
+                meta.get("display_name") or meta.get("username") or meta.get("full_name") or meta.get("name") or ""
+            ).strip()
 
     def _persist_session(self) -> None:
         save_dpapi_session(
@@ -150,6 +160,7 @@ class AccountClient:
                 "refresh_token": self._refresh_token,
                 "email": self._email,
                 "user_id": self._user_id,
+                "display_name": self._display_name,
             }
         )
 
@@ -158,6 +169,7 @@ class AccountClient:
         self._refresh_token = ""
         self._email = ""
         self._user_id = ""
+        self._display_name = ""
         clear_dpapi_session()
 
     def logout(self) -> None:
@@ -217,18 +229,30 @@ class AccountClient:
         self._site_url = site_url
         return sb_url, sb_key, site_url
 
-    def _apply_tokens(self, access_token: str, refresh_token: str, email_hint: str = "") -> Dict[str, Any]:
+    def _apply_tokens(self, access_token: str, refresh_token: str, email_hint: str = "", display_hint: str = "") -> Dict[str, Any]:
         claims = self._decode_jwt_payload(access_token)
         uid = str(claims.get("sub") or "")
         mail = str(claims.get("email") or email_hint or self._email or "")
+        meta = claims.get("user_metadata") if isinstance(claims.get("user_metadata"), dict) else {}
+        disp = str(
+            display_hint
+            or meta.get("display_name")
+            or meta.get("username")
+            or meta.get("full_name")
+            or meta.get("name")
+            or self._display_name
+            or ""
+        ).strip()
         self._access_token = access_token.strip()
         self._refresh_token = refresh_token.strip()
         if uid:
             self._user_id = uid
         if mail:
             self._email = mail
+        if disp:
+            self._display_name = disp
         self._persist_session()
-        return {"email": self._email, "user_id": self._user_id}
+        return {"email": self._email, "user_id": self._user_id, "display_name": self._display_name}
 
     def login_with_email(self, email: str, password: str) -> Dict[str, Any]:
         clean_email = (email or "").strip().lower()
@@ -1065,6 +1089,11 @@ class AccountClient:
         try:
             me = self.get_me()
             prof = me.get("profile") if isinstance(me, dict) else {}
+            disp = str((prof or {}).get("display_name") or "").strip()
+            if disp and disp != self._display_name:
+                with self._lock:
+                    self._display_name = disp
+                    self._persist_session()
             role = str((prof or {}).get("role") or "user").lower()
             is_admin = bool(me.get("is_admin")) or role == "admin"
             vip_exp = str(me.get("vip_expires_at") or "")

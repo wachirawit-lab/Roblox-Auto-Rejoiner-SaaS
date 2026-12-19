@@ -61,7 +61,7 @@ export function App() {
   const [ready, setReady] = useState<boolean>(isSupabaseConfigured);
   const [configured, setConfigured] = useState<boolean>(isSupabaseConfigured);
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
+  const [displayName, setDisplayName] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isVip, setIsVip] = useState(false);
   const [vipExpiresAt, setVipExpiresAt] = useState<string | null>(null);
@@ -80,31 +80,26 @@ export function App() {
   async function refreshSession() {
     const { data } = await supabase.auth.getSession();
     const email = data.session?.user?.email || null;
-    const uid = data.session?.user?.id || null;
+    const meta = (data.session?.user?.user_metadata || {}) as Record<string, unknown>;
+    const metaName = String(
+      meta.display_name || meta.username || meta.full_name || meta.name || ""
+    ).trim();
     setUserEmail(email);
-    setUserId(uid);
+    if (metaName) setDisplayName(metaName);
     if (email) {
-      const handoff = await tryHandoffDesktopSession();
-      if (handoff.attempted) {
-        if (handoff.ok) {
-          setDesktopNotice({
-            ok: true,
-            text: `เชื่อมต่อบัญชี (User ID: ${uid || "สมาชิก"}) เข้าสู่โปรแกรม SAAS - Roblox Smart Auto-rejoin & Account System เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
-          });
-        } else {
-          setDesktopNotice({
-            ok: false,
-            text: `เข้าสู่ระบบบนเว็บสำเร็จ แต่ส่ง Session กลับไปยังโปรแกรมไม่ได้ (${handoff.error || "พอร์ตปิดอยู่"}) — สามารถ Login ด้วยอีเมล/รหัสผ่านในหน้าโปรแกรมโดยตรงได้ทันที`,
-          });
-        }
-      }
+      let resolvedName = metaName;
       try {
         const me = await apiFetch<{
-          profile: { role: string };
+          profile: { role: string; display_name?: string | null };
           is_vip?: boolean;
           vip_expires_at?: string | null;
         }>("/api/license/me");
         const adminFlag = me.profile?.role === "admin";
+        const profName = String(me.profile?.display_name || "").trim();
+        if (profName) {
+          resolvedName = profName;
+          setDisplayName(profName);
+        }
         setIsAdmin(adminFlag);
         setIsVip(adminFlag || Boolean(me.is_vip));
         setVipExpiresAt(me.vip_expires_at || null);
@@ -113,7 +108,22 @@ export function App() {
         setIsVip(false);
         setVipExpiresAt(null);
       }
+      const handoff = await tryHandoffDesktopSession();
+      if (handoff.attempted) {
+        if (handoff.ok) {
+          setDesktopNotice({
+            ok: true,
+            text: `เชื่อมต่อบัญชี ${resolvedName || "สมาชิก"} เข้าสู่โปรแกรม SAAS - Roblox Smart Auto-rejoin & Account System เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
+          });
+        } else {
+          setDesktopNotice({
+            ok: false,
+            text: `เข้าสู่ระบบบนเว็บสำเร็จ แต่ส่ง Session กลับไปยังโปรแกรมไม่ได้ (${handoff.error || "พอร์ตปิดอยู่"}) — สามารถ Login ด้วยอีเมล/รหัสผ่านในหน้าโปรแกรมโดยตรงได้ทันที`,
+          });
+        }
+      }
     } else {
+      setDisplayName(null);
       setIsAdmin(false);
       setIsVip(false);
       setVipExpiresAt(null);
@@ -162,7 +172,7 @@ export function App() {
   async function handleLogout() {
     await supabase.auth.signOut();
     setUserEmail(null);
-    setUserId(null);
+    setDisplayName(null);
     setIsAdmin(false);
     setIsVip(false);
     setVipExpiresAt(null);
@@ -176,7 +186,7 @@ export function App() {
           route={route}
           navigate={navigate}
           userEmail={userEmail}
-          userId={userId}
+          displayName={displayName}
           isAdmin={isAdmin}
           isVip={isVip}
           onLogout={handleLogout}
