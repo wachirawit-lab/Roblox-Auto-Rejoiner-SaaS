@@ -136,6 +136,28 @@ async function handleLinkCodeConsume(
     return ephemeralMsg("⚠️ รหัสนี้ถูกใช้งานไปแล้ว");
   }
 
+  const profRows = await db.select<ProfileRow>(
+    "profiles",
+    `id=eq.${encodeURIComponent(rec.user_id)}&select=id,email,display_name,role,is_banned,vip_expires_at,discord_user_id&limit=1`
+  );
+  const prof = profRows[0];
+  return finishDiscordAccountLink(env, db, discordUser, prof, origin);
+}
+
+async function finishDiscordAccountLink(
+  env: Env,
+  db: SupabaseAdmin,
+  discordUser: { id: string; username: string },
+  prof: ProfileRow | undefined,
+  origin: string
+): Promise<Response> {
+  if (!prof) {
+    return ephemeralMsg("❌ ไม่พบข้อมูลบัญชี SAAS นี้");
+  }
+  if (prof.is_banned) {
+    return ephemeralMsg("⛔ บัญชีนี้ถูกระงับการใช้งาน");
+  }
+
   // Clear any old profile that previously held this discord_user_id (if re-linking)
   await db
     .update("profiles", `discord_user_id=eq.${encodeURIComponent(discordUser.id)}`, {
@@ -145,21 +167,16 @@ async function handleLinkCodeConsume(
     })
     .catch(() => undefined);
 
-  await db.update("profiles", `id=eq.${encodeURIComponent(rec.user_id)}`, {
+  await db.update("profiles", `id=eq.${encodeURIComponent(prof.id)}`, {
     discord_user_id: discordUser.id,
     discord_username: discordUser.username.slice(0, 64),
     discord_linked_at: new Date().toISOString(),
   });
 
-  const profRows = await db.select<ProfileRow>(
-    "profiles",
-    `id=eq.${encodeURIComponent(rec.user_id)}&select=id,email,display_name,role,is_banned,vip_expires_at,discord_user_id&limit=1`
-  );
-  const prof = profRows[0];
   const activeLic = await db
     .select<{ id: string }>(
       "licenses",
-      `user_id=eq.${encodeURIComponent(rec.user_id)}&status=eq.active&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=id&limit=1`
+      `user_id=eq.${encodeURIComponent(prof.id)}&status=eq.active&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&select=id&limit=1`
     )
     .catch(() => []);
 
@@ -170,25 +187,68 @@ async function handleLinkCodeConsume(
     isVip: vipOn,
   });
 
-  return ephemeralMsg("", [
-    {
-      title: "✅ เชื่อมบัญชี SAAS กับ Discord สำเร็จ!",
-      description: `ยินดีต้อนรับ **${prof?.display_name || "สมาชิก"}**\nคุณสามารถกดเช็กฟาร์ม, รับแจ้งเตือน Verify ส่วนตัว และซื้อคีย์/VIP ได้จาก Discord ทันที`,
-      color: vipOn ? 0xfbbf24 : 0x10b981,
-      fields: [
-        { name: "สิทธิ์ Serial Key", value: activeLic.length ? "✅ ใช้งานได้" : "ยังไม่มีคีย์", inline: true },
-        { name: "สถานะ VIP", value: vipOn ? "👑 VIP ใช้ได้ทุกฟีเจอร์" : "Standard", inline: true },
-      ],
-    },
-  ], [
-    {
-      type: 1,
-      components: [
-        { type: 2, style: 1, custom_id: "ctrl_farm", label: "📊 ดูสถานะฟาร์ม" },
-        { type: 2, style: 5, label: "🌐 เปิดเว็บแดชบอร์ด", url: `${origin}/dashboard` },
-      ],
-    },
-  ]);
+  return ephemeralMsg(
+    "",
+    [
+      {
+        title: "✅ เชื่อมบัญชี SAAS กับ Discord สำเร็จ!",
+        description: `ยินดีต้อนรับ **${prof.display_name || "สมาชิก"}**\nคุณสามารถกดเช็กฟาร์ม, รับแจ้งเตือน Verify ส่วนตัว และซื้อคีย์/VIP ได้จาก Discord ทันที`,
+        color: vipOn ? 0xfbbf24 : 0x10b981,
+        fields: [
+          { name: "สิทธิ์ Serial Key", value: activeLic.length ? "✅ ใช้งานได้" : "ยังไม่มีคีย์", inline: true },
+          { name: "สถานะ VIP", value: vipOn ? "👑 VIP ใช้ได้ทุกฟีเจอร์" : "Standard", inline: true },
+        ],
+      },
+    ],
+    [
+      {
+        type: 1,
+        components: [
+          { type: 2, style: 1, custom_id: "ctrl_farm", label: "📊 ดูสถานะฟาร์ม" },
+          { type: 2, style: 5, label: "🌐 เปิดเว็บแดชบอร์ด", url: `${origin}/dashboard` },
+        ],
+      },
+    ]
+  );
+}
+
+async function handleLinkWithWebCredentials(
+  env: Env,
+  db: SupabaseAdmin,
+  discordUser: { id: string; username: string },
+  emailRaw: string,
+  passwordRaw: string,
+  origin: string
+): Promise<Response> {
+  const email = emailRaw.trim().toLowerCase();
+  const password = passwordRaw;
+  if (!email || !email.includes("@") || password.length < 6) {
+    return ephemeralMsg("❌ กรุณากรอกอีเมลและรหัสผ่านให้ถูกต้องครับ");
+  }
+  const cfg = getCfg(env);
+  const authKey = cfg.publicAnonKey || cfg.supabaseSecretKey;
+  if (!cfg.supabaseUrl || !authKey) {
+    return ephemeralMsg("❌ ระบบยังไม่ได้ตั้งค่า Supabase Auth");
+  }
+
+  const res = await fetch(`${cfg.supabaseUrl}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers: { apikey: authKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) {
+    return ephemeralMsg("❌ อีเมลหรือรหัสผ่านไม่ถูกต้อง (หากสมัครด้วย Google/Gmail ให้ใช้รหัส 8 หลักจากหน้าแดชบอร์ดแทนครับ)");
+  }
+  const data = (await res.json().catch(() => ({}))) as { user?: { id?: string } };
+  const uid = data.user?.id;
+  if (!uid) {
+    return ephemeralMsg("❌ ตรวจสอบบัญชีไม่สำเร็จ");
+  }
+  const profRows = await db.select<ProfileRow>(
+    "profiles",
+    `id=eq.${encodeURIComponent(uid)}&select=id,email,display_name,role,is_banned,vip_expires_at,discord_user_id&limit=1`
+  );
+  return finishDiscordAccountLink(env, db, discordUser, profRows[0], origin);
 }
 
 async function renderFarmStatus(db: SupabaseAdmin, profile: ProfileRow, origin: string): Promise<Response> {
@@ -580,11 +640,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const db = new SupabaseAdmin(env);
   const origin = resolvePublicOrigin(env, request.url) || "https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev";
 
-  // Modal Submit: Link Account
+  // Modal Submit: Link Account (Code or Email+Password)
   if (body.type === 5 && body.data?.custom_id === "link_modal_submit") {
     const codeVal =
       body.data.components?.[0]?.components?.find((c) => c.custom_id === "link_code_input")?.value || "";
     return handleLinkCodeConsume(env, db, dUser, codeVal, origin);
+  }
+  if (body.type === 5 && body.data?.custom_id === "link_email_modal_submit") {
+    const emailVal =
+      body.data.components?.[0]?.components?.find((c) => c.custom_id === "link_email_input")?.value || "";
+    const passVal =
+      body.data.components?.[1]?.components?.find((c) => c.custom_id === "link_pass_input")?.value || "";
+    return handleLinkWithWebCredentials(env, db, dUser, emailVal, passVal, origin);
   }
 
   // Component Interactions (Buttons & Select Menus)
@@ -615,6 +682,51 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
                     placeholder: "เช่น ABCD2345",
                     min_length: 6,
                     max_length: 12,
+                    required: true,
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    if (cid === "link_open_email_modal") {
+      return new Response(
+        JSON.stringify({
+          type: 9, // MODAL
+          data: {
+            custom_id: "link_email_modal_submit",
+            title: "ผูกบัญชีเว็บที่มีอยู่ ↔ Discord",
+            components: [
+              {
+                type: 1,
+                components: [
+                  {
+                    type: 4,
+                    custom_id: "link_email_input",
+                    style: 1,
+                    label: "อีเมลที่สมัครไว้บนเว็บ SAAS",
+                    placeholder: "example@gmail.com",
+                    min_length: 5,
+                    max_length: 120,
+                    required: true,
+                  },
+                ],
+              },
+              {
+                type: 1,
+                components: [
+                  {
+                    type: 4,
+                    custom_id: "link_pass_input",
+                    style: 1,
+                    label: "รหัสผ่านบัญชีเว็บ (หากใช้ Gmail ให้ใช้รหัส 8 หลักแทน)",
+                    placeholder: "รหัสผ่านอย่างน้อย 6 ตัวอักษร",
+                    min_length: 6,
+                    max_length: 100,
                     required: true,
                   },
                 ],

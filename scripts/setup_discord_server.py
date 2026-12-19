@@ -359,19 +359,27 @@ def main() -> None:
         token,
         ch_link,
         {
-            "title": "🔗 เชื่อมบัญชี SAAS ↔ Discord",
-            "description": f"1. เข้าเว็บ {site_url}/dashboard แล้วกด **สร้างรหัสเชื่อม Discord**\n2. กดปุ่มด้านล่างเพื่อกรอกรหัส 8 หลัก (หรือพิมพ์ `/link code:รหัส`)",
+            "title": "🔗 เชื่อมบัญชี SAAS ↔ Discord (สำหรับลูกค้าใหม่และลูกค้าเดิม)",
+            "description": (
+                "**วิธีที่ 1 (สำหรับผู้ที่สมัครด้วยอีเมล/รหัสผ่านบนเว็บ):**\n"
+                "กดปุ่ม **`📧 ผูกด้วยอีเมล/รหัสผ่านเว็บ`** แล้วกรอกข้อมูลได้เลย (ไม่ต้องเปิดเว็บ)\n\n"
+                "**วิธีที่ 2 (สำหรับผู้ที่ Login ด้วย Google/Gmail หรือมีรหัส 8 หลัก):**\n"
+                f"1. เข้าเว็บ {site_url}/dashboard แล้วกด **สร้างรหัสเชื่อม Discord**\n"
+                "2. กดปุ่ม **`🔗 กรอกรหัสเชื่อม 8 หลัก`** (หรือพิมพ์ `/link code:รหัส`)"
+            ),
             "color": 0x6366F1,
         },
         [
             {
                 "type": 1,
                 "components": [
-                    {"type": 2, "style": 1, "custom_id": "link_open_modal", "label": "🔗 กรอกรหัสเชื่อมบัญชี"},
+                    {"type": 2, "style": 3, "custom_id": "link_open_email_modal", "label": "📧 ผูกด้วยอีเมล/รหัสผ่านเว็บ"},
+                    {"type": 2, "style": 1, "custom_id": "link_open_modal", "label": "🔗 กรอกรหัสเชื่อม 8 หลัก"},
                     {"type": 2, "style": 5, "label": "🌐 เปิดหน้าแดชบอร์ด", "url": f"{site_url}/dashboard"},
                 ],
             }
         ],
+        force=fp,
     )
 
     post_panel(
