@@ -356,7 +356,7 @@ class AccountHubDialog:
 
         tk.Label(
             card,
-            text="เข้าสู่ระบบสมาชิก Roblox Auto Rejoiner",
+            text="เข้าสู่ระบบสมาชิก SAAS Roblox Smart Auto-rejoin & Account System",
             font=(UI_FONT, 12, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
@@ -485,7 +485,31 @@ class AccountHubDialog:
 
             threading.Thread(target=_w, daemon=True).start()
 
+        def _bring_app_to_front() -> None:
+            """Return focus from browser back to desktop app after web/Google OAuth login."""
+            try:
+                self.root.deiconify()
+                self.root.lift()
+                self.win.deiconify()
+                self.win.lift()
+                self.win.focus_force()
+                # Brief topmost pulse reliably pops the app above the browser on Windows
+                self.win.attributes("-topmost", True)
+                self.root.after(250, lambda: self.win.attributes("-topmost", False) if self.win.winfo_exists() else None)
+            except Exception:
+                pass
+            try:
+                import ctypes
+                hwnd = int(self.win.winfo_id())
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                parent = user32.GetParent(hwnd) or hwnd
+                user32.ShowWindow(parent, 9)  # SW_RESTORE
+                user32.SetForegroundWindow(parent)
+            except Exception:
+                pass
+
         def _on_login_ok() -> None:
+            _bring_app_to_front()
             self._set_banner(f"✅ เข้าสู่ระบบสำเร็จ ({self.client.email})", ACCENT_GREEN_HOVER)
             self.log(f"👤 เข้าสู่ระบบสมาชิกสำเร็จ: {self.client.email}", "success")
             self.on_auth_changed()

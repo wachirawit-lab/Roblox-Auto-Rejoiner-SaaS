@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.11"
+APP_VERSION = "1.4.12"
 
 
 def sanitize_place_id(raw: str) -> str:

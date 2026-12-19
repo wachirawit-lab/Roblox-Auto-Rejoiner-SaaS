@@ -26,6 +26,7 @@ interface FarmAccountRow {
   detail?: string;
   pid?: number | null;
   rejoin_count?: number;
+  verify_count?: number;
   online_since_ts?: number | null;
   mem_mb?: number;
   gem_value?: number | null;
@@ -871,7 +872,16 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                         <div className="max-w-[200px] truncate text-[11px] text-cyan-300/90">{acc.game_name}</div>
                       </td>
                       <td className="py-2.5 pr-3">
-                        <div>{statusBadge(acc.eff_status)}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {statusBadge(acc.eff_status)}
+                          {typeof acc.verify_count === "number" && acc.verify_count > 0 && (
+                            <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              {lang === "th"
+                                ? `Verify ${acc.verify_count} ครั้ง`
+                                : `Verify ×${acc.verify_count}`}
+                            </span>
+                          )}
+                        </div>
                         {acc.detail && (
                           <div className="mt-1 max-w-[240px] truncate text-[11px] text-slate-400">{acc.detail}</div>
                         )}

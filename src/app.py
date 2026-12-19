@@ -283,6 +283,8 @@ class RobloxRejoinerApp:
         self._gem_readings: Dict[str, Dict[str, object]] = {}
         self._gem_scan_busy: bool = False
         self._last_gem_scan_at: float = 0.0
+        self._per_account_verify_counts: Dict[str, int] = {}
+        self._per_account_last_status: Dict[str, str] = {}
         self._ui_btn_logged_in: Optional[bool] = None
         self._pid_start_wall_cache: Dict[int, float] = {}
         self._manual_rejoin_lock = threading.Lock()
@@ -317,7 +319,7 @@ class RobloxRejoinerApp:
             self.root.after(900, lambda: self._refresh_top_games_async(silent=True))
 
     def _setup_window(self) -> None:
-        self.root.title(f"Roblox Auto Rejoiner v{APP_VERSION} — Standalone")
+        self.root.title(f"SAAS Roblox Smart Auto-rejoin & Account System v{APP_VERSION}")
         self.root.geometry("1260x740")
         self.root.minsize(940, 640)
         self.root.configure(bg=BG_MAIN)
@@ -564,7 +566,7 @@ class RobloxRejoinerApp:
 
         tk.Label(
             title_block,
-            text="Roblox Auto Rejoiner",
+            text="SAAS Roblox Smart Auto-rejoin & Account System",
             font=(UI_FONT, 13, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
@@ -3540,7 +3542,7 @@ class RobloxRejoinerApp:
     def open_anti_ban_settings_dialog(self) -> None:
         """Popup to configure all 5 Ultimate Anti-Ban / Human Simulation systems."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("🛡 ตั้งค่าโหมดกันแบนขั้นสุด — Roblox Auto Rejoiner")
+        dlg.title("🛡 ตั้งค่าโหมดกันแบนขั้นสุด — SAAS Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -3827,7 +3829,7 @@ class RobloxRejoinerApp:
     def open_macro_dialog(self) -> None:
         """Popup to capture click points from Roblox windows, add key presses, and configure Macro mode."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("ตั้งค่า Macro / Auto-Click — Roblox Auto Rejoiner")
+        dlg.title("ตั้งค่า Macro / Auto-Click — SAAS Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -4716,7 +4718,7 @@ class RobloxRejoinerApp:
     def open_update_dialog(self) -> None:
         """Check latest release, download Setup.exe with progress bar, close app, and auto-install."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("อัปเดตโปรแกรมอัตโนมัติ — Roblox Auto Rejoiner")
+        dlg.title("อัปเดตโปรแกรมอัตโนมัติ — SAAS Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -6753,7 +6755,7 @@ class RobloxRejoinerApp:
     def open_user_guide_dialog(self) -> None:
         """Open a clean, scrollable Thai setup & troubleshooting guide for customers."""
         dlg = tk.Toplevel(self.root)
-        dlg.title("คู่มือการตั้งค่าและการใช้งาน — Roblox Auto Rejoiner")
+        dlg.title("คู่มือการตั้งค่าและการใช้งาน — SAAS Roblox Smart Auto-rejoin & Account System")
         dlg.configure(bg=BG_CARD)
         dlg.resizable(True, True)
         dlg.transient(self.root)
@@ -6772,7 +6774,7 @@ class RobloxRejoinerApp:
         head.pack(fill="x", padx=18, pady=(14, 8))
         tk.Label(
             head,
-            text="📖 คู่มือการตั้งค่าและการใช้งาน Roblox Auto Rejoiner",
+            text="📖 คู่มือการตั้งค่าและการใช้งาน SAAS Roblox Smart Auto-rejoin & Account System",
             font=(UI_FONT, 12, "bold"),
             fg="#38BDF8",
             bg=BG_CARD,
@@ -10454,6 +10456,20 @@ class RobloxRejoinerApp:
                 uid = str(st.userid or self.config.username_userids.get(u, "") or "")
 
             total_rj += rj
+            prev_st = self._per_account_last_status.get(u)
+            if status == "verify" and prev_st != "verify":
+                new_vc = self._per_account_verify_counts.get(u, 0) + 1
+                self._per_account_verify_counts[u] = new_vc
+                self.root.after(
+                    0,
+                    lambda usr=u, c=new_vc: self.log(
+                        f"⚠ [{usr}] ติด Verification (ครั้งที่ {c})",
+                        "warn",
+                    ),
+                )
+            self._per_account_last_status[u] = status
+            acct_vc = int(self._per_account_verify_counts.get(u, 0))
+
             if status == "online":
                 online_c += 1
             elif status == "verify":
@@ -10481,6 +10497,7 @@ class RobloxRejoinerApp:
                 "detail": detail[:80],
                 "pid": pid,
                 "rejoin_count": rj,
+                "verify_count": acct_vc,
                 "online_since_ts": online_since_ts,
                 "mem_mb": int(round(mem_mb)) if mem_mb else 0,
             }
@@ -10489,7 +10506,7 @@ class RobloxRejoinerApp:
                 row_item["gem_text"] = str(gem_info.get("text") or "")
                 row_item["gem_updated_at"] = int(gem_info.get("updated_at") or 0)
             rows.append(row_item)
-            sig_parts.append(f"{u}:{status}:{pid or 0}:{rj}")
+            sig_parts.append(f"{u}:{status}:{pid or 0}:{rj}:{acct_vc}")
 
         eff_mode = run_mode_override or self._current_run_mode or ("watchdog" if self.is_running else "idle")
         started_iso = datetime.fromtimestamp(self._session_started_at_wall, tz=timezone.utc).isoformat()
@@ -10827,7 +10844,7 @@ def main() -> None:
         try:
             err_root = tk.Tk()
             err_root.withdraw()
-            messagebox.showerror("Roblox Auto Rejoiner Error", err_text)
+            messagebox.showerror("SAAS Roblox Smart Auto-rejoin & Account System Error", err_text)
             err_root.destroy()
         except Exception:
             pass

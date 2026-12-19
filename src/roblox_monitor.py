@@ -443,7 +443,7 @@ class RobloxMonitor:
 
     @classmethod
     def apply_lowest_graphics_settings(
-        cls, fps_cap: int = 30, mute_audio: bool = False
+        cls, fps_cap: int = 5, mute_audio: bool = False
     ) -> Tuple[bool, str]:
         """
         Set Roblox official GlobalBasicSettings_13.xml to lowest graphics quality (level 1),
