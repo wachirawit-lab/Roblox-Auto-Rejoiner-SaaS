@@ -7,6 +7,7 @@ interface PlanRow {
   duration_days: number;
   price_thb: number;
   is_active: boolean;
+  kind?: string;
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -22,7 +23,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const body = (await request.json()) as {
       plan_id?: string;
-      mode?: "new" | "renew";
+      mode?: "new" | "renew" | "vip";
       license_id?: string | null;
     };
     const planId = (body.plan_id || "").trim();
@@ -30,9 +31,31 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return errorResponse("กรุณาเลือกแพ็กเกจที่ต้องการสั่งซื้อ", 400);
     }
 
-    const requestedMode: "new" | "renew" =
-      body.mode === "renew" || (body.mode !== "new" && Boolean(body.license_id)) ? "renew" : "new";
-    const requestedLicenseId = (body.license_id || "").trim();
+    let plans: PlanRow[] = [];
+    try {
+      plans = await db.select<PlanRow>(
+        "plans",
+        `id=eq.${encodeURIComponent(planId)}&is_active=eq.true&select=id,name,duration_days,price_thb,is_active,kind`
+      );
+    } catch {
+      plans = await db.select<PlanRow>(
+        "plans",
+        `id=eq.${encodeURIComponent(planId)}&is_active=eq.true&select=id,name,duration_days,price_thb,is_active`
+      );
+    }
+    if (!plans.length) {
+      return errorResponse("ไม่พบแพ็กเกจนี้หรือแพ็กเกจถูกปิดใช้งานแล้ว", 404);
+    }
+
+    const plan = plans[0];
+    const isVipAddon = plan.kind === "vip_addon";
+
+    const requestedMode: "new" | "renew" | "vip" = isVipAddon
+      ? "vip"
+      : body.mode === "renew" || (body.mode !== "new" && Boolean(body.license_id))
+        ? "renew"
+        : "new";
+    const requestedLicenseId = isVipAddon ? "" : (body.license_id || "").trim();
 
     let targetLicense: { id: string; license_key: string; expires_at: string; status: string } | null = null;
     if (requestedMode === "renew") {
@@ -52,15 +75,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       targetLicense = licRows[0];
     }
 
-    const plans = await db.select<PlanRow>(
-      "plans",
-      `id=eq.${encodeURIComponent(planId)}&is_active=eq.true&select=id,name,duration_days,price_thb,is_active`
-    );
-    if (!plans.length) {
-      return errorResponse("ไม่พบแพ็กเกจนี้หรือแพ็กเกจถูกปิดใช้งานแล้ว", 404);
-    }
-
-    const plan = plans[0];
     const inserted = await db.insert<{ id: string; amount_thb: number; created_at: string }>(
       "payments",
       {
@@ -76,7 +90,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return jsonResponse({
       ok: true,
       payment_id: payment.id,
-      mode: targetLicense ? "renew" : "new",
+      mode: isVipAddon ? "vip" : targetLicense ? "renew" : "new",
+      plan_kind: isVipAddon ? "vip_addon" : "license",
       license_id: targetLicense?.id || null,
       target_license_key: targetLicense?.license_key || null,
       target_expires_at: targetLicense?.expires_at || null,

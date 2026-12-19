@@ -114,6 +114,26 @@ export interface AuthUser {
   display_name: string;
   role: "user" | "admin";
   is_banned: boolean;
+  vip_expires_at?: string | null;
+}
+
+export function isUserVip(user: Pick<AuthUser, "role" | "vip_expires_at"> | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === "admin") return true;
+  if (!user.vip_expires_at) return false;
+  const exp = Date.parse(user.vip_expires_at);
+  return Number.isFinite(exp) && exp > Date.now();
+}
+
+export function getVipLimits(isVip: boolean) {
+  return {
+    max_nodes: isVip ? 10 : 2,
+    monitor_poll_sec: isVip ? 30 : 120,
+    verify_ttl_sec: isVip ? 1200 : 600,
+    verify_poll_ms: isVip ? 900 : 1800,
+    gem_min_interval_min: isVip ? 15 : 30,
+    gem_history_days: isVip ? 30 : 0,
+  };
 }
 
 export const DEFAULT_SETUP_DOWNLOAD_PATH = "/downloads/RobloxAutoRejoiner_Setup_v1.4.5.exe";

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronRight,
+  Crown,
   Hand,
   MousePointerClick,
   Move,
@@ -50,7 +52,17 @@ function clamp01(v: number): number {
   return Math.max(0.01, Math.min(0.99, v));
 }
 
-export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
+export function VerifyPage({
+  navigate,
+  isVip = false,
+  isAdmin = false,
+}: {
+  navigate: (r: RouteName, search?: string) => void;
+  isVip?: boolean;
+  isAdmin?: boolean;
+}) {
+  const hasVip = isVip || isAdmin;
+  const pollMs = hasVip ? 900 : POLL_MS;
   const [sessions, setSessions] = useState<VerifySessionRow[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -142,12 +154,12 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
     document.addEventListener("visibilitychange", onVis);
     const timer = window.setInterval(() => {
       if (isVisibleRef.current) fetchSessions(true);
-    }, POLL_MS);
+    }, pollMs);
     return () => {
       document.removeEventListener("visibilitychange", onVis);
       window.clearInterval(timer);
     };
-  }, [fetchSessions]);
+  }, [fetchSessions, pollMs]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === selectedId) || sessions[0] || null,
@@ -372,24 +384,49 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
 
       {sessions.length > 0 && activeSession && (
         <div className="space-y-3">
-          {/* Verify Queue switcher */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {sessions.map((s) => {
-              const isSel = s.id === activeSession.id;
-              return (
+          {/* Verify Queue switcher (multi-device fast jump unlocked for VIP / Admin) */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(hasVip ? sessions : sessions.slice(0, 1)).map((s) => {
+                const isSel = s.id === activeSession.id;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => setSelectedId(s.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                      isSel
+                        ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                        : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    ⚠ {s.username}
+                    {hasVip && s.device_label ? ` (${s.device_label})` : ""}
+                  </button>
+                );
+              })}
+              {!hasVip && sessions.length > 1 && (
                 <button
-                  key={s.id}
-                  onClick={() => setSelectedId(s.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                    isSel
-                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                      : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
-                  }`}
+                  onClick={() => navigate("topup")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                 >
-                  ⚠ {s.username}
+                  <Crown className="h-3 w-3" />
+                  +{sessions.length - 1} จอ (อัปเกรด VIP 49฿ เพื่อสลับคิวด่วน)
                 </button>
-              );
-            })}
+              )}
+            </div>
+            {hasVip && sessions.length > 1 && (
+              <button
+                onClick={() => {
+                  const idx = sessions.findIndex((s) => s.id === activeSession.id);
+                  const next = sessions[(idx + 1) % sessions.length];
+                  if (next) setSelectedId(next.id);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
+              >
+                จอถัดไป ({sessions.length})
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90">
@@ -402,6 +439,7 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
                 </span>
               </div>
               <div className="text-[11px] text-amber-300">
+                {hasVip && <span className="mr-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 font-bold">VIP 0.9s</span>}
                 หมดอายุใน ~{remainingMin} นาที • #{activeSession.frame_seq}
               </div>
             </div>

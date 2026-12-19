@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { AlertCircle, CheckCircle2, Gift, KeyRound, PlusCircle, QrCode, RefreshCw, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Crown, Gift, KeyRound, PlusCircle, QrCode, RefreshCw, Upload } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { generatePromptPayPayload } from "../lib/promptpay";
 import type { RouteName } from "../components/Navbar";
@@ -11,6 +11,7 @@ interface Plan {
   description: string;
   duration_days: number;
   price_thb: number;
+  kind?: string;
 }
 
 interface UserLicense {
@@ -24,7 +25,8 @@ interface UserLicense {
 
 interface PendingOrder {
   payment_id: string;
-  mode?: "new" | "renew";
+  mode?: "new" | "renew" | "vip";
+  plan_kind?: "license" | "vip_addon";
   license_id?: string | null;
   target_license_key?: string | null;
   amount_thb: number;
@@ -41,12 +43,16 @@ interface PaymentHistoryItem {
   status: string;
   reject_reason: string | null;
   created_at: string;
-  plans?: { name: string; duration_days: number };
+  plans?: { name: string; duration_days: number; kind?: string };
   licenses?: { license_key: string } | null;
 }
 
 export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [vipPlans, setVipPlans] = useState<Plan[]>([]);
+  const [isVip, setIsVip] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [vipExpiresAt, setVipExpiresAt] = useState<string | null>(null);
   const [licenses, setLicenses] = useState<UserLicense[]>([]);
   const [purchaseMode, setPurchaseMode] = useState<"renew" | "new">("new");
   const [selectedLicenseId, setSelectedLicenseId] = useState<string>("");
@@ -63,18 +69,25 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
   const [loading, setLoading] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState<{ message: string; license_key: string; expires_at: string } | null>(null);
+  const [success, setSuccess] = useState<{
+    message: string;
+    license_key: string;
+    expires_at: string;
+    action_type?: string;
+  } | null>(null);
 
   async function openOrderForResubmit(
     p: PaymentHistoryItem,
     pp: { promptpay_id: string; receiver_name: string }
   ) {
-    const isRenew = Boolean(p.license_id);
+    const isVipOrder = p.plans?.kind === "vip_addon";
+    const isRenew = !isVipOrder && Boolean(p.license_id);
     const nextOrder: PendingOrder = {
       payment_id: p.id,
-      mode: isRenew ? "renew" : "new",
-      license_id: p.license_id || null,
-      target_license_key: p.licenses?.license_key || null,
+      mode: isVipOrder ? "vip" : isRenew ? "renew" : "new",
+      plan_kind: isVipOrder ? "vip_addon" : "license",
+      license_id: isRenew ? p.license_id || null : null,
+      target_license_key: isRenew ? p.licenses?.license_key || null : null,
       amount_thb: p.amount_thb,
       plan_name: p.plans?.name || `แพ็กเกจ ${p.amount_thb} บาท`,
       duration_days: p.plans?.duration_days || 0,
@@ -103,6 +116,10 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
     try {
       const res = await apiFetch<{
         plans: Plan[];
+        vip_plans?: Plan[];
+        is_vip?: boolean;
+        is_admin?: boolean;
+        vip_expires_at?: string | null;
         license?: UserLicense | null;
         licenses?: UserLicense[];
         trial_eligible: boolean;
@@ -110,6 +127,10 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
         promptpay?: { promptpay_id: string; receiver_name: string };
       }>("/api/license/me");
       setPlans(res.plans || []);
+      setVipPlans(res.vip_plans || []);
+      setIsVip(Boolean(res.is_vip));
+      setIsAdmin(Boolean(res.is_admin));
+      setVipExpiresAt(res.vip_expires_at || null);
       const userLicenses = res.licenses?.length ? res.licenses : res.license ? [res.license] : [];
       setLicenses(userLicenses);
       setTrialEligible(Boolean(res.trial_eligible));
@@ -213,8 +234,8 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
     }
   }
 
-  async function selectPlan(planId: string) {
-    if (purchaseMode === "renew" && !selectedLicenseId) {
+  async function selectPlan(planId: string, forceVip = false) {
+    if (!forceVip && purchaseMode === "renew" && !selectedLicenseId) {
       setError("กรุณาเลือก License Key ที่ต้องการต่ออายุก่อนเลือกแพ็กเกจ");
       return;
     }
@@ -227,8 +248,8 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
         method: "POST",
         body: JSON.stringify({
           plan_id: planId,
-          mode: purchaseMode,
-          license_id: purchaseMode === "renew" ? selectedLicenseId : null,
+          mode: forceVip ? "vip" : purchaseMode,
+          license_id: forceVip ? null : purchaseMode === "renew" ? selectedLicenseId : null,
         }),
       });
       setOrder(created);
@@ -256,7 +277,12 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
       const fd = new FormData();
       fd.append("payment_id", order.payment_id);
       fd.append("file", slipFile);
-      const res = await apiFetch<{ message: string; license_key: string; expires_at: string }>(
+      const res = await apiFetch<{
+        message: string;
+        license_key: string;
+        expires_at: string;
+        action_type?: string;
+      }>(
         "/api/payment/verify-slip",
         { method: "POST", body: fd }
       );
@@ -323,14 +349,18 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
                   <span className="text-emerald-300 font-bold">({item.amount_thb} ฿)</span>
                   <span
                     className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                      item.license_id
-                        ? "bg-blue-500/20 text-blue-300"
-                        : "bg-emerald-500/20 text-emerald-300"
+                      item.plans?.kind === "vip_addon"
+                        ? "bg-amber-500/20 text-amber-300"
+                        : item.license_id
+                          ? "bg-blue-500/20 text-blue-300"
+                          : "bg-emerald-500/20 text-emerald-300"
                     }`}
                   >
-                    {item.license_id
-                      ? `ต่ออายุ: ${item.licenses?.license_key || "คีย์เดิม"}`
-                      : "ซื้อ License ใหม่"}
+                    {item.plans?.kind === "vip_addon"
+                      ? "VIP Add-on"
+                      : item.license_id
+                        ? `ต่ออายุ: ${item.licenses?.license_key || "คีย์เดิม"}`
+                        : "ซื้อ License ใหม่"}
                   </span>
                   <span className="ml-2 text-slate-400">
                     {new Date(item.created_at).toLocaleString("th-TH")}
@@ -361,19 +391,29 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
             <CheckCircle2 className="h-6 w-6" /> {success.message}
           </div>
           <div className="mt-3 text-sm text-slate-200">
-            License Key:{" "}
-            <code className="rounded bg-slate-900 px-2 py-1 font-bold text-cyan-300">
-              {success.license_key}
-            </code>
+            {success.action_type === "vip_addon" ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 font-bold text-amber-300 ring-1 ring-amber-400/40">
+                <Crown className="h-4 w-4" /> สถานะ VIP เปิดใช้งานเรียบร้อยแล้ว! (แยกจาก Serial Key)
+              </span>
+            ) : (
+              <>
+                License Key:{" "}
+                <code className="rounded bg-slate-900 px-2 py-1 font-bold text-cyan-300">
+                  {success.license_key}
+                </code>
+              </>
+            )}
           </div>
           <div className="mt-1 text-xs text-slate-400">
             วันหมดอายุ: {new Date(success.expires_at).toLocaleString("th-TH")}
           </div>
           <button
-            onClick={() => navigate("dashboard")}
+            onClick={() => navigate(success.action_type === "vip_addon" ? "monitor" : "dashboard")}
             className="mt-4 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500 cursor-pointer"
           >
-            ไปที่แดชบอร์ดเพื่อคัดลอก Key & ดาวน์โหลด
+            {success.action_type === "vip_addon"
+              ? "ไปที่ Farm Monitor เพื่อใช้ฟีเจอร์ VIP"
+              : "ไปที่แดชบอร์ดเพื่อคัดลอก Key & ดาวน์โหลด"}
           </button>
         </div>
       )}
@@ -554,6 +594,63 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
         ))}
       </div>
 
+      {/* Separate VIP Add-on Section (independent of Serial Key) */}
+      <div className="rounded-2xl border border-amber-500/40 bg-gradient-to-br from-amber-950/35 via-[#151922] to-[#151922] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-base font-extrabold text-amber-300">
+                <Crown className="h-5 w-5" />
+                VIP Add-on — ต่อแยกจากการซื้อ Serial Key
+              </span>
+              {isAdmin ? (
+                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/40">
+                  ADMIN • ใช้ฟรีครบทุกฟีเจอร์อัตโนมัติ
+                </span>
+              ) : isVip && vipExpiresAt ? (
+                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-400/40">
+                  VIP ใช้งานได้ถึง {new Date(vipExpiresAt).toLocaleDateString("th-TH")}
+                </span>
+              ) : (
+                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                  +49 บาท / 30 วัน
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-300">
+              ปลดล็อกครบทั้ง เฟส 1 &amp; เฟส 2 สำหรับบัญชีนี้ (ใช้ได้ทุกเครื่อง/ทุก License):
+            </p>
+            <div className="grid gap-1 text-xs text-slate-300 sm:grid-cols-2">
+              <span>• Remote Verify Queue หลายเครื่อง + ปุ่มสลับจอด่วน</span>
+              <span>• ภาพ Verify อัปเดตไวขึ้น (`0.9s`) + TTL `20` นาที</span>
+              <span>• Monitor สูงสุด `10` เครื่อง + รีเฟรชไว **`30` วิ**</span>
+              <span>• กราฟยอด Gem ย้อนหลัง 30 วัน &amp; Gem/ชม.</span>
+              <span>• สแกน Gem OCR ถี่สุด **`15` นาที**</span>
+              <span>• ตั้ง Night Mode / Shift Rotation แยกกลุ่มไอดี</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 min-w-[200px]">
+            {vipPlans.length > 0 ? (
+              vipPlans.map((vp) => (
+                <button
+                  key={vp.id}
+                  disabled={loading}
+                  onClick={() => selectPlan(vp.id, true)}
+                  className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+                >
+                  {isVip && !isAdmin ? "ต่ออายุ VIP เพิ่ม" : "เปิด VIP"} ({vp.price_thb} ฿ / {vp.duration_days} วัน)
+                </button>
+              ))
+            ) : (
+              <div className="rounded-xl border border-amber-500/30 bg-black/30 px-3 py-2 text-[11px] text-amber-200/90">
+                รอแอดมินรัน SQL migration <code>20261219_vip_addon.sql</code> เพื่อเปิดขายแพ็ก VIP Add-on 49฿
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Step 2: PromptPay QR & Slip Upload */}
       {order && (
         <div id="topup-order-panel" className="grid gap-6 rounded-2xl border border-slate-800 bg-[#151922] p-6 md:grid-cols-2">
@@ -584,25 +681,32 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
                 แพ็กเกจ: <strong className="text-slate-200">{order.plan_name}</strong> (+{order.duration_days} วัน)
               </p>
               <div className="mt-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${
-                    order.license_id
-                      ? "bg-blue-500/15 text-blue-300 ring-1 ring-blue-500/30"
-                      : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                  }`}
-                >
-                  {order.license_id ? (
-                    <>
-                      <KeyRound className="h-3.5 w-3.5" />
-                      ต่ออายุคีย์เดิม: {order.target_license_key || licenses.find((l) => l.id === order.license_id)?.license_key || order.license_id}
-                    </>
-                  ) : (
-                    <>
-                      <PlusCircle className="h-3.5 w-3.5" />
-                      ซื้อ License Key ใหม่ (สร้างคีย์ชุดใหม่)
-                    </>
-                  )}
-                </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                      order.mode === "vip" || order.plan_kind === "vip_addon"
+                        ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                        : order.license_id
+                          ? "bg-blue-500/15 text-blue-300 ring-1 ring-blue-500/30"
+                          : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                    }`}
+                  >
+                    {order.mode === "vip" || order.plan_kind === "vip_addon" ? (
+                      <>
+                        <Crown className="h-3.5 w-3.5" />
+                        ต่ออายุ VIP Add-on แยกจาก Serial Key (+{order.duration_days} วัน)
+                      </>
+                    ) : order.license_id ? (
+                      <>
+                        <KeyRound className="h-3.5 w-3.5" />
+                        ต่ออายุคีย์เดิม: {order.target_license_key || licenses.find((l) => l.id === order.license_id)?.license_key || order.license_id}
+                      </>
+                    ) : (
+                      <>
+                        <PlusCircle className="h-3.5 w-3.5" />
+                        ซื้อ License Key ใหม่ (สร้างคีย์ชุดใหม่)
+                      </>
+                    )}
+                  </span>
               </div>
 
               <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-700 bg-[#0e1118] p-6 text-center transition hover:border-blue-500">

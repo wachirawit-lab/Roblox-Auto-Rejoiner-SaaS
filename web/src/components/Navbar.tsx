@@ -1,4 +1,4 @@
-import { Activity, BookOpen, CreditCard, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
+import { Activity, BookOpen, CreditCard, Crown, LayoutDashboard, LogOut, Shield, Sparkles } from "lucide-react";
 
 export type RouteName =
   | "home"
@@ -18,10 +18,11 @@ interface NavbarProps {
   navigate: (r: RouteName) => void;
   userEmail: string | null;
   isAdmin: boolean;
+  isVip?: boolean;
   onLogout: () => void;
 }
 
-export function Navbar({ route, navigate, userEmail, isAdmin, onLogout }: NavbarProps) {
+export function Navbar({ route, navigate, userEmail, isAdmin, isVip = false, onLogout }: NavbarProps) {
   const navBtn = (target: RouteName, label: string, icon: React.ReactNode) => (
     <button
       onClick={() => navigate(target)}
@@ -66,6 +67,15 @@ export function Navbar({ route, navigate, userEmail, isAdmin, onLogout }: Navbar
               {navBtn("topup", "เติมวันใช้งาน", <CreditCard className="h-4 w-4" />)}
               {isAdmin && navBtn("admin", "หลังบ้าน Admin", <Shield className="h-4 w-4" />)}
               <div className="ml-2 hidden items-center gap-2 border-l border-slate-800 pl-3 sm:flex">
+                {(isVip || isAdmin) && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300"
+                    title={isAdmin ? "Admin — ปลดล็อกทุกฟีเจอร์" : "สมาชิก VIP"}
+                  >
+                    <Crown className="h-3 w-3" />
+                    {isAdmin ? "ADMIN" : "VIP"}
+                  </span>
+                )}
                 <span className="max-w-[160px] truncate text-xs text-slate-400">{userEmail}</span>
                 <button
                   onClick={onLogout}

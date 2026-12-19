@@ -15,7 +15,7 @@ _CONFIG_LOCK = threading.Lock()
 
 
 APP_NAME = "RobloxAutoRejoiner"
-APP_VERSION = "1.4.19"
+APP_VERSION = "1.4.20"
 
 
 def sanitize_place_id(raw: str) -> str:
@@ -178,6 +178,7 @@ class AppConfig:
     gem_ocr_min_size: str = "480x360"  # Used for temporary resize-on-scan when window is smaller
     auto_close_popup_enabled: bool = False  # Off by default to avoid PrintWindow lag in Macro/Random Click
     remote_verify_enabled: bool = True  # On-demand Supabase RLS snapshot + Telegram link (0 overhead when idle)
+    vip_shift_groups: Dict[str, str] = field(default_factory=dict)  # Phase 2 VIP: username -> "HH-HH" Night Mode override
 
     # SaaS License / Auto-Updater / Web Live Farm Monitor
     license_key: str = ""
@@ -287,6 +288,14 @@ def load_config() -> AppConfig:
             cfg.auto_close_popup_enabled = raw["auto_close_popup_enabled"]
         if isinstance(raw.get("remote_verify_enabled"), bool):
             cfg.remote_verify_enabled = raw["remote_verify_enabled"]
+        if isinstance(raw.get("vip_shift_groups"), dict):
+            cleaned_shifts: Dict[str, str] = {}
+            for k, v in raw["vip_shift_groups"].items():
+                ks = str(k or "").strip()
+                vs = str(v or "").strip()
+                if ks and vs and "-" in vs:
+                    cleaned_shifts[ks] = vs[:16]
+            cfg.vip_shift_groups = cleaned_shifts
         if isinstance(raw.get("safe_anti_ban_mode"), bool):
             cfg.safe_anti_ban_mode = raw["safe_anti_ban_mode"]
         if isinstance(raw.get("night_mode_enabled"), bool):

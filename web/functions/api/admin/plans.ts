@@ -26,6 +26,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       duration_days?: number;
       price_thb?: number;
       sort_order?: number;
+      kind?: "license" | "vip_addon";
     };
 
     if (!body.name?.trim() || !body.duration_days || !body.price_thb) {
@@ -38,6 +39,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       duration_days: Math.max(1, Math.floor(Number(body.duration_days))),
       price_thb: Math.max(1, Math.floor(Number(body.price_thb))),
       sort_order: Math.floor(Number(body.sort_order || 10)),
+      kind: body.kind === "vip_addon" ? "vip_addon" : "license",
       is_active: true,
     });
     return jsonResponse({ ok: true, plan: inserted[0] }, 201);

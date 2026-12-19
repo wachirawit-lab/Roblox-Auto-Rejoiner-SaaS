@@ -33,6 +33,8 @@ export function App() {
   const [configured, setConfigured] = useState<boolean>(isSupabaseConfigured);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isVip, setIsVip] = useState(false);
+  const [vipExpiresAt, setVipExpiresAt] = useState<string | null>(null);
   const [desktopNotice, setDesktopNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   function navigate(target: RouteName, search = "") {
@@ -61,13 +63,24 @@ export function App() {
         }
       }
       try {
-        const me = await apiFetch<{ profile: { role: string } }>("/api/license/me");
-        setIsAdmin(me.profile?.role === "admin");
+        const me = await apiFetch<{
+          profile: { role: string };
+          is_vip?: boolean;
+          vip_expires_at?: string | null;
+        }>("/api/license/me");
+        const adminFlag = me.profile?.role === "admin";
+        setIsAdmin(adminFlag);
+        setIsVip(adminFlag || Boolean(me.is_vip));
+        setVipExpiresAt(me.vip_expires_at || null);
       } catch {
         setIsAdmin(false);
+        setIsVip(false);
+        setVipExpiresAt(null);
       }
     } else {
       setIsAdmin(false);
+      setIsVip(false);
+      setVipExpiresAt(null);
     }
   }
 
@@ -100,6 +113,8 @@ export function App() {
     await supabase.auth.signOut();
     setUserEmail(null);
     setIsAdmin(false);
+    setIsVip(false);
+    setVipExpiresAt(null);
     navigate("home");
   }
 
@@ -110,6 +125,7 @@ export function App() {
         navigate={navigate}
         userEmail={userEmail}
         isAdmin={isAdmin}
+        isVip={isVip}
         onLogout={handleLogout}
       />
 
@@ -159,13 +175,13 @@ export function App() {
             ))}
           {route === "monitor" &&
             (userEmail ? (
-              <FarmMonitorPage navigate={navigate} />
+              <FarmMonitorPage navigate={navigate} isVip={isVip || isAdmin} isAdmin={isAdmin} vipExpiresAt={vipExpiresAt} />
             ) : (
               <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
             ))}
           {route === "verify" &&
             (userEmail ? (
-              <VerifyPage navigate={navigate} />
+              <VerifyPage navigate={navigate} isVip={isVip || isAdmin} isAdmin={isAdmin} />
             ) : (
               <AuthPage mode="login" navigate={navigate} onSuccess={refreshSession} />
             ))}

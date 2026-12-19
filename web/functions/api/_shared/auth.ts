@@ -25,10 +25,19 @@ export async function requireAuth(
 
   const expectedRole: "admin" | "user" = isFixedAdminEmail(authInfo.email) ? "admin" : "user";
 
-  let profiles = await db.select<AuthUser>(
-    "profiles",
-    `id=eq.${encodeURIComponent(authInfo.id)}&select=id,email,display_name,role,is_banned`
-  );
+  let profiles: AuthUser[] = [];
+  try {
+    profiles = await db.select<AuthUser>(
+      "profiles",
+      `id=eq.${encodeURIComponent(authInfo.id)}&select=id,email,display_name,role,is_banned,vip_expires_at`
+    );
+  } catch {
+    // Graceful fallback before 20261219_vip_addon.sql migration is applied
+    profiles = await db.select<AuthUser>(
+      "profiles",
+      `id=eq.${encodeURIComponent(authInfo.id)}&select=id,email,display_name,role,is_banned`
+    );
+  }
 
   // Auto-create profile row if trigger hasn't populated it yet
   if (!profiles.length) {

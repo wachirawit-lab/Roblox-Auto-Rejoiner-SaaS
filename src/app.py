@@ -1688,18 +1688,28 @@ class RobloxRejoinerApp:
         self.var_gem_ocr_enabled = tk.BooleanVar(value=False)
         self._make_check(
             gem_row,
-            "💎 อ่าน Gem (เพชรฟ้า) OCR ทุก 30 นาที",
+            "💎 อ่าน Gem OCR ทุก",
             self.var_gem_ocr_enabled,
             command=self._on_gem_ocr_toggle,
         ).pack(side="left")
-        self.var_gem_ocr_min_size = tk.StringVar(value="480x360")
+        self.var_gem_ocr_interval = tk.StringVar(value="30")
+        cb_gem_iv = ttk.Combobox(
+            gem_row,
+            textvariable=self.var_gem_ocr_interval,
+            values=["15", "30", "60"],
+            width=3,
+            state="readonly",
+        )
+        cb_gem_iv.pack(side="left", padx=(2, 2))
+        cb_gem_iv.bind("<<ComboboxSelected>>", lambda _e: self._on_gem_interval_change())
         tk.Label(
             gem_row,
-            text="(ขยายเฉพาะตอนสแกน แล้วคืนขนาดเดิม)",
+            text="นาที (15=VIP)",
             font=(UI_FONT, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
-        ).pack(side="left", padx=(4, 8))
+        ).pack(side="left", padx=(2, 6))
+        self.var_gem_ocr_min_size = tk.StringVar(value="480x360")
         self._make_btn(
             gem_row,
             "สแกน Gem",
@@ -1790,6 +1800,16 @@ class RobloxRejoinerApp:
             self.var_night_mute_pc_alert,
             command=self._save_current_config,
         ).pack(side="left")
+        self._make_btn(
+            night_row,
+            "👑 กลุ่มพักรายไอดี",
+            self.open_vip_shift_groups_dialog,
+            bg="#4B3813",
+            hover="#D97706",
+            font=(UI_FONT, 8, "bold"),
+            padx=7,
+            pady=1,
+        ).pack(side="left", padx=(6, 0))
         for _w in (chk_safe, btn_ab):
             self._attach_tooltip(
                 _w,
@@ -2248,6 +2268,11 @@ class RobloxRejoinerApp:
         self.var_rand_click_sec.set(str(int(self.config.random_screen_click_interval_sec)))
         self.var_live_monitor.set(self.config.live_monitor_enabled)
         self.var_gem_ocr_enabled.set(self.config.gem_ocr_enabled)
+        self.var_gem_ocr_interval.set(
+            str(int(self.config.gem_ocr_interval_min))
+            if int(self.config.gem_ocr_interval_min or 30) in (15, 30, 60)
+            else "30"
+        )
         self.var_gem_ocr_min_size.set(
             self.config.gem_ocr_min_size if self.config.gem_ocr_min_size in ("320x240", "480x360") else "480x360"
         )
@@ -2401,7 +2426,11 @@ class RobloxRejoinerApp:
             license_api_url=self.config.license_api_url,
             live_monitor_enabled=self.var_live_monitor.get(),
             gem_ocr_enabled=self.var_gem_ocr_enabled.get(),
-            gem_ocr_interval_min=self.config.gem_ocr_interval_min,
+            gem_ocr_interval_min=(
+                int(self.var_gem_ocr_interval.get())
+                if self.var_gem_ocr_interval.get() in ("15", "30", "60")
+                else 30
+            ),
             gem_ocr_min_size=(
                 self.var_gem_ocr_min_size.get()
                 if self.var_gem_ocr_min_size.get() in ("320x240", "480x360")
@@ -2409,6 +2438,7 @@ class RobloxRejoinerApp:
             ),
             auto_close_popup_enabled=self.var_auto_close_popup.get(),
             remote_verify_enabled=self.var_remote_verify_enabled.get(),
+            vip_shift_groups=dict(self.config.vip_shift_groups),
             username_userids=dict(self.config.username_userids),
             saved_games=list(self.config.saved_games),
             top_games_cache=list(self.config.top_games_cache),
@@ -10074,7 +10104,7 @@ class RobloxRejoinerApp:
 
                 # Night Mode: never auto-rejoin accounts awaiting Human Verification,
                 # and reduce rejoin frequency automatically while sleeping.
-                night_active = self._is_night_mode_active()
+                night_active = self._is_night_mode_active(username=username)
                 if night_active and (st.status == "verify" or st.awaiting_verification):
                     if username not in self._night_paused_verify_users:
                         self._night_paused_verify_users.add(username)
@@ -10698,16 +10728,29 @@ class RobloxRejoinerApp:
         sig = f"{eff_mode}|{place_id}|{game_name}|" + ";".join(sig_parts)
         return payload, sig
 
-    def _is_night_mode_active(self) -> bool:
-        """Return True when Night Mode is enabled and local hour is inside [start, end)."""
+    def _is_night_mode_active(self, username: str = "") -> bool:
+        """Return True when Night Mode is enabled and local hour is inside [start, end).
+
+        VIP / Admin Phase 2: supports per-account Night Mode window overrides via
+        `config.vip_shift_groups` (mapping username -> 'HH-HH').
+        """
         if not self.config.night_mode_enabled:
-            if self._night_mode_was_active:
+            if self._night_mode_was_active and not username:
                 self._night_mode_was_active = False
                 self._night_paused_verify_users.clear()
                 self.root.after(0, lambda: self.log("☀️ ปิดโหมดตอนนอนแล้ว — กลับสู่โหมดปกติ", "info"))
             return False
         start_h = max(0, min(23, int(self.config.night_mode_start_hour)))
         end_h = max(0, min(23, int(self.config.night_mode_end_hour)))
+        if username and self.account_client.is_vip:
+            spec = str((self.config.vip_shift_groups or {}).get(username) or "").strip()
+            if "-" in spec:
+                try:
+                    ps, pe = spec.split("-", 1)
+                    start_h = max(0, min(23, int(ps.strip())))
+                    end_h = max(0, min(23, int(pe.strip())))
+                except Exception:
+                    pass
         cur_h = datetime.now().hour
         if start_h == end_h:
             active = True
@@ -10841,6 +10884,12 @@ class RobloxRejoinerApp:
                     threading.Thread(target=_bg, daemon=True).start()
         except Exception:
             pass
+        def _refresh_vip_once() -> None:
+            if self.account_client.is_logged_in:
+                self.account_client.refresh_vip_status()
+        if not getattr(self, "_vip_checked_on_start", False):
+            self._vip_checked_on_start = True
+            threading.Thread(target=_refresh_vip_once, daemon=True).start()
         self.root.after(10000, self._schedule_live_telemetry)
 
     def _get_farm_device_identity(self) -> Tuple[str, str]:
@@ -11020,6 +11069,8 @@ class RobloxRejoinerApp:
 
                 b64, fw, fh, cap_err = capture_window_jpeg_b64(hwnd, max_width=560, quality=68)
                 dev_id, dev_label = self._get_farm_device_identity()
+                vip_on = self.account_client.is_vip
+                eff_ttl = 1200 if vip_on else 600
                 sid, reason = self.account_client.upsert_verify_session(
                     device_id=dev_id,
                     device_label=dev_label,
@@ -11028,7 +11079,7 @@ class RobloxRejoinerApp:
                     frame_b64=b64 if not cap_err else "",
                     frame_w=fw,
                     frame_h=fh,
-                    ttl_seconds=600,
+                    ttl_seconds=eff_ttl,
                 )
                 if reason == "migration_required":
                     self._remote_verify_table_missing = True
@@ -11063,7 +11114,7 @@ class RobloxRejoinerApp:
                 last_cmd_at = started_at
                 last_status_chk = started_at
                 last_frame_at = started_at
-                max_life_sec = 600.0
+                max_life_sec = float(eff_ttl)
 
                 while not stop_ev.is_set() and not self.stop_event.is_set():
                     now_m = time.monotonic()
@@ -11126,17 +11177,21 @@ class RobloxRejoinerApp:
                     if stop_ev.is_set():
                         break
 
-                    # Push fresh frame after user interaction or gently every 3.5s while active
-                    frame_gap = 0.0 if need_refresh else (3.5 if (now_m - last_cmd_at) < 30.0 else 8.0)
+                    # Push fresh frame after user interaction or gently every 3.5s (2.2s for VIP) while active
+                    vip_now = self.account_client.is_vip
+                    frame_gap = 0.0 if need_refresh else ((2.2 if vip_now else 3.5) if (now_m - last_cmd_at) < 30.0 else 8.0)
                     if (now_m - last_frame_at) >= frame_gap:
                         b64_n, fw_n, fh_n, err_n = capture_window_jpeg_b64(hwnd, max_width=560, quality=68)
                         if not err_n and b64_n:
                             seq += 1
-                            self.account_client.update_verify_frame(sid, b64_n, fw_n, fh_n, seq, ttl_seconds=600)
+                            self.account_client.update_verify_frame(
+                                sid, b64_n, fw_n, fh_n, seq, ttl_seconds=(1200 if vip_now else 600)
+                            )
                             last_frame_at = time.monotonic()
 
-                    # Adaptive polling: fast (0.9s) during active interaction, gentle (2.5s) while idle
-                    poll_wait = 0.9 if (time.monotonic() - last_cmd_at) < 25.0 else 2.5
+                    # Adaptive polling: faster (0.6s) for VIP/Admin during active interaction, (0.9s) Standard
+                    active_poll = 0.6 if vip_now else 0.9
+                    poll_wait = active_poll if (time.monotonic() - last_cmd_at) < 25.0 else 2.5
                     stop_ev.wait(timeout=poll_wait)
             except Exception:
                 try:
@@ -11259,6 +11314,19 @@ class RobloxRejoinerApp:
                         tg_lines,
                         footer=f"รวมทั้งหมด: {total_gems:,} ({format_gem_compact(total_gems)})",
                     )
+                if ok_rows and self.account_client.is_logged_in and self.account_client.is_vip:
+                    try:
+                        dev_id, dev_label = self._get_farm_device_identity()
+                        v_sum = sum(int(v) for v in self._per_account_verify_counts.values())
+                        self.account_client.push_gem_history(
+                            device_id=dev_id,
+                            device_label=dev_label,
+                            total_gems=total_gems,
+                            account_count=len(ok_rows),
+                            verify_total=v_sum,
+                        )
+                    except Exception:
+                        pass
             except Exception as exc:
                 msg = str(exc)[:140]
                 self.root.after(0, lambda m=msg: self.log(f"⚠️ [Gem OCR] สแกนไม่สำเร็จ: {m}", "warn"))
@@ -11272,10 +11340,100 @@ class RobloxRejoinerApp:
         self.log("💎 เริ่มสแกนเลข Gem (เพชรฟ้า) จากทุกหน้าต่าง Roblox ด้วย PrintWindow + OCR...", "info")
         self._run_gem_ocr_cycle(manual=True)
 
+    def _on_gem_interval_change(self) -> None:
+        raw = self.var_gem_ocr_interval.get().strip()
+        if raw == "15" and self.account_client.is_logged_in and not self.account_client.is_vip:
+            self.var_gem_ocr_interval.set("30")
+            messagebox.showinfo(
+                "ฟีเจอร์ VIP Add-on",
+                "การสแกน Gem OCR ทุก 15 นาทีเป็นฟีเจอร์สำหรับ VIP Add-on (+49 บาท/เดือน) หรือ Admin ครับ\n"
+                "สามารถอัปเกรดแยกจาก Serial Key ได้ที่หน้า 'เติมวันใช้งาน' บนเว็บครับ",
+            )
+            return
+        self._save_current_config()
+
+    def open_vip_shift_groups_dialog(self) -> None:
+        """Phase 2 VIP / Admin: Assign custom Night Mode hours per account (e.g. '23-7', '1-9')."""
+        if not self.account_client.is_logged_in:
+            messagebox.showinfo("กรุณาเข้าสู่ระบบ", "กรุณาเข้าสู่ระบบบัญชี SAAS ก่อนใช้งานกลุ่มพักรายไอดีครับ")
+            return
+        if not self.account_client.is_vip:
+            self.account_client.refresh_vip_status()
+        if not self.account_client.is_vip:
+            messagebox.showinfo(
+                "ฟีเจอร์ VIP Add-on",
+                "การตั้ง Night Mode / Shift Rotation แยกกลุ่มไอดีเป็นฟีเจอร์สำหรับ VIP Add-on (+49 บาท/เดือน) หรือ Admin ครับ\n"
+                "สามารถเปิดใช้งานแยกจาก Serial Key ได้ที่หน้า 'เติมวันใช้งาน' บนเว็บครับ",
+            )
+            return
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("👑 กลุ่มพัก Night Mode รายไอดี (VIP)")
+        dlg.configure(bg=BG_CARD)
+        dlg.geometry("460x420")
+        dlg.transient(self.root)
+
+        tk.Label(
+            dlg,
+            text="👑 ตั้งช่วงเวลาพัก Night Mode แยกตามไอดี (รูปแบบ เช่น 23-7 หรือ 1-9)\nเว้นว่าง = ใช้เวลาหลักของเครื่อง",
+            font=(UI_FONT, 9, "bold"),
+            fg="#FCD34D",
+            bg=BG_CARD,
+            justify="left",
+        ).pack(anchor="w", padx=14, pady=(12, 6))
+
+        wrap = tk.Frame(dlg, bg=BG_CARD)
+        wrap.pack(fill="both", expand=True, padx=14, pady=4)
+        canvas = tk.Canvas(wrap, bg=BG_CARD, highlightthickness=0)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
+        inner_f = tk.Frame(canvas, bg=BG_CARD)
+        inner_f.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner_f, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        vars_map: Dict[str, tk.StringVar] = {}
+        names = [a.username for a in self.accounts] or list(self.tracked_states.keys())
+        if not names:
+            tk.Label(inner_f, text="ยังไม่มีรายการไอดี", fg=FG_MUTED, bg=BG_CARD, font=(UI_FONT, 9)).pack(pady=10)
+        for u in names:
+            r = tk.Frame(inner_f, bg=BG_CARD)
+            r.pack(fill="x", pady=2)
+            tk.Label(r, text=u, width=22, anchor="w", fg=FG_TEXT, bg=BG_CARD, font=(UI_FONT, 9)).pack(side="left")
+            v = tk.StringVar(value=str((self.config.vip_shift_groups or {}).get(u) or ""))
+            vars_map[u] = v
+            self._make_entry(r, v, width=10).pack(side="left", padx=6)
+
+        def _save_groups() -> None:
+            new_map: Dict[str, str] = {}
+            for u, v in vars_map.items():
+                txt = v.get().strip()
+                if txt and "-" in txt:
+                    try:
+                        ps, pe = txt.split("-", 1)
+                        sh = max(0, min(23, int(ps.strip())))
+                        eh = max(0, min(23, int(pe.strip())))
+                        new_map[u] = f"{sh}-{eh}"
+                    except Exception:
+                        continue
+            self.config.vip_shift_groups = new_map
+            self._save_current_config()
+            self.log(f"👑 บันทึกกลุ่มพัก Night Mode รายไอดีแล้ว ({len(new_map)} ไอดี)", "success")
+            dlg.destroy()
+
+        btn_bar = tk.Frame(dlg, bg=BG_CARD)
+        btn_bar.pack(fill="x", padx=14, pady=10)
+        self._make_btn(btn_bar, "บันทึก", _save_groups, bg=ACCENT_GREEN, hover=ACCENT_GREEN_HOVER, padx=14, pady=5).pack(side="left")
+        self._make_btn(btn_bar, "ปิด", dlg.destroy, bg=BG_INPUT, hover=BG_HOVER, padx=14, pady=5).pack(side="right")
+
     def _schedule_gem_ocr(self) -> None:
         try:
             if self.var_gem_ocr_enabled.get() and not self._gem_scan_busy:
-                interval_sec = max(300.0, float(self.config.gem_ocr_interval_min or 30) * 60.0)
+                raw_min = int(self.config.gem_ocr_interval_min or 30)
+                if raw_min < 30 and not self.account_client.is_vip:
+                    raw_min = 30
+                interval_sec = max(300.0, float(raw_min) * 60.0)
                 now = time.monotonic()
                 if self._last_gem_scan_at == 0.0:
                     # Wait 60s after app startup before first auto scan so windows finish loading

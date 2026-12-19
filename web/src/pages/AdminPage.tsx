@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, CreditCard, KeyRound, Package, Plus, RefreshCw, Rocket, Users } from "lucide-react";
+import { Activity, CreditCard, Crown, KeyRound, Package, Plus, RefreshCw, Rocket, Users } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 type AdminTab = "licenses" | "payments" | "plans" | "releases";
@@ -19,6 +19,31 @@ export function AdminPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newDays, setNewDays] = useState("30");
   const [newNote, setNewNote] = useState("");
+
+  // Grant VIP Add-on form
+  const [vipEmail, setVipEmail] = useState("");
+  const [vipDays, setVipDays] = useState("30");
+
+  async function grantVip(daysOverride?: number) {
+    const targetEmail = vipEmail.trim().toLowerCase();
+    if (!targetEmail) {
+      setError("กรุณากรอกอีเมลสมาชิกที่ต้องการให้/ยกเลิก VIP");
+      return;
+    }
+    setError("");
+    setMsg("");
+    try {
+      const addDays = daysOverride !== undefined ? daysOverride : Math.max(0, Number(vipDays || 30));
+      const res = await apiFetch<{ message: string }>("/api/admin/vip", {
+        method: "POST",
+        body: JSON.stringify({ email: targetEmail, add_days: addDays }),
+      });
+      setMsg(res.message);
+      if (daysOverride === undefined) setVipEmail("");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   // Create plan form
   const [planName, setPlanName] = useState("");
@@ -257,6 +282,51 @@ export function AdminPage() {
       {/* TAB 1: Licenses */}
       {tab === "licenses" && (
         <div className="space-y-5">
+          {/* Quick VIP Add-on manager */}
+          <div className="rounded-2xl border border-amber-500/35 bg-amber-950/20 p-4">
+            <div className="mb-2.5 flex items-center gap-2 text-sm font-bold text-amber-300">
+              <Crown className="h-4 w-4" />
+              จัดการสิทธิ์ VIP Add-on รายบัญชี (แยกจาก Serial Key • Admin ได้สิทธิ์ฟรีอัตโนมัติ)
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={vipEmail}
+                onChange={(e) => setVipEmail(e.target.value)}
+                placeholder="อีเมลสมาชิก..."
+                className="min-w-[220px] flex-1 rounded-xl border border-slate-700 bg-[#0f1219] px-3 py-2 text-sm text-white outline-none"
+              />
+              <input
+                type="number"
+                min={0}
+                value={vipDays}
+                onChange={(e) => setVipDays(e.target.value)}
+                className="w-20 rounded-xl border border-slate-700 bg-[#0f1219] px-3 py-2 text-sm text-white outline-none"
+                title="จำนวนวัน"
+              />
+              <button
+                type="button"
+                onClick={() => grantVip()}
+                className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
+              >
+                + เพิ่มวัน VIP
+              </button>
+              <button
+                type="button"
+                onClick={() => grantVip(30)}
+                className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              >
+                +30 วัน
+              </button>
+              <button
+                type="button"
+                onClick={() => grantVip(0)}
+                className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+              >
+                ล้าง VIP
+              </button>
+            </div>
+          </div>
+
           <form onSubmit={createLicense} className="grid gap-3 rounded-2xl border border-slate-800 bg-[#151922] p-5 sm:grid-cols-4">
             <input
               value={newEmail}

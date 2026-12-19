@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
+  Crown,
   Gamepad2,
   Laptop,
   Radio,
@@ -14,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  TrendingUp,
   WifiOff,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
@@ -95,7 +97,31 @@ function formatGemCompact(val: number): string {
   return val.toLocaleString();
 }
 
-export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?: string) => void }) {
+interface GemHistoryPoint {
+  id: string;
+  device_id: string;
+  device_label: string;
+  total_gems: number;
+  account_count: number;
+  verify_total: number;
+  recorded_at: string;
+}
+
+export function FarmMonitorPage({
+  navigate,
+  isVip = false,
+  isAdmin = false,
+  vipExpiresAt = null,
+}: {
+  navigate: (r: RouteName, search?: string) => void;
+  isVip?: boolean;
+  isAdmin?: boolean;
+  vipExpiresAt?: string | null;
+}) {
+  const hasVip = isVip || isAdmin;
+  const maxNodes = hasVip ? 10 : 2;
+  const pollMs = hasVip ? 30_000 : SMART_POLL_MS;
+  const [gemHistory, setGemHistory] = useState<GemHistoryPoint[]>([]);
   const [nodes, setNodes] = useState<FarmNodeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [tableMissing, setTableMissing] = useState(false);
@@ -284,7 +310,7 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
         return;
       }
       fetchNodes(true);
-    }, SMART_POLL_MS);
+    }, pollMs);
 
     // 1-second local clock tick for live Uptime counters (only while tab is visible)
     const tickId = window.setInterval(() => {
@@ -302,7 +328,57 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
       window.removeEventListener("mousemove", onMouseMove);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [fetchNodes]);
+  }, [fetchNodes, pollMs]);
+
+  // Phase 2 (VIP / Admin): Load 30-day Gem OCR history for trend chart & Gem/hr calculation
+  useEffect(() => {
+    if (!hasVip) {
+      setGemHistory([]);
+      return;
+    }
+    let cancelled = false;
+    const sinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    supabase
+      .from("gem_history")
+      .select("id,device_id,device_label,total_gems,account_count,verify_total,recorded_at")
+      .gte("recorded_at", sinceIso)
+      .order("recorded_at", { ascending: true })
+      .limit(200)
+      .then(({ data, error: sbErr }) => {
+        if (cancelled || sbErr || !data) return;
+        setGemHistory(data as GemHistoryPoint[]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasVip, nodes.length]);
+
+  const gemTrend = useMemo(() => {
+    if (!hasVip || gemHistory.length < 2) {
+      return { points: [] as Array<{ ts: number; total: number }>, perHour: 0, delta: 0, spanHours: 0 };
+    }
+    // Aggregate points by ~15-min bucket across nodes
+    const buckets = new Map<number, Map<string, number>>();
+    for (const row of gemHistory) {
+      const ts = Date.parse(row.recorded_at);
+      if (!Number.isFinite(ts)) continue;
+      const bKey = Math.floor(ts / (15 * 60_000)) * (15 * 60_000);
+      if (!buckets.has(bKey)) buckets.set(bKey, new Map());
+      buckets.get(bKey)!.set(row.device_id, Number(row.total_gems || 0));
+    }
+    const pts = Array.from(buckets.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([ts, m]) => ({
+        ts,
+        total: Array.from(m.values()).reduce((s, v) => s + v, 0),
+      }));
+    if (pts.length < 2) return { points: pts, perHour: 0, delta: 0, spanHours: 0 };
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    const spanHours = Math.max(0.25, (last.ts - first.ts) / 3_600_000);
+    const delta = last.total - first.total;
+    return { points: pts, perHour: Math.round(delta / spanHours), delta, spanHours };
+  }, [hasVip, gemHistory]);
 
   async function handleDeleteNode(node: FarmNodeRow) {
     const ok = confirm(
@@ -544,8 +620,29 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                {lang === "th" ? "Smart Sync (2 นาที)" : "Smart Sync (2m)"}
+                {hasVip
+                  ? lang === "th" ? "VIP Sync (30 วิ)" : "VIP Sync (30s)"
+                  : lang === "th" ? "Smart Sync (2 นาที)" : "Smart Sync (2m)"}
               </span>
+            )}
+            {hasVip ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                <Crown className="h-3 w-3" />
+                {isAdmin
+                  ? "ADMIN • ทุกฟีเจอร์"
+                  : vipExpiresAt
+                    ? `VIP ถึง ${new Date(vipExpiresAt).toLocaleDateString("th-TH")}`
+                    : "VIP"}
+                {` • สูงสุด ${maxNodes} เครื่อง`}
+              </span>
+            ) : (
+              <button
+                onClick={() => navigate("topup")}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+              >
+                <Crown className="h-3 w-3" />
+                {lang === "th" ? "อัปเกรด VIP +49฿/เดือน" : "Upgrade VIP (+49฿/mo)"}
+              </button>
             )}
           </div>
           <p className="mt-1 text-sm text-slate-400">{t.sub}</p>
@@ -583,6 +680,76 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
       {error && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm text-red-300">
           {error}
+        </div>
+      )}
+
+      {!hasVip && nodes.length > maxNodes && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          <span>
+            บัญชี Standard รองรับการซิงก์เด่นสูงสุด <strong>{maxNodes}</strong> เครื่อง (พบ {nodes.length} เครื่อง) — อัปเกรด VIP (+49฿/เดือน) เพื่อปลดล็อก 10 เครื่อง + กราฟ Gem 30 วัน + รีเฟรช 30 วิ
+          </span>
+          <button
+            onClick={() => navigate("topup")}
+            className="rounded-lg bg-amber-500 px-3 py-1 font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
+          >
+            อัปเกรด VIP 49฿
+          </button>
+        </div>
+      )}
+
+      {/* Phase 2 (VIP / Admin): 30-day Gem History Chart & Gem/hr */}
+      {hasVip && (
+        <div className="rounded-2xl border border-cyan-500/30 bg-[#151922] p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-cyan-300">
+              <TrendingUp className="h-4 w-4" />
+              {lang === "th" ? "กราฟประวัติยอด Gem 30 วัน (VIP)" : "30-Day Gem History (VIP)"}
+            </div>
+            {gemTrend.points.length >= 2 && (
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                <span className={gemTrend.delta >= 0 ? "text-emerald-300 font-bold" : "text-rose-300 font-bold"}>
+                  {gemTrend.delta >= 0 ? "+" : ""}
+                  {formatGemCompact(gemTrend.delta)} Gem
+                </span>
+                <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-bold text-cyan-200">
+                  {gemTrend.perHour >= 0 ? "+" : ""}
+                  {formatGemCompact(gemTrend.perHour)}/ชม.
+                </span>
+              </div>
+            )}
+          </div>
+          {gemTrend.points.length >= 2 ? (() => {
+            const vals = gemTrend.points.map((p) => p.total);
+            const minV = Math.min(...vals);
+            const maxV = Math.max(...vals);
+            const span = Math.max(1, maxV - minV);
+            const w = 640;
+            const h = 88;
+            const d = gemTrend.points
+              .map((p, i) => {
+                const x = (i / Math.max(1, gemTrend.points.length - 1)) * w;
+                const y = h - 8 - ((p.total - minV) / span) * (h - 18);
+                return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+              })
+              .join(" ");
+            return (
+              <div className="space-y-1">
+                <svg viewBox={`0 0 ${w} ${h}`} className="h-24 w-full overflow-visible">
+                  <path d={d} fill="none" stroke="#22d3ee" strokeWidth="2.5" strokeLinejoin="round" />
+                </svg>
+                <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                  <span>{new Date(gemTrend.points[0].ts).toLocaleString("th-TH")} ({formatGemCompact(minV)})</span>
+                  <span>{new Date(gemTrend.points[gemTrend.points.length - 1].ts).toLocaleString("th-TH")} ({formatGemCompact(maxV)})</span>
+                </div>
+              </div>
+            );
+          })() : (
+            <p className="text-xs text-slate-400">
+              {lang === "th"
+                ? "กำลังสะสมข้อมูล Gem จากโปรแกรม Desktop (เมื่อสแกนครบ 2 รอบขึ้นไป กราฟและอัตรา Gem/ชม. จะขึ้นอัตโนมัติ)"
+                : "Collecting Gem OCR history points (chart appears after 2+ scans)."}
+            </p>
+          )}
         </div>
       )}
 

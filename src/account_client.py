@@ -75,6 +75,9 @@ class AccountClient:
         self._refresh_token: str = ""
         self._email: str = ""
         self._user_id: str = ""
+        self._is_vip: bool = False
+        self._is_admin: bool = False
+        self._vip_expires_at: str = ""
         self._restore_saved_session()
 
     def set_api_base_url(self, api_base_url: str) -> None:
@@ -93,6 +96,26 @@ class AccountClient:
     @property
     def user_id(self) -> str:
         return self._user_id
+
+    @property
+    def is_vip(self) -> bool:
+        if self._is_admin:
+            return True
+        if not self._is_vip or not self._vip_expires_at:
+            return False
+        try:
+            exp_dt = datetime.fromisoformat(self._vip_expires_at.replace("Z", "+00:00"))
+            return exp_dt.timestamp() > time.time()
+        except Exception:
+            return self._is_vip
+
+    @property
+    def is_admin(self) -> bool:
+        return self._is_admin
+
+    @property
+    def vip_expires_at(self) -> str:
+        return self._vip_expires_at
 
     @staticmethod
     def _decode_jwt_payload(token: str) -> Dict[str, Any]:
@@ -1029,5 +1052,64 @@ class AccountClient:
             body={"status": eff},
             prefer="return=minimal",
             timeout=6.0,
+        )
+        return ok, reason
+
+    def refresh_vip_status(self) -> Tuple[bool, str]:
+        """Fetch account-level VIP / Admin status from /api/license/me."""
+        if not self.is_logged_in:
+            self._is_vip = False
+            self._is_admin = False
+            self._vip_expires_at = ""
+            return False, "not_logged_in"
+        try:
+            me = self.get_me()
+            prof = me.get("profile") if isinstance(me, dict) else {}
+            role = str((prof or {}).get("role") or "user").lower()
+            is_admin = bool(me.get("is_admin")) or role == "admin"
+            vip_exp = str(me.get("vip_expires_at") or "")
+            is_vip = is_admin or bool(me.get("is_vip"))
+            self._is_admin = is_admin
+            self._is_vip = is_vip
+            self._vip_expires_at = vip_exp
+            return is_vip, ("admin" if is_admin else ("vip" if is_vip else "standard"))
+        except Exception as exc:
+            return self._is_vip, str(exc)[:120]
+
+    def push_gem_history(
+        self,
+        device_id: str,
+        device_label: str,
+        total_gems: int,
+        account_count: int,
+        verify_total: int = 0,
+    ) -> Tuple[bool, str]:
+        """Insert a compact Gem OCR summary row directly via RLS (VIP/Admin Phase 2 charts)."""
+        if not self.is_logged_in:
+            return False, "not_logged_in"
+        if not self.is_vip:
+            return False, "vip_required"
+        try:
+            jwt = self.ensure_valid_jwt()
+        except AccountAPIError as exc:
+            return False, ("session_expired" if not self.is_logged_in else str(exc))
+        uid = self._user_id or str(self._decode_jwt_payload(jwt).get("sub") or "")
+        if not uid:
+            return False, "missing_user_id"
+        row = {
+            "user_id": uid,
+            "device_id": device_id[:64],
+            "device_label": device_label[:48],
+            "total_gems": int(max(0, total_gems)),
+            "account_count": int(max(0, account_count)),
+            "verify_total": int(max(0, verify_total)),
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        ok, _data, reason = self._sb_authed_json(
+            "gem_history",
+            method="POST",
+            body=row,
+            prefer="return=minimal",
+            timeout=8.0,
         )
         return ok, reason

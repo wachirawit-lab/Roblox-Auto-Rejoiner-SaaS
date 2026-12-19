@@ -13,6 +13,7 @@ interface PaymentWithPlan {
     name: string;
     duration_days: number;
     price_thb: number;
+    kind?: string;
   };
 }
 
@@ -81,10 +82,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     // 1. Load user's pending payment
-    const payments = await db.select<PaymentWithPlan>(
-      "payments",
-      `id=eq.${encodeURIComponent(paymentId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,user_id,plan_id,license_id,amount_thb,status,plans(name,duration_days,price_thb)`
-    );
+    let payments: PaymentWithPlan[] = [];
+    try {
+      payments = await db.select<PaymentWithPlan>(
+        "payments",
+        `id=eq.${encodeURIComponent(paymentId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,user_id,plan_id,license_id,amount_thb,status,plans(name,duration_days,price_thb,kind)`
+      );
+    } catch {
+      payments = await db.select<PaymentWithPlan>(
+        "payments",
+        `id=eq.${encodeURIComponent(paymentId)}&user_id=eq.${encodeURIComponent(user.id)}&select=id,user_id,plan_id,license_id,amount_thb,status,plans(name,duration_days,price_thb)`
+      );
+    }
     if (!payments.length) {
       return errorResponse("ไม่พบรายการชำระเงินนี้", 404);
     }
@@ -188,7 +197,44 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return errorResponse("รายการนี้ชำระเงินสำเร็จไปแล้ว", 409);
     }
 
-    // 7. Create new License Key OR extend the selected existing License Key (roll back claim if grant fails)
+    // 7. VIP Add-on (independent of Serial Key!) OR License Key grant/extend
+    if (payment.plans.kind === "vip_addon") {
+      let nextVipIso = "";
+      try {
+        const curRows = await db.select<{ vip_expires_at: string | null }>(
+          "profiles",
+          `id=eq.${encodeURIComponent(user.id)}&select=vip_expires_at&limit=1`
+        );
+        const curMs = curRows[0]?.vip_expires_at ? Date.parse(curRows[0].vip_expires_at) : 0;
+        const baseMs = Math.max(Date.now(), Number.isFinite(curMs) ? curMs : 0);
+        nextVipIso = new Date(baseMs + payment.plans.duration_days * 24 * 60 * 60 * 1000).toISOString();
+        await db.update("profiles", `id=eq.${encodeURIComponent(user.id)}`, {
+          vip_expires_at: nextVipIso,
+        });
+      } catch (vipErr) {
+        await db
+          .update("payments", `id=eq.${encodeURIComponent(payment.id)}`, {
+            status: "pending",
+            slip_trans_ref: null,
+          })
+          .catch(() => undefined);
+        throw vipErr;
+      }
+
+      return jsonResponse({
+        ok: true,
+        action_type: "vip_addon",
+        is_vip: true,
+        message: `เปิด/ต่ออายุ VIP Add-on สำเร็จ +${payment.plans.duration_days} วัน!`,
+        vip_expires_at: nextVipIso,
+        expires_at: nextVipIso,
+        license_key: "",
+        trans_ref: transRef,
+        amount_thb: paidAmount,
+      });
+    }
+
+    // Standard Serial Key: Create new License Key OR extend the selected existing License Key
     let activeLicense: { id: string; license_key: string; expires_at: string };
     let action: "new" | "renew";
     try {

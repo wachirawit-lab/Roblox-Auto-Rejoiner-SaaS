@@ -3,6 +3,7 @@ import * as adminOverview from "./functions/api/admin/overview";
 import * as adminPayments from "./functions/api/admin/payments";
 import * as adminPlans from "./functions/api/admin/plans";
 import * as adminReleases from "./functions/api/admin/releases";
+import * as adminVip from "./functions/api/admin/vip";
 import * as authCheckAvailability from "./functions/api/auth/check-availability";
 import * as authForgotPassword from "./functions/api/auth/forgot-password";
 import * as authRegister from "./functions/api/auth/register";
@@ -50,6 +51,7 @@ const ROUTES: Record<string, RouteModule> = {
   "/api/admin/plans": adminPlans,
   "/api/admin/payments": adminPayments,
   "/api/admin/releases": adminReleases,
+  "/api/admin/vip": adminVip,
 };
 
 export default {
