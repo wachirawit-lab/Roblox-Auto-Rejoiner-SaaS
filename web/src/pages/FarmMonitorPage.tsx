@@ -852,6 +852,7 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                   <th className="pb-2.5 pr-3 font-semibold">{t.colUptime}</th>
                   <th className="pb-2.5 pr-3 font-semibold">{lang === "th" ? "เพชร (Gem)" : "Gems"}</th>
                   <th className="pb-2.5 pr-3 font-semibold">{t.colRejoin}</th>
+                  <th className="pb-2.5 pr-3 font-semibold">{lang === "th" ? "Verify" : "Verify"}</th>
                   <th className="pb-2.5 font-semibold">{t.colProc}</th>
                 </tr>
               </thead>
@@ -899,6 +900,15 @@ export function FarmMonitorPage({ navigate }: { navigate: (r: RouteName, search?
                         )}
                       </td>
                       <td className="py-2.5 pr-3 text-slate-300">{acc.rejoin_count || 0}</td>
+                      <td className="py-2.5 pr-3">
+                        {typeof acc.verify_count === "number" && acc.verify_count > 0 ? (
+                          <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
+                            {acc.verify_count}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">0</span>
+                        )}
+                      </td>
                       <td className="py-2.5 font-mono text-[11px] text-slate-400">
                         {acc.pid ? `PID ${acc.pid}` : "-"}
                         {acc.mem_mb ? ` • ${Math.round(acc.mem_mb)} MB` : ""}
