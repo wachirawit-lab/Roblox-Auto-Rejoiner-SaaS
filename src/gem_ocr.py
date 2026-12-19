@@ -12,11 +12,13 @@ import ctypes
 import ctypes.wintypes as wintypes
 import io
 import json
+import math
 import os
 import random
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -792,6 +794,135 @@ def parse_gem_number(raw_text: str) -> Tuple[Optional[int], str]:
     return best_val, best_txt
 
 
+_WINRT_WORD_BOXES_PS = r"""
+param([string]$ManifestPath, [string]$OutputPath)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+[Windows.Storage.StorageFile, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function Await($WinRtTask, $ResultType) {
+    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+    $netTask = $asTask.Invoke($null, @($WinRtTask))
+    $netTask.Wait(-1) | Out-Null
+    $netTask.Result
+}
+
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) {
+    $lang = New-Object Windows.Globalization.Language("en-US")
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+}
+$parsed = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($parsed -is [System.Array]) { $items = $parsed } else { $items = @($parsed) }
+$out = @{}
+foreach ($it in $items) {
+    $itemId = [string]$it.id
+    $boxes = New-Object System.Collections.ArrayList
+    try {
+        $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync([string]$it.path)) ([Windows.Storage.StorageFile])
+        $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+        $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $pw = [double]$bitmap.PixelWidth
+        $ph = [double]$bitmap.PixelHeight
+        $res = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        if ($pw -gt 0 -and $ph -gt 0 -and $null -ne $res -and $null -ne $res.Lines) {
+            foreach ($ln in $res.Lines) {
+                foreach ($wd in $ln.Words) {
+                    $r = $wd.BoundingRect
+                    $null = $boxes.Add(@(
+                        [math]::Round($r.X / $pw, 4),
+                        [math]::Round($r.Y / $ph, 4),
+                        [math]::Round(($r.X + $r.Width) / $pw, 4),
+                        [math]::Round(($r.Y + $r.Height) / $ph, 4),
+                        [string]$wd.Text
+                    ))
+                }
+            }
+        }
+        $stream.Dispose()
+    } catch {
+    }
+    $out[$itemId] = $boxes
+}
+$json = $out | ConvertTo-Json -Compress -Depth 4
+[System.IO.File]::WriteAllText($OutputPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+"""
+
+
+def run_windows_ocr_word_boxes_batch(
+    image_paths: Dict[str, str],
+    timeout_sec: float = 25.0,
+) -> Dict[str, List[Tuple[float, float, float, float, str]]]:
+    """Run Windows OcrEngine on a batch of PNG paths and return normalized word bounding boxes."""
+    if not image_paths:
+        return {}
+    tmp_dir = Path(tempfile.gettempdir()) / "rar_gem_ocr"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    stamp = f"box_{os.getpid()}_{int(time.time() * 1000)}"
+    manifest = tmp_dir / f"manifest_{stamp}.json"
+    out_file = tmp_dir / f"out_{stamp}.json"
+    script_file = tmp_dir / "batch_ocr_boxes.ps1"
+    try:
+        items = [{"id": k, "path": str(Path(v).resolve())} for k, v in image_paths.items()]
+        manifest.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+        if not script_file.exists() or script_file.read_text(encoding="utf-8") != _WINRT_WORD_BOXES_PS:
+            script_file.write_text(_WINRT_WORD_BOXES_PS, encoding="utf-8")
+
+        proc = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script_file),
+                "-ManifestPath",
+                str(manifest),
+                "-OutputPath",
+                str(out_file),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+            creationflags=0x08000000,
+        )
+        if proc.returncode != 0 or not out_file.exists():
+            return {}
+        raw = out_file.read_text(encoding="utf-8-sig").strip()
+        if not raw:
+            return {}
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return {}
+        out: Dict[str, List[Tuple[float, float, float, float, str]]] = {}
+        for k, arr in data.items():
+            boxes: List[Tuple[float, float, float, float, str]] = []
+            if isinstance(arr, list):
+                for b in arr:
+                    if isinstance(b, list) and len(b) >= 4:
+                        boxes.append((float(b[0]), float(b[1]), float(b[2]), float(b[3]), str(b[4] if len(b) > 4 else "")))
+            out[str(k)] = boxes
+        return out
+    except Exception:
+        return {}
+    finally:
+        for p in (manifest, out_file):
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
 _WINRT_BATCH_OCR_PS = r"""
 param([string]$ManifestPath, [string]$OutputPath)
 $ErrorActionPreference = 'Stop'
@@ -1283,14 +1414,123 @@ _SAFE_EMPTY_CORRIDORS: Tuple[Tuple[float, float, float, float], ...] = (
 )
 
 
-def pick_safe_empty_point_from_image(img: Image.Image) -> Optional[Tuple[float, float]]:
+_SAFE_CLICK_MAP_CACHE: Dict[Tuple[int, int, int], Tuple[float, List[Tuple[float, float]]]] = {}
+_SAFE_CLICK_MAP_LOCK = threading.Lock()
+_SAFE_CLICK_MAP_TTL_SEC = 600.0
+
+
+def _score_live_cell(px, tw: int, th: int, rx: float, ry: float) -> Tuple[float, float, float]:
+    """Evaluate local edge energy, vivid-saturation ratio, and bright-text ratio at (rx, ry)."""
+    cx = max(5, min(tw - 6, int(round(rx * tw))))
+    cy = max(5, min(th - 6, int(round(ry * th))))
+    edge_sum = 0.0
+    sat_hits = 0
+    bright_hits = 0
+    cnt = 0
+    for yy in range(cy - 4, cy + 5):
+        for xx in range(cx - 4, cx + 5):
+            r, g, b = px[xx, yy]
+            r2, g2, b2 = px[xx + 1, yy]
+            r3, g3, b3 = px[xx, yy + 1]
+            edge_sum += (
+                abs(r - r2) + abs(g - g2) + abs(b - b2)
+                + abs(r - r3) + abs(g - g3) + abs(b - b3)
+            )
+            mx = max(r, g, b)
+            mn = min(r, g, b)
+            if (mx - mn) >= 110 and mx >= 150:
+                sat_hits += 1
+            if r >= 210 and g >= 210 and b >= 200:
+                bright_hits += 1
+            cnt += 1
+    d = float(max(1, cnt))
+    return edge_sum / d, sat_hits / d, bright_hits / d
+
+
+def _ocr_boxes_for_single_image(img: Image.Image) -> List[Tuple[float, float, float, float, str]]:
+    """Run Windows OCR word-box scan on a single window image (upscaled if small)."""
+    tmp_dir = Path(tempfile.gettempdir()) / "rar_gem_ocr"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_png = tmp_dir / f"safemap_{os.getpid()}_{int(time.time() * 1000)}.png"
+    try:
+        w, h = img.size
+        scan_im = img.convert("RGB")
+        if w < 860:
+            scale = 860.0 / float(max(1, w))
+            scan_im = scan_im.resize((int(round(w * scale)), int(round(h * scale))), Image.Resampling.BICUBIC)
+        scan_im.save(tmp_png, format="PNG")
+        res = run_windows_ocr_word_boxes_batch({"w": str(tmp_png)}, timeout_sec=15.0)
+        return res.get("w") or []
+    except Exception:
+        return []
+    finally:
+        try:
+            tmp_png.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def build_ocr_safe_click_map_from_image(
+    img: Image.Image,
+    ocr_boxes: Optional[List[Tuple[float, float, float, float, str]]] = None,
+    grid_w: int = 24,
+    grid_h: int = 18,
+) -> List[Tuple[float, float]]:
+    """Build a 2D safe-click map of normalized (rx, ry) cells free of OCR text and UI HUD/buttons."""
+    if ocr_boxes is None:
+        ocr_boxes = _ocr_boxes_for_single_image(img)
+
+    blocked = [[False] * grid_w for _ in range(grid_h)]
+
+    # 1) Block known outer HUD / menu / hero bar / toast perimeter zones
+    for gy in range(grid_h):
+        cy = (gy + 0.5) / float(grid_h)
+        for gx in range(grid_w):
+            cx = (gx + 0.5) / float(grid_w)
+            if cx < 0.17 or cy < 0.25 or cy > 0.76:
+                blocked[gy][gx] = True
+            elif cx > 0.68 and cy < 0.47:
+                blocked[gy][gx] = True
+            elif cx > 0.84 and cy > 0.68:
+                blocked[gy][gx] = True
+
+    # 2) Block every OCR text word bounding box + generous button-frame padding (±4.8%)
+    pad_x, pad_y = 0.048, 0.048
+    for bx0, by0, bx1, by1, _txt in ocr_boxes:
+        x_lo = max(0, int(math.floor((bx0 - pad_x) * grid_w)))
+        x_hi = min(grid_w - 1, int(math.floor((bx1 + pad_x) * grid_w)))
+        y_lo = max(0, int(math.floor((by0 - pad_y) * grid_h)))
+        y_hi = min(grid_h - 1, int(math.floor((by1 + pad_y) * grid_h)))
+        for gy in range(y_lo, y_hi + 1):
+            for gx in range(x_lo, x_hi + 1):
+                blocked[gy][gx] = True
+
+    # 3) Also check pixel UI energy on 160x120 thumbnail and block busy/saturated cells
+    tw, th = 160, 120
+    thumb = img.convert("RGB").resize((tw, th), Image.Resampling.BILINEAR)
+    px = thumb.load()
+    safe_cells: List[Tuple[float, float]] = []
+    for gy in range(grid_h):
+        cy = (gy + 0.5) / float(grid_h)
+        for gx in range(grid_w):
+            if blocked[gy][gx]:
+                continue
+            cx = (gx + 0.5) / float(grid_w)
+            avg_edge, sat_ratio, bright_ratio = _score_live_cell(px, tw, th, cx, cy)
+            if sat_ratio > 0.12 or bright_ratio > 0.12 or avg_edge > 45.0:
+                continue
+            safe_cells.append((cx, cy))
+    return safe_cells
+
+
+def pick_safe_empty_point_from_image(
+    img: Image.Image,
+    safe_map: Optional[List[Tuple[float, float]]] = None,
+) -> Optional[Tuple[float, float]]:
     """Pick a random normalized (rx, ry) strictly on calm, button-free playfield background.
 
-    Returns None if a popup/shop modal with a red [X] close button is open, so random clicks
-    never accidentally press Shop/Robux/dialog buttons.
-    Otherwise samples 20 random candidates inside the HUD-free playfield corridors and evaluates
-    local edge energy + UI-button saturation on a 160x120 thumbnail (<2ms), choosing randomly
-    among the top 3 calmest spots so repeated clicks never hit the same pixel.
+    Uses the OCR + UI-exclusion Safe Map (when provided or built) AND verifies against the live
+    frame so dynamic popups/modals/menus are never clicked. Returns None if no safe spot exists.
     """
     try:
         if find_popup_close_button(img) is not None:
@@ -1298,65 +1538,59 @@ def pick_safe_empty_point_from_image(img: Image.Image) -> Optional[Tuple[float, 
     except Exception:
         pass
 
+    candidates = safe_map if safe_map is not None else build_ocr_safe_click_map_from_image(img)
+    if not candidates:
+        return None
+
     tw, th = 160, 120
     thumb = img.convert("RGB").resize((tw, th), Image.Resampling.BILINEAR)
     px = thumb.load()
 
+    sample_pool = candidates if len(candidates) <= 24 else random.sample(candidates, 24)
     scored: List[Tuple[float, float, float]] = []
-    for _ in range(20):
-        x_lo, x_hi, y_lo, y_hi = random.choice(_SAFE_EMPTY_CORRIDORS)
-        rx = random.uniform(x_lo, x_hi)
-        ry = random.uniform(y_lo, y_hi)
-        cx = max(5, min(tw - 6, int(round(rx * tw))))
-        cy = max(5, min(th - 6, int(round(ry * th))))
-
-        # Measure local gradient/edge energy + high-saturation UI button/healthbar penalty in 9x9 patch
-        edge_sum = 0.0
-        sat_hits = 0
-        bright_hits = 0
-        cnt = 0
-        for yy in range(cy - 4, cy + 5):
-            for xx in range(cx - 4, cx + 5):
-                r, g, b = px[xx, yy]
-                r2, g2, b2 = px[xx + 1, yy]
-                r3, g3, b3 = px[xx, yy + 1]
-                edge_sum += (
-                    abs(r - r2) + abs(g - g2) + abs(b - b2)
-                    + abs(r - r3) + abs(g - g3) + abs(b - b3)
-                )
-                mx = max(r, g, b)
-                mn = min(r, g, b)
-                # Vivid button/badge/HP bar/skill-effect pixels
-                if (mx - mn) >= 110 and mx >= 150:
-                    sat_hits += 1
-                # Bright white/gold UI text or popup panel border
-                if r >= 210 and g >= 210 and b >= 200:
-                    bright_hits += 1
-                cnt += 1
-        avg_edge = edge_sum / float(max(1, cnt))
-        sat_ratio = sat_hits / float(max(1, cnt))
-        bright_ratio = bright_hits / float(max(1, cnt))
-        # Lower score = flatter, calmer empty background (not a UI button/icon/character/text)
+    for rx, ry in sample_pool:
+        avg_edge, sat_ratio, bright_ratio = _score_live_cell(px, tw, th, rx, ry)
+        if sat_ratio > 0.14 or bright_ratio > 0.14 or avg_edge > 52.0:
+            continue
         score = avg_edge + (sat_ratio * 200.0) + (bright_ratio * 160.0)
         scored.append((score, rx, ry))
 
+    if not scored:
+        return None
     scored.sort(key=lambda t: t[0])
-    top_pool = scored[:3]
+    top_pool = scored[: min(5, len(scored))]
     _, best_rx, best_ry = random.choice(top_pool)
-    return best_rx, best_ry
+    # Tiny micro-jitter inside the verified safe cell (±1.2%)
+    jx = random.uniform(-0.012, 0.012)
+    jy = random.uniform(-0.012, 0.012)
+    return max(0.18, min(0.84, best_rx + jx)), max(0.26, min(0.75, best_ry + jy))
 
 
 def find_safe_empty_click_point(hwnd: int) -> Optional[Tuple[float, float]]:
-    """Capture window once (when Random Screen Click fires) and return a button-free (rx, ry).
+    """Capture window once, use/build its cached OCR Safe-Click Map, and return a button-free (rx, ry).
 
-    Returns None when a popup/shop modal is open so the caller safely skips clicking.
-    Falls back to a random point strictly inside the safe playfield corridors if capture fails.
+    Returns None when a popup/modal/menu covers the playfield so the caller safely skips clicking.
     """
     try:
         if hwnd and user32.IsWindow(hwnd) and not user32.IsIconic(hwnd):
             img, _err = capture_window_image(hwnd)
             if img is not None:
-                return pick_safe_empty_point_from_image(img)
+                if find_popup_close_button(img) is not None:
+                    return None
+                key = (int(hwnd), int(img.width), int(img.height))
+                now = time.monotonic()
+                cached_map: Optional[List[Tuple[float, float]]] = None
+                with _SAFE_CLICK_MAP_LOCK:
+                    entry = _SAFE_CLICK_MAP_CACHE.get(key)
+                    if entry and (now - entry[0]) < _SAFE_CLICK_MAP_TTL_SEC:
+                        cached_map = entry[1]
+                if cached_map is None:
+                    cached_map = build_ocr_safe_click_map_from_image(img)
+                    with _SAFE_CLICK_MAP_LOCK:
+                        if len(_SAFE_CLICK_MAP_CACHE) > 96:
+                            _SAFE_CLICK_MAP_CACHE.clear()
+                        _SAFE_CLICK_MAP_CACHE[key] = (now, cached_map)
+                return pick_safe_empty_point_from_image(img, safe_map=cached_map)
     except Exception:
         pass
     x_lo, x_hi, y_lo, y_hi = random.choice(_SAFE_EMPTY_CORRIDORS)
