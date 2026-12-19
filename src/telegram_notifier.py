@@ -5,9 +5,11 @@ from __future__ import annotations
 import html
 import json
 import queue
+import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from typing import List, Optional, Tuple
@@ -23,6 +25,7 @@ class TelegramNotifier:
         chat_id: str = "",
         mode: str = "all",
         silent_normal: bool = True,
+        mini_app_name: str = "",
         on_error: Optional[object] = None,
     ) -> None:
         self._lock = threading.Lock()
@@ -31,12 +34,20 @@ class TelegramNotifier:
         self.chat_id = chat_id.strip()
         self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
         self.silent_normal = bool(silent_normal)
+        self.mini_app_name = self._clean_mini_app_name(mini_app_name)
+        self._bot_username_cache: dict[str, str] = {}
         self._on_error = on_error
 
-        self._queue: "queue.Queue[Optional[Tuple[str, bool, Optional[dict]]]]" = queue.Queue(maxsize=200)
+        self._queue: "queue.Queue[Optional[Tuple[str, bool, Optional[dict], Optional[dict]]]]" = queue.Queue(maxsize=200)
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run_loop, daemon=True)
         self._worker.start()
+
+    @staticmethod
+    def _clean_mini_app_name(name: str) -> str:
+        clean = (name or "").strip().strip("/")
+        clean = re.sub(r"[^A-Za-z0-9_]", "", clean)
+        return clean[:64]
 
     def configure(
         self,
@@ -45,6 +56,7 @@ class TelegramNotifier:
         chat_id: str,
         mode: str = "all",
         silent_normal: Optional[bool] = None,
+        mini_app_name: Optional[str] = None,
     ) -> None:
         with self._lock:
             self.enabled = bool(enabled)
@@ -53,10 +65,38 @@ class TelegramNotifier:
             self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
             if silent_normal is not None:
                 self.silent_normal = bool(silent_normal)
+            if mini_app_name is not None:
+                self.mini_app_name = self._clean_mini_app_name(mini_app_name)
 
-    def _get_creds(self) -> Tuple[bool, str, str, str, bool]:
+    def _get_creds(self) -> Tuple[bool, str, str, str, bool, str]:
         with self._lock:
-            return self.enabled, self.bot_token, self.chat_id, self.mode, self.silent_normal
+            return (
+                self.enabled,
+                self.bot_token,
+                self.chat_id,
+                self.mode,
+                self.silent_normal,
+                self.mini_app_name,
+            )
+
+    def _get_bot_username(self, bot_token: str) -> str:
+        tok = (bot_token or "").strip()
+        if not tok:
+            return ""
+        cached = self._bot_username_cache.get(tok)
+        if cached is not None:
+            return cached
+        try:
+            req = urllib.request.Request(f"https://api.telegram.org/bot{tok}/getMe", method="GET")
+            with urllib.request.urlopen(req, timeout=6.0) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                uname = str(((body.get("result") or {}).get("username")) or "").strip().lstrip("@")
+                if uname:
+                    self._bot_username_cache[tok] = uname
+                    return uname
+        except Exception:
+            pass
+        return ""
 
     @staticmethod
     def _post_message(
@@ -175,7 +215,7 @@ class TelegramNotifier:
 
     def send_sync(self, text: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None) -> Tuple[bool, str]:
         """Synchronously send a test message (with sound) and return (ok, detail)."""
-        _en, cur_tok, cur_cid, _mode, _sil = self._get_creds()
+        _en, cur_tok, cur_cid, _mode, _sil, _mapp = self._get_creds()
         tok = (bot_token if bot_token is not None else cur_tok).strip()
         cid = (chat_id if chat_id is not None else cur_cid).strip()
         ts = datetime.now().strftime("%H:%M:%S")
@@ -191,14 +231,15 @@ class TelegramNotifier:
         category: str = "action",
         button_text: str = "",
         button_url: str = "",
+        use_mini_app: bool = False,
     ) -> None:
         """
         Queue a formatted per-account or system notification asynchronously.
         `category`: 'action' | 'error' | 'verify'
         When `silent_normal` is enabled, only 'verify' and 'error' play Telegram notification sound.
-        Optional `button_text` + `button_url` attach a Telegram inline keyboard link button.
+        Optional `button_text` + `button_url` attach a Telegram inline keyboard link (or Mini App button for VIP).
         """
-        enabled, tok, cid, mode, silent_normal = self._get_creds()
+        enabled, tok, cid, mode, silent_normal, mini_app_name = self._get_creds()
         if not enabled or not tok or not cid:
             return
         if mode == "verify_only" and category != "verify":
@@ -222,6 +263,7 @@ class TelegramNotifier:
             line += f"\n<code>{safe_detail}</code>"
 
         reply_markup: Optional[dict] = None
+        fallback_markup: Optional[dict] = None
         clean_url = (button_url or "").strip()
         if (
             clean_url.startswith(("https://", "http://"))
@@ -229,16 +271,44 @@ class TelegramNotifier:
             and "127.0.0.1" not in clean_url
         ):
             btn_lbl = (button_text or "🔓 เปิดหน้ากด Verify บนมือถือ").strip()
-            safe_href = html.escape(clean_url, quote=True)
+            link_url = clean_url
+            is_private_chat = bool(cid) and not cid.lstrip().startswith("-")
+
+            if use_mini_app:
+                sep = "&" if "?" in clean_url else "?"
+                mini_web_url = f"{clean_url}{sep}tg=1" if "tg=" not in clean_url else clean_url
+                if is_private_chat:
+                    # Private chat supports web_app inline button natively (zero BotFather setup!)
+                    btn_lbl = btn_lbl.replace("🔓 เปิดหน้า Verify", "⚡ เปิด Verify ใน Telegram")
+                    reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "web_app": {"url": mini_web_url}}]]}
+                    fallback_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
+                elif mini_app_name:
+                    # Group / Channel requires BotFather /newapp Direct Mini App link: t.me/<bot>/<app>?startapp=s_<sid>
+                    bot_uname = self._get_bot_username(tok)
+                    if bot_uname:
+                        parsed = urllib.parse.urlparse(clean_url)
+                        qs = urllib.parse.parse_qs(parsed.query)
+                        sid = (qs.get("session") or [""])[0].strip()
+                        if sid and re.fullmatch(r"[A-Za-z0-9_-]{1,56}", sid):
+                            link_url = f"https://t.me/{bot_uname}/{mini_app_name}?startapp=s_{sid}"
+                        else:
+                            link_url = f"https://t.me/{bot_uname}/{mini_app_name}?startapp=verify"
+                        btn_lbl = btn_lbl.replace("🔓 เปิดหน้า Verify", "⚡ เปิด Verify ใน Telegram")
+                        reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": link_url}]]}
+                        fallback_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
+
+            if reply_markup is None:
+                reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": link_url}]]}
+
+            safe_href = html.escape(link_url, quote=True)
             safe_lbl = html.escape(btn_lbl)
             # Always include a clickable HTML link inside the message text as well as the inline button,
             # so even if Telegram drops reply_markup or the user clicks from a group preview, the link is always there.
             line += f'\n🔗 <a href="{safe_href}">{safe_lbl}</a>'
-            reply_markup = {"inline_keyboard": [[{"text": btn_lbl, "url": clean_url}]]}
 
         line += f"\n<i>เวลา {ts}</i>"
 
-        item = (line, disable_notif, reply_markup)
+        item = (line, disable_notif, reply_markup, fallback_markup)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -251,7 +321,7 @@ class TelegramNotifier:
 
     def notify_gem_report(self, title: str, lines: List[str], footer: str = "") -> None:
         """Queue a 30-minute Gem OCR summary report (silent when `silent_normal` is enabled)."""
-        enabled, tok, cid, _mode, silent_normal = self._get_creds()
+        enabled, tok, cid, _mode, silent_normal, _mapp = self._get_creds()
         if not enabled or not tok or not cid:
             return
         ts = datetime.now().strftime("%H:%M:%S")
@@ -264,7 +334,7 @@ class TelegramNotifier:
             body_lines.append(f"<code>{html.escape(footer)}</code>")
         body_lines.append(f"<i>เวลา {ts}</i>")
         msg = "\n".join(body_lines)
-        item = (msg, bool(silent_normal), None)
+        item = (msg, bool(silent_normal), None, None)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -282,13 +352,14 @@ class TelegramNotifier:
                 continue
             if item is None:
                 break
-            msg, disable_notif, reply_markup = item
+            msg, disable_notif, reply_markup, fallback_markup = item
             try:
-                enabled, tok, cid, _mode, _sil = self._get_creds()
+                enabled, tok, cid, _mode, _sil, _mapp = self._get_creds()
                 if enabled and tok and cid:
                     ok = False
                     detail = ""
                     cur_markup = reply_markup
+                    tried_fallback = False
                     # Retry up to 3 times on transient network/read timeouts (common on Thai ISP -> Telegram API)
                     for attempt in range(3):
                         ok, detail = self._post_message(
@@ -301,12 +372,17 @@ class TelegramNotifier:
                         )
                         if ok:
                             break
-                        # If Telegram rejected inline keyboard (e.g. BUTTON_URL_INVALID), drop markup and retry immediately
+                        # If Telegram rejected inline keyboard (e.g. web_app in group or BUTTON_URL_INVALID),
+                        # step down to fallback URL button first, then drop markup completely
                         low_d = (detail or "").lower()
                         if cur_markup is not None and (
-                            "button" in low_d or "reply_markup" in low_d or "http 400" in low_d
+                            "button" in low_d or "reply_markup" in low_d or "web_app" in low_d or "http 400" in low_d
                         ):
-                            cur_markup = None
+                            if fallback_markup is not None and not tried_fallback:
+                                cur_markup = fallback_markup
+                                tried_fallback = True
+                            else:
+                                cur_markup = None
                             continue
                         # Do not retry permanent 401/403/404 credential/chat errors
                         if any(code in low_d for code in ("http 401", "http 403", "http 404")):

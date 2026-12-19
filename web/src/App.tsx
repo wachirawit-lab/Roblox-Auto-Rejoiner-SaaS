@@ -12,6 +12,32 @@ import { GuidePage } from "./pages/GuidePage";
 import { LandingPage } from "./pages/LandingPage";
 import { TopupPage } from "./pages/TopupPage";
 
+interface TgWebApp {
+  initData?: string;
+  initDataUnsafe?: { start_param?: string };
+  ready?: () => void;
+  expand?: () => void;
+  close?: () => void;
+}
+
+function getTelegramWebApp(): TgWebApp | null {
+  const w = window as unknown as { Telegram?: { WebApp?: TgWebApp } };
+  return w?.Telegram?.WebApp || null;
+}
+
+function getInitialTgStartSession(): string {
+  const params = new URLSearchParams(window.location.search);
+  const raw = (
+    params.get("tgWebAppStartParam") ||
+    getTelegramWebApp()?.initDataUnsafe?.start_param ||
+    ""
+  ).trim();
+  if (raw.startsWith("s_") && raw.length > 2) {
+    return raw.slice(2);
+  }
+  return "";
+}
+
 function routeFromPath(): RouteName {
   const p = window.location.pathname.replace(/\/+$/, "") || "/";
   if (p === "/guide") return "guide";
@@ -24,6 +50,9 @@ function routeFromPath(): RouteName {
   if (p === "/verify") return "verify";
   if (p === "/topup") return "topup";
   if (p === "/admin") return "admin";
+  if (getInitialTgStartSession() || new URLSearchParams(window.location.search).get("tg") === "1") {
+    return "verify";
+  }
   return "home";
 }
 
@@ -32,10 +61,15 @@ export function App() {
   const [ready, setReady] = useState<boolean>(isSupabaseConfigured);
   const [configured, setConfigured] = useState<boolean>(isSupabaseConfigured);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isVip, setIsVip] = useState(false);
   const [vipExpiresAt, setVipExpiresAt] = useState<string | null>(null);
   const [desktopNotice, setDesktopNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [isTgMiniApp, setIsTgMiniApp] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(getTelegramWebApp()?.initData) || params.get("tg") === "1" || Boolean(params.get("tgWebAppStartParam"));
+  });
 
   function navigate(target: RouteName, search = "") {
     const path = target === "home" ? "/" : `/${target}`;
@@ -46,14 +80,16 @@ export function App() {
   async function refreshSession() {
     const { data } = await supabase.auth.getSession();
     const email = data.session?.user?.email || null;
+    const uid = data.session?.user?.id || null;
     setUserEmail(email);
+    setUserId(uid);
     if (email) {
       const handoff = await tryHandoffDesktopSession();
       if (handoff.attempted) {
         if (handoff.ok) {
           setDesktopNotice({
             ok: true,
-            text: `เชื่อมต่อบัญชี ${handoff.email || email} เข้าสู่โปรแกรม SAAS - Roblox Smart Auto-rejoin & Account System เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
+            text: `เชื่อมต่อบัญชี (User ID: ${uid || "สมาชิก"}) เข้าสู่โปรแกรม SAAS - Roblox Smart Auto-rejoin & Account System เรียบร้อยแล้ว! คุณสามารถปิดแท็บนี้แล้วกลับไปใช้งานที่ตัวโปรแกรมได้ทันที`,
           });
         } else {
           setDesktopNotice({
@@ -85,6 +121,20 @@ export function App() {
   }
 
   useEffect(() => {
+    const tgApp = getTelegramWebApp();
+    if (tgApp) {
+      try {
+        tgApp.ready?.();
+        tgApp.expand?.();
+        if (tgApp.initData) setIsTgMiniApp(true);
+      } catch {
+        // Ignore outside Telegram
+      }
+    }
+    const tgSid = getInitialTgStartSession();
+    if (tgSid) {
+      navigate("verify", `?session=${encodeURIComponent(tgSid)}&tg=1`);
+    }
     captureDesktopParamsFromUrl();
     let unsub: (() => void) | null = null;
     ensureSupabaseReady().then((ok) => {
@@ -112,6 +162,7 @@ export function App() {
   async function handleLogout() {
     await supabase.auth.signOut();
     setUserEmail(null);
+    setUserId(null);
     setIsAdmin(false);
     setIsVip(false);
     setVipExpiresAt(null);
@@ -120,14 +171,17 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#0f1117] text-slate-100">
-      <Navbar
-        route={route}
-        navigate={navigate}
-        userEmail={userEmail}
-        isAdmin={isAdmin}
-        isVip={isVip}
-        onLogout={handleLogout}
-      />
+      {!(isTgMiniApp && route === "verify") && (
+        <Navbar
+          route={route}
+          navigate={navigate}
+          userEmail={userEmail}
+          userId={userId}
+          isAdmin={isAdmin}
+          isVip={isVip}
+          onLogout={handleLogout}
+        />
+      )}
 
       {ready && !configured && (
         <div className="mx-auto max-w-5xl px-4 pt-4">

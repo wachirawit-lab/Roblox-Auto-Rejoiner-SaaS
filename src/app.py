@@ -238,6 +238,7 @@ class RobloxRejoinerApp:
             chat_id=self.config.telegram_chat_id,
             mode=self.config.telegram_notify_mode,
             silent_normal=self.config.telegram_silent_normal,
+            mini_app_name=self.config.telegram_mini_app_name,
             on_error=self._on_telegram_send_error,
         )
 
@@ -1675,6 +1676,34 @@ class RobloxRejoinerApp:
             tg_grid, "ทดสอบส่ง", self.test_telegram_now, bg="#1D4E6B", hover=ACCENT_BLUE, font=(UI_FONT, 8, "bold"), padx=8, pady=2
         ).grid(row=1, column=3, pady=2)
 
+        lbl_tg_mini = tk.Label(tg_grid, text="Mini App (VIP) ?:", font=(UI_FONT, 9), fg=FG_TEXT, bg=BG_CARD)
+        lbl_tg_mini.grid(row=2, column=0, sticky="w", pady=2)
+        self.var_tg_mini_app = tk.StringVar(value="")
+        ent_tg_mini = tk.Entry(
+            tg_grid,
+            textvariable=self.var_tg_mini_app,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=(UI_FONT, 9),
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT_BLUE,
+            highlightthickness=1,
+        )
+        ent_tg_mini.grid(row=2, column=1, columnspan=3, sticky="ew", padx=(6, 0), pady=2)
+        ent_tg_mini.bind("<FocusOut>", lambda _e: self._save_current_config())
+        self._attach_tooltip(
+            lbl_tg_mini,
+            "⚡ กด Verify ใน Telegram ทันที (สำหรับ VIP)",
+            [
+                "• แชทส่วนตัวกับบอท: ใช้ได้ทันทีอัตโนมัติ (ไม่ต้องกรอกช่องนี้)",
+                "• กลุ่ม / Channel: เปิด @BotFather → พิมพ์ /newapp → เลือกบอท →",
+                "  ใส่ URL เว็บ https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev/verify",
+                "  แล้วนำชื่อสั้นๆ (short name เช่น verify) มาวางในช่องนี้",
+            ],
+        )
+
         self.var_live_monitor = tk.BooleanVar(value=False)
         self._make_check(
             inner,
@@ -2254,6 +2283,7 @@ class RobloxRejoinerApp:
         self.var_tg_token.set(self.config.telegram_bot_token)
         self.var_tg_chat_id.set(self.config.telegram_chat_id)
         self.var_tg_silent_normal.set(self.config.telegram_silent_normal)
+        self.var_tg_mini_app.set(self.config.telegram_mini_app_name)
         self.var_pc_alert_sound.set(self.config.pc_alert_sound_enabled)
         self.var_safe_anti_ban.set(self.config.safe_anti_ban_mode)
         self.var_night_mode_enabled.set(self.config.night_mode_enabled)
@@ -2285,6 +2315,7 @@ class RobloxRejoinerApp:
             self.config.telegram_chat_id,
             self.config.telegram_notify_mode,
             silent_normal=self.config.telegram_silent_normal,
+            mini_app_name=self.config.telegram_mini_app_name,
         )
 
     def _read_settings_from_ui(self) -> AppConfig:
@@ -2386,6 +2417,7 @@ class RobloxRejoinerApp:
             telegram_bot_token=self.var_tg_token.get().strip(),
             telegram_chat_id=self.var_tg_chat_id.get().strip(),
             telegram_silent_normal=self.var_tg_silent_normal.get(),
+            telegram_mini_app_name=self.var_tg_mini_app.get().strip().strip("/"),
             pc_alert_sound_enabled=self.var_pc_alert_sound.get(),
             safe_anti_ban_mode=self.var_safe_anti_ban.get(),
             night_mode_enabled=self.var_night_mode_enabled.get(),
@@ -2454,6 +2486,7 @@ class RobloxRejoinerApp:
                 self.config.telegram_chat_id,
                 self.config.telegram_notify_mode,
                 silent_normal=self.config.telegram_silent_normal,
+                mini_app_name=self.config.telegram_mini_app_name,
             )
             save_config(self.config)
         except ValueError:
@@ -4557,9 +4590,9 @@ class RobloxRejoinerApp:
         logged_in = self.account_client.is_logged_in
         self._ui_btn_logged_in = logged_in
         if logged_in:
-            mail = self.account_client.email or "สมาชิก"
-            short = mail if len(mail) <= 22 else f"{mail[:19]}..."
-            self.btn_account_login.configure(text=f"👤 {short}", bg="#174E3E")
+            uid = (self.account_client.user_id or "").strip()
+            short = f"{uid[:8]}..." if len(uid) > 12 else (uid or "สมาชิก")
+            self.btn_account_login.configure(text=f"👤 ID: {short}", bg="#174E3E")
         else:
             self.btn_account_login.configure(text="👤 เข้าสู่ระบบ", bg="#1E3A5F")
 
@@ -4588,6 +4621,7 @@ class RobloxRejoinerApp:
             self.config.telegram_chat_id,
             self.config.telegram_notify_mode,
             silent_normal=self.config.telegram_silent_normal,
+            mini_app_name=self.config.telegram_mini_app_name,
         )
         for n in notes:
             self.log(f"☁️ {n}", "success")
@@ -8614,6 +8648,7 @@ class RobloxRejoinerApp:
                 category="verify",
                 button_text=f"🔓 เปิดหน้า Verify: {username}",
                 button_url=fallback_url,
+                use_mini_app=self.account_client.is_vip,
             )
             try:
                 import winsound
@@ -11003,6 +11038,7 @@ class RobloxRejoinerApp:
                 category="verify",
                 button_text=f"🔓 เปิดหน้า Verify: {username}",
                 button_url=fallback_url,
+                use_mini_app=self.account_client.is_vip,
             )
             return
         self._start_remote_verify_session_async(
@@ -11071,6 +11107,7 @@ class RobloxRejoinerApp:
                     category="verify",
                     button_text=f"🔓 เปิดหน้า Verify: {username}",
                     button_url=fallback_url,
+                    use_mini_app=self.account_client.is_vip,
                 )
             return
 
@@ -11093,6 +11130,7 @@ class RobloxRejoinerApp:
                             category="verify",
                             button_text=f"🔓 เปิดหน้า Verify: {username}",
                             button_url=url,
+                            use_mini_app=self.account_client.is_vip,
                         )
                     else:
                         # Worker is still creating the session: mark pending so it ALWAYS sends once ready (fixes silent drop race!)
@@ -11145,6 +11183,7 @@ class RobloxRejoinerApp:
                 category="verify",
                 button_text=f"🔓 เปิดหน้า Verify: {username}",
                 button_url=eff_url,
+                use_mini_app=self.account_client.is_vip,
             )
 
         def _worker() -> None:

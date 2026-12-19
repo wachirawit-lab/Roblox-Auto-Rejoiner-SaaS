@@ -17,12 +17,13 @@ interface NavbarProps {
   route: RouteName;
   navigate: (r: RouteName) => void;
   userEmail: string | null;
+  userId?: string | null;
   isAdmin: boolean;
   isVip?: boolean;
   onLogout: () => void;
 }
 
-export function Navbar({ route, navigate, userEmail, isAdmin, isVip = false, onLogout }: NavbarProps) {
+export function Navbar({ route, navigate, userEmail, userId, isAdmin, isVip = false, onLogout }: NavbarProps) {
   const navBtn = (target: RouteName, label: string, icon: React.ReactNode) => (
     <button
       onClick={() => navigate(target)}
@@ -76,7 +77,12 @@ export function Navbar({ route, navigate, userEmail, isAdmin, isVip = false, onL
                     VIP
                   </span>
                 )}
-                <span className="max-w-[160px] truncate text-xs text-slate-400">{userEmail}</span>
+                <span
+                  className="max-w-[160px] truncate text-xs font-mono text-slate-300"
+                  title={userId || ""}
+                >
+                  {userId ? `ID: ${userId.slice(0, 8)}…` : "สมาชิก"}
+                </span>
                 <button
                   onClick={onLogout}
                   title="ออกจากระบบ"

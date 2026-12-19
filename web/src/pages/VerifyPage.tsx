@@ -62,6 +62,15 @@ export function VerifyPage({
   isAdmin?: boolean;
 }) {
   const hasVip = isVip || isAdmin;
+  const tgWebApp = (
+    window as unknown as {
+      Telegram?: {
+        WebApp?: { initData?: string; initDataUnsafe?: { start_param?: string }; close?: () => void };
+      };
+    }
+  )?.Telegram?.WebApp;
+  const isTgMiniApp =
+    Boolean(tgWebApp?.initData) || new URLSearchParams(window.location.search).get("tg") === "1";
   const pollMs = hasVip ? 900 : POLL_MS;
   const [sessions, setSessions] = useState<VerifySessionRow[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -114,7 +123,13 @@ export function VerifyPage({
       if (!initialQueryAppliedRef.current) {
         initialQueryAppliedRef.current = true;
         const params = new URLSearchParams(window.location.search);
-        const qSession = (params.get("session") || "").trim();
+        const startParam = (
+          params.get("tgWebAppStartParam") ||
+          tgWebApp?.initDataUnsafe?.start_param ||
+          ""
+        ).trim();
+        const tgSession = startParam.startsWith("s_") && startParam.length > 2 ? startParam.slice(2) : "";
+        const qSession = (params.get("session") || tgSession || "").trim();
         const qDevice = (params.get("device") || "").trim();
         const qUser = (params.get("user") || "").trim().toLowerCase();
         if (qSession && active.some((s) => s.id === qSession)) {
@@ -324,16 +339,26 @@ export function VerifyPage({
   return (
     <div className="mx-auto max-w-2xl px-3 py-4 sm:px-4 sm:py-6">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <button
-          onClick={() => navigate("monitor")}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          กลับไป Monitor
-        </button>
+        {isTgMiniApp && tgWebApp?.close ? (
+          <button
+            onClick={() => tgWebApp.close?.()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            ปิดหน้าต่าง
+          </button>
+        ) : (
+          <button
+            onClick={() => navigate("monitor")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            กลับไป Monitor
+          </button>
+        )}
         <div className="flex items-center gap-1.5 text-sm font-bold text-amber-300">
           <ShieldAlert className="h-4 w-4" />
-          Remote Verify
+          {isTgMiniApp ? "Telegram Verify" : "Remote Verify"}
         </div>
         <button
           onClick={() => fetchSessions(false)}

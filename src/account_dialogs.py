@@ -279,7 +279,9 @@ class AccountHubDialog:
             return
         logged_in = self.client.is_logged_in
         if logged_in:
-            self.lbl_auth_badge.configure(text=f"● เข้าสู่ระบบแล้ว: {self.client.email}", fg=ACCENT_GREEN_HOVER)
+            uid = (self.client.user_id or "").strip() or "สมาชิก"
+            short_uid = f"{uid[:12]}..." if len(uid) > 14 else uid
+            self.lbl_auth_badge.configure(text=f"● เข้าสู่ระบบแล้ว: ID {short_uid}", fg=ACCENT_GREEN_HOVER)
             self.btn_logout.pack(side="right", padx=(0, 8))
             self.btn_refresh_me.pack(side="right")
         else:
@@ -510,8 +512,9 @@ class AccountHubDialog:
 
         def _on_login_ok() -> None:
             _bring_app_to_front()
-            self._set_banner(f"✅ เข้าสู่ระบบสำเร็จ ({self.client.email})", ACCENT_GREEN_HOVER)
-            self.log(f"👤 เข้าสู่ระบบสมาชิกสำเร็จ: {self.client.email}", "success")
+            uid = (self.client.user_id or "").strip() or "สมาชิก"
+            self._set_banner(f"✅ เข้าสู่ระบบสำเร็จ (User ID: {uid})", ACCENT_GREEN_HOVER)
+            self.log(f"👤 เข้าสู่ระบบสมาชิกสำเร็จ (User ID: {uid})", "success")
             self.on_auth_changed()
             self._load_me_async(auto_apply_first_key=True)
 
@@ -617,9 +620,11 @@ class AccountHubDialog:
         # Profile & Free Trial card
         prof_card = tk.Frame(self.body, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
         prof_card.pack(fill="x", padx=6, pady=(4, 10))
+        uid_display = str(profile.get("id") or self.client.user_id or "-")
+        disp_name = profile.get("display_name") or "สมาชิก"
         tk.Label(
             prof_card,
-            text=f"👤 {profile.get('display_name') or profile.get('email') or self.client.email}   ({profile.get('email', '')})",
+            text=f"👤 {disp_name}   (User ID: {uid_display})",
             font=(UI_FONT, 10, "bold"),
             fg=FG_TEXT,
             bg=BG_CARD,
