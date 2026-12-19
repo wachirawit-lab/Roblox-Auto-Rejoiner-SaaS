@@ -103,11 +103,30 @@ def ensure_channel(
     return str(created["id"])
 
 
-def post_panel(token: str, channel_id: str, embed: dict, components: Optional[List[dict]] = None) -> None:
+def post_panel(
+    token: str,
+    channel_id: str,
+    embed: dict,
+    components: Optional[List[dict]] = None,
+    force: bool = False,
+) -> None:
+    if not force:
+        try:
+            recent = api_req(token, f"/channels/{channel_id}/messages?limit=15")
+            if isinstance(recent, list):
+                target_title = str(embed.get("title") or "").strip()
+                for m in recent:
+                    for em in m.get("embeds") or []:
+                        if str(em.get("title") or "").strip() == target_title:
+                            print(f"  [Panel exists] {target_title[:42]}")
+                            return
+        except Exception:
+            pass
     body: Dict[str, Any] = {"embeds": [embed]}
     if components:
         body["components"] = components
     api_req(token, f"/channels/{channel_id}/messages", "POST", body)
+    print(f"  [Panel posted] {str(embed.get('title') or '')[:42]}")
     time.sleep(0.25)
 
 
@@ -146,6 +165,11 @@ def main() -> None:
         "--site-url",
         default="https://roblox-auto-rejoiner-saas.wachirawit-kru.workers.dev",
         help="SAAS Public Website Origin",
+    )
+    parser.add_argument(
+        "--force-panels",
+        action="store_true",
+        help="Repost panels even if a panel with the same title already exists",
     )
     args = parser.parse_args()
 
@@ -188,7 +212,7 @@ def main() -> None:
     cat_start = ensure_channel(token, guild_id, channels, "📌 START HERE", 4)
     ch_rules = ensure_channel(token, guild_id, channels, "rules-and-verify", 0, cat_start, ro_everyone)
     ch_ann = ensure_channel(token, guild_id, channels, "announcements", 0, cat_start, ro_everyone)
-    ensure_channel(token, guild_id, channels, "guides-and-downloads", 0, cat_start, ro_everyone)
+    ch_guides = ensure_channel(token, guild_id, channels, "guides-and-downloads", 0, cat_start, ro_everyone)
 
     cat_store = ensure_channel(token, guild_id, channels, "💎 STORE & VIP", 4)
     ch_price = ensure_channel(token, guild_id, channels, "pricing-and-vip", 0, cat_store, ro_everyone)
@@ -211,7 +235,76 @@ def main() -> None:
     ensure_channel(token, guild_id, channels, "general-chat", 0, cat_sup)
     ensure_channel(token, guild_id, channels, "showcase-gems", 0, cat_sup)
 
-    print("== 3. Posting Interactive Panels ==")
+    print("== 3. Posting Interactive Panels & Customer Guides ==")
+    fp = bool(args.force_panels)
+    post_panel(
+        token,
+        ch_guides,
+        {
+            "title": "🚀 คู่มือเริ่มต้นใช้งาน SAAS (4 ขั้นตอนสำหรับลูกค้าใหม่)",
+            "description": (
+                f"**ขั้นตอนที่ 1 — ยืนยันตัวตนใน Discord**\n"
+                f"ไปที่ห้อง <#{ch_rules}> แล้วกดปุ่ม **`✅ ยืนยันตัวตนเข้าเซิร์ฟเวอร์`** เพื่อรับยศ `@Member`\n\n"
+                f"**ขั้นตอนที่ 2 — สมัครบัญชี SAAS & รับทดลองฟรี 7 วัน**\n"
+                f"เข้าเว็บ {site_url}/register สมัครสมาชิกด้วยอีเมล → กด **รับสิทธิ์ทดลองฟรี 7 วัน** (หรือซื้อคีย์ที่ <#{ch_buy}>)\n\n"
+                f"**ขั้นตอนที่ 3 — เชื่อมบัญชี SAAS ↔ Discord**\n"
+                f"1. เปิดหน้า {site_url}/dashboard → กดปุ่ม **`สร้างรหัสเชื่อม Discord`** (ได้รหัส 8 หลัก)\n"
+                f"2. มากดปุ่ม **`🔗 กรอกรหัสเชื่อมบัญชี`** ในห้อง <#{ch_link}> (หรือพิมพ์ `/link code:รหัส`)\n"
+                f"3. ระบบจะอัปเดตยศ `@Customer` / `@VIP` และเปิดใช้คำสั่งส่วนตัวให้ทันที\n\n"
+                f"**ขั้นตอนที่ 4 — คุมฟาร์ม & รับแจ้งเตือน**\n"
+                f"กดปุ่มเช็กจอออนไลน์, ยอดเพชร, คิว Verify และสั่งงาน PC ได้ที่ห้อง <#{ch_panel}> *(ทุกคำสั่งเห็นเฉพาะคุณคนเดียว)*"
+            ),
+            "color": 0x38BDF8,
+        },
+        force=fp,
+    )
+    post_panel(
+        token,
+        ch_guides,
+        {
+            "title": "💻 วิธีติดตั้งโปรแกรมบน Windows & ตั้งค่าฟาร์มให้ปลอดภัย",
+            "description": (
+                f"1. **ดาวน์โหลดตัวติดตั้งล่าสุด** จาก {site_url}/dashboard *(ถ้าขึ้นหน้าต่างฟ้า Windows SmartScreen กด More info → Run anyway)*\n"
+                "2. เปิดโปรแกรม → กดปุ่ม **`👤 เข้าสู่ระบบ`** ด้านบนขวา *(แนะนำ Login ด้วยอีเมล/รหัสผ่านในโปรแกรมโดยตรง เพื่อไม่ให้ Session ชนกับเบราว์เซอร์)*\n"
+                "3. วาง **License Key** ที่ได้จากหน้าเว็บ/Discord แล้วกด **`ยืนยัน Key`**\n"
+                "4. กด **`โหลด/อัปเดต RAM`** → กด **`รีเซ็ต Multi-Roblox`** 1 ครั้งก่อนเปิดหลายจอ\n"
+                "5. **เปิดโหมดสำคัญก่อนเริ่มฟาร์ม:**\n"
+                "   • ติ๊ก **`📡 ส่งสถานะฟาร์มขึ้นหน้าเว็บ Dashboard`** (เพื่อดูสถานะในเว็บ & Discord `/farm`)\n"
+                "   • ติ๊ก **`📲 ส่งปุ่ม Remote Verify ไป Telegram`** (รับปุ่มกดยืนยันจากมือถือ + Mini App สำหรับ VIP)\n"
+                "   • เปิด **`🛡 โหมดเฝ้าระวังหลุดอัตโนมัติ (Watchdog)`** แล้วกดเริ่มทำงาน"
+            ),
+            "color": 0x10B981,
+        },
+        force=fp,
+    )
+    post_panel(
+        token,
+        ch_guides,
+        {
+            "title": "🗺 แผนผังห้องใน Discord & สิทธิ์ VIP ใช้ได้ทุกฟีเจอร์",
+            "description": (
+                f"• <#{ch_rules}> — ยืนยันตัวตนรับยศ `@Member`\n"
+                f"• <#{ch_buy}> — ซื้อ Serial Key / เปิด VIP (+49฿/เดือน) / ทดลองฟรี 7 วัน ผ่าน PromptPay + SlipOK\n"
+                f"• <#{ch_link}> — เชื่อมบัญชี SAAS ↔ Discord ด้วยรหัส 8 หลัก\n"
+                f"• <#{ch_panel}> — เช็กสถานะฟาร์ม, คิว Verify, คีย์ และสั่งงาน PC (`/farm`, `/verify`, `/mykey`)\n"
+                f"• <#{ch_alerts}> — แจ้งเตือน Verify / Gem ส่วนตัว (กรณีปิด DM)\n"
+                f"• <#{ch_vip_hub}> — **👑 โซน VIP:** สถิติเพชร 30 วัน, Gem/ชม., คิว Verify ด่วน และ Ticket คิวด่วน (<#{ch_vip_ticket}>)\n"
+                f"• <#{ch_ticket}> — เปิดห้อง Ticket ส่วนตัวคุยกับทีมงาน 1-ต่อ-1"
+            ),
+            "color": 0xFBBF24,
+        },
+        [
+            {
+                "type": 1,
+                "components": [
+                    {"type": 2, "style": 5, "label": "🌐 คู่มือ & คลิปสอนบนเว็บ", "url": f"{site_url}/guide"},
+                    {"type": 2, "style": 5, "label": "🚀 เปิดแดชบอร์ด & ดาวน์โหลด", "url": f"{site_url}/dashboard"},
+                    {"type": 2, "style": 1, "custom_id": "link_open_modal", "label": "🔗 กรอกรหัสเชื่อมบัญชี"},
+                ],
+            }
+        ],
+        force=fp,
+    )
     post_panel(
         token,
         ch_rules,
