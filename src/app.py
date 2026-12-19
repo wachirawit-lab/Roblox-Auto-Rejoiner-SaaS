@@ -11392,7 +11392,7 @@ class RobloxRejoinerApp:
             self.var_gem_ocr_interval.set("30")
             messagebox.showinfo(
                 "ฟีเจอร์ VIP Add-on",
-                "การสแกน Gem OCR ทุก 15 นาทีเป็นฟีเจอร์สำหรับ VIP Add-on (+49 บาท/เดือน) หรือ Admin ครับ\n"
+                "การสแกน Gem OCR ทุก 15 นาทีเป็นฟีเจอร์สำหรับ VIP ใช้ได้ทุกฟีเจอร์ (+49 บาท/เดือน) ครับ\n"
                 "สามารถอัปเกรดแยกจาก Serial Key ได้ที่หน้า 'เติมวันใช้งาน' บนเว็บครับ",
             )
             return
@@ -11408,7 +11408,7 @@ class RobloxRejoinerApp:
         if not self.account_client.is_vip:
             messagebox.showinfo(
                 "ฟีเจอร์ VIP Add-on",
-                "การตั้ง Night Mode / Shift Rotation แยกกลุ่มไอดีเป็นฟีเจอร์สำหรับ VIP Add-on (+49 บาท/เดือน) หรือ Admin ครับ\n"
+                "การตั้ง Night Mode / Shift Rotation แยกกลุ่มไอดีเป็นฟีเจอร์สำหรับ VIP ใช้ได้ทุกฟีเจอร์ (+49 บาท/เดือน) ครับ\n"
                 "สามารถเปิดใช้งานแยกจาก Serial Key ได้ที่หน้า 'เติมวันใช้งาน' บนเว็บครับ",
             )
             return

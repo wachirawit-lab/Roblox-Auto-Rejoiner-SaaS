@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Cpu,
+  Crown,
   Download,
   EyeOff,
   Gamepad2,
@@ -30,6 +31,7 @@ interface Plan {
   description: string;
   duration_days: number;
   price_thb: number;
+  kind?: string;
 }
 
 interface LandingProps {
@@ -56,11 +58,22 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
   useEffect(() => {
     supabase
       .from("plans")
-      .select("id,name,description,duration_days,price_thb")
+      .select("id,name,description,duration_days,price_thb,kind")
       .eq("is_active", true)
       .order("sort_order", { ascending: true })
-      .then(({ data }) => {
-        if (data) setPlans(data as Plan[]);
+      .then(({ data, error }) => {
+        if (data && !error) {
+          setPlans((data as Plan[]).filter((p) => (p.kind || "license") !== "vip_addon"));
+          return;
+        }
+        supabase
+          .from("plans")
+          .select("id,name,description,duration_days,price_thb")
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true })
+          .then(({ data: fallback }) => {
+            if (fallback) setPlans(fallback as Plan[]);
+          });
       });
   }, []);
 
@@ -120,18 +133,18 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
     },
     {
       icon: <Cpu className="h-5 w-5 text-purple-400" />,
-      title: "โหมด 100 จอ, คำนวณจอสูงสุด & Setup Pagefile",
-      desc: "กราฟิกต่ำสุด 15 FPS + ปิดเสียง Roblox ทุกจอผ่าน Volume Mixer + ล้าง RAM อัตโนมัติ + จัดเรียงหน้าต่าง + ขยาย Pagefile 16/32/64 GB",
+      title: "โหมด 100 จอ, ล้าง RAM อัจฉริยะ & สุ่มคลิกหลบปุ่ม",
+      desc: "ประหยัด RAM สูงสุด (~217 MB/จอ, 5 FPS) ล้าง RAM เฉพาะเมื่อเกิน 75% กันเครื่องหน่วง พร้อมสุ่มคลิกจุดว่างปลอดภัยไม่โดนปุ่ม/HUD",
     },
     {
       icon: <Bell className="h-5 w-5 text-sky-400" />,
-      title: "แจ้งเตือน Telegram 3 ระดับ + Auto-Update 1 คลิก",
-      desc: "เลือกแจ้งเตือนได้ 3 แบบ (ทุก Action / Error & Security / เฉพาะ Security) และกดอัปเดตเวอร์ชันใหม่ได้ในตัวโปรแกรม",
+      title: "แจ้งเตือน Telegram + กด Verify บนมือถือได้เลย & โหมดตอนนอน",
+      desc: "ข้อความทั่วไปส่งเงียบ เสียงดังเฉพาะ Verify/Error แตะปุ่มใน Telegram เปิดกดยืนยันผ่านมือถือได้ทันที พร้อม Night Mode พักจอที่ติดตอนนอน",
     },
     {
       icon: <Zap className="h-5 w-5 text-amber-400" />,
-      title: "Login Gmail, PromptPay อัตโนมัติ & หลายคีย์ได้",
-      desc: "เข้าสู่ระบบด้วย Gmail หรืออีเมล, ตรวจสลิป SlipOK ภายใน 3 วินาที, และเลือกได้ว่าจะซื้อ Key ใหม่หรือต่ออายุ Key เดิมที่มีอยู่",
+      title: "อ่านยอดเพชร (Gem OCR) + เติมวัน PromptPay + VIP 49฿",
+      desc: "อ่านเพชรฟ้าอัตโนมัติพร้อมขยายจอเฉพาะตอนสแกน, Login Gmail, ตรวจสลิป SlipOK 3 วินาที และเปิด VIP ใช้ได้ทุกฟีเจอร์เพิ่มได้เพียง 49 บาท/เดือน",
     },
   ];
 
@@ -607,6 +620,29 @@ export function LandingPage({ navigate, isLoggedIn }: LandingProps) {
               </button>
             </div>
           ))}
+        </div>
+
+        {/* Human-friendly VIP Add-on callout */}
+        <div className="mt-6 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-950/40 via-[#151922] to-[#151922] p-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 text-base font-extrabold text-amber-300">
+                <Crown className="h-5 w-5" />
+                VIP ใช้ได้ทุกฟีเจอร์ — เพิ่มเพียง 49 บาท / เดือน
+              </div>
+              <p className="text-xs leading-relaxed text-slate-300 sm:text-sm">
+                ต่อแยกจากการซื้อ Serial Key ใช้ได้ทุกเครื่องในบัญชีเดียว: สลับกดยืนยัน Verify หลายจอต่อเนื่องบนมือถือ,
+                ดูสถานะฟาร์มพร้อมกันได้ถึง 10 เครื่องอัปเดตไวทุก 30 วินาที, กราฟยอดเพชรย้อนหลัง 30 วัน, อ่านเพชรทุก 15 นาที
+                และตั้งเวลาพักตอนนอนแยกตามกลุ่มไอดี
+              </p>
+            </div>
+            <button
+              onClick={() => navigate(isLoggedIn ? "topup" : "register")}
+              className="shrink-0 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-amber-400 cursor-pointer"
+            >
+              เปิด VIP 49 บาท/เดือน
+            </button>
+          </div>
         </div>
       </section>
     </div>

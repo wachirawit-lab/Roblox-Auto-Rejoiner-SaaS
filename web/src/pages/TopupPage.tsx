@@ -393,7 +393,7 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
           <div className="mt-3 text-sm text-slate-200">
             {success.action_type === "vip_addon" ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 font-bold text-amber-300 ring-1 ring-amber-400/40">
-                <Crown className="h-4 w-4" /> สถานะ VIP เปิดใช้งานเรียบร้อยแล้ว! (แยกจาก Serial Key)
+                <Crown className="h-4 w-4" /> VIP ใช้ได้ทุกฟีเจอร์ เปิดใช้งานเรียบร้อยแล้ว!
               </span>
             ) : (
               <>
@@ -597,40 +597,39 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
       {/* Separate VIP Add-on Section (independent of Serial Key) */}
       <div className="rounded-2xl border border-amber-500/40 bg-gradient-to-br from-amber-950/35 via-[#151922] to-[#151922] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 text-base font-extrabold text-amber-300">
                 <Crown className="h-5 w-5" />
-                VIP Add-on — ต่อแยกจากการซื้อ Serial Key
+                VIP ใช้ได้ทุกฟีเจอร์ — แค่ +49 บาท / เดือน
               </span>
-              {isAdmin ? (
-                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/40">
-                  ADMIN • ใช้ฟรีครบทุกฟีเจอร์อัตโนมัติ
-                </span>
-              ) : isVip && vipExpiresAt ? (
+              {isVip || isAdmin ? (
                 <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-400/40">
-                  VIP ใช้งานได้ถึง {new Date(vipExpiresAt).toLocaleDateString("th-TH")}
+                  {!isAdmin && vipExpiresAt
+                    ? `VIP ใช้ได้ทุกฟีเจอร์ • ถึง ${new Date(vipExpiresAt).toLocaleDateString("th-TH")}`
+                    : "VIP ใช้ได้ทุกฟีเจอร์"}
                 </span>
               ) : (
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
-                  +49 บาท / 30 วัน
+                <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/30">
+                  สมัคร/ต่อแยกจาก Serial Key ได้เลย
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-300">
-              ปลดล็อกครบทั้ง เฟส 1 &amp; เฟส 2 สำหรับบัญชีนี้ (ใช้ได้ทุกเครื่อง/ทุก License):
+            <p className="text-xs leading-relaxed text-slate-300">
+              คุ้มมากสำหรับคนเปิดหลายจอหรือหลายเครื่อง — จ่ายเพิ่มเดือนละ 49 บาทครั้งเดียว ใช้สิทธิ์{" "}
+              <strong className="text-amber-200">VIP ใช้ได้ทุกฟีเจอร์</strong> ได้ครบทุกเครื่องในบัญชีนี้:
             </p>
-            <div className="grid gap-1 text-xs text-slate-300 sm:grid-cols-2">
-              <span>• Remote Verify Queue หลายเครื่อง + ปุ่มสลับจอด่วน</span>
-              <span>• ภาพ Verify อัปเดตไวขึ้น (`0.9s`) + TTL `20` นาที</span>
-              <span>• Monitor สูงสุด `10` เครื่อง + รีเฟรชไว **`30` วิ**</span>
-              <span>• กราฟยอด Gem ย้อนหลัง 30 วัน &amp; Gem/ชม.</span>
-              <span>• สแกน Gem OCR ถี่สุด **`15` นาที**</span>
-              <span>• ตั้ง Night Mode / Shift Rotation แยกกลุ่มไอดี</span>
+            <div className="grid gap-1.5 text-xs text-slate-200 sm:grid-cols-2">
+              <span>• กดยืนยัน Verify หลายจอต่อเนื่องจากมือถือ มีปุ่มสลับไปจอถัดไปทันที</span>
+              <span>• ภาพหน้าจอ Verify อัปเดตไวขึ้น และเปิดรอให้กดได้นานถึง 20 นาที</span>
+              <span>• ดูหน้าจอฟาร์มพร้อมกันได้สูงสุด 10 เครื่อง อัปเดตสถานะไวทุก 30 วินาที</span>
+              <span>• ดูกราฟยอดเพชร (Gem) ย้อนหลัง 30 วัน พร้อมคำนวณเพชรที่ได้ต่อชั่วโมง</span>
+              <span>• อ่านยอดเพชร (Gem OCR) อัตโนมัติได้ถี่สุดทุก 15 นาที</span>
+              <span>• ตั้งเวลาพักตอนนอน (Night Mode) แยกตามกลุ่มไอดีได้อิสระ</span>
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 min-w-[200px]">
+          <div className="flex flex-col gap-2 min-w-[210px]">
             {vipPlans.length > 0 ? (
               vipPlans.map((vp) => (
                 <button
@@ -639,12 +638,12 @@ export function TopupPage({ navigate }: { navigate: (r: RouteName, search?: stri
                   onClick={() => selectPlan(vp.id, true)}
                   className="rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
                 >
-                  {isVip && !isAdmin ? "ต่ออายุ VIP เพิ่ม" : "เปิด VIP"} ({vp.price_thb} ฿ / {vp.duration_days} วัน)
+                  {isVip && !isAdmin ? "ต่ออายุ VIP เพิ่ม" : "เปิด VIP ใช้ได้ทุกฟีเจอร์"} ({vp.price_thb} ฿ / {vp.duration_days} วัน)
                 </button>
               ))
             ) : (
               <div className="rounded-xl border border-amber-500/30 bg-black/30 px-3 py-2 text-[11px] text-amber-200/90">
-                รอแอดมินรัน SQL migration <code>20261219_vip_addon.sql</code> เพื่อเปิดขายแพ็ก VIP Add-on 49฿
+                ระบบกำลังเตรียมแพ็กเกจ VIP Add-on 49฿ กรุณาลองรีเฟรชอีกครั้งในภายหลัง
               </div>
             )}
           </div>

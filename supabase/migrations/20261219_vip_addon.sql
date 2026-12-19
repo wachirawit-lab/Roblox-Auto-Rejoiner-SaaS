@@ -29,8 +29,8 @@ end $$;
 -- 3. Seed default VIP Add-on plan (49 THB / 30 days) idempotently
 insert into public.plans (name, description, duration_days, price_thb, max_devices, sort_order, is_active, kind)
 select
-    'VIP Add-on (30 วัน)',
-    'Verify Queue หลายเครื่อง + สลับจอด่วน + TTL 20 นาที + Monitor 10 เครื่อง/รีเฟรช 30 วิ + กราฟ Gem 30 วัน & สแกนทุก 15 นาที + Night Mode แยกกลุ่มไอดี (ต่อแยกจาก Serial Key)',
+    'VIP ใช้ได้ทุกฟีเจอร์ (30 วัน)',
+    'กดยืนยัน Verify หลายจอต่อเนื่องบนมือถือ + ภาพอัปเดตไวรอได้ 20 นาที + ดูฟาร์มพร้อมกันสูงสุด 10 เครื่องทุก 30 วิ + กราฟเพชร 30 วัน & อ่านเพชรทุก 15 นาที + ตั้งเวลาพักตอนนอนแยกกลุ่มรายไอดี (ต่อแยกจาก Serial Key)',
     30,
     49,
     10,

@@ -91,14 +91,14 @@ const VIDEO_EPISODES: VideoEpisode[] = [
   {
     id: "remote",
     ep: "ตอนที่ 5",
-    title: "กด Verify จากนอกบ้านด้วย Chrome Remote Desktop",
-    subtitle: "รับแจ้งเตือน Telegram แล้วรีโมตจากมือถือมากดยืนยันได้ทุกที่",
+    title: "กด Verify จากมือถือทันทีผ่าน Telegram & Remote Verify",
+    subtitle: "แตะปุ่มใน Telegram เปิดหน้าจอกดยืนยันบนเว็บมือถือได้เลย (หรือใช้ Chrome Remote Desktop เสริม)",
     poster: "/guides/guide-05-remote-verify.jpg",
     video: "/guides/guide-05-remote-verify.mp4",
     bullets: [
-      "ติดตั้งบนคอมที่ remotedesktop.google.com/access + ตั้ง PIN 6 หลัก",
-      "ติดตั้งแอป Chrome Remote Desktop บน iOS / Android",
-      "Telegram เด้งเตือน → รีโมตแตะกดค้าง Verify → บอทฟาร์มต่ออัตโนมัติ",
+      "เปิด '📲 ส่งปุ่ม Remote Verify ไป Telegram' ในโปรแกรม — มีปุ่มแตะเปิดจอนั้นทันที",
+      "จับเวลากดค้างจากนิ้วจริง (0.25–12 วิ) พร้อมคำแนะนำเวลาเมื่อรอบแรกไม่ผ่าน",
+      "ล็อกกรอบคลิกเฉพาะหน้าต่างเกม และลบภาพหน้าจอทันทีหลังยืนยันเสร็จหรือปิดหน้า",
     ],
   },
 ];
@@ -172,11 +172,19 @@ const QUICK_HOVER_TIPS = [
     ],
   },
   {
-    label: "ดูแลระยะยาวอัตโนมัติ",
+    label: "ดูแลระยะยาว & ลื่นไม่หน่วง",
     bullets: [
-      "ปิดจอค้าง 401 Unauthorized วนลูปให้อัตโนมัติ (ไม่แตะจอ Security)",
-      "ลบไฟล์ Log เก่าของ Roblox ที่เกิน 36 ชม. กันไดรฟ์ C เต็ม",
-      "ล้าง RAM ส่วนเกินทุก 60 วิ + ลด Priority Roblox กันเครื่องค้าง",
+      "ล้าง RAM อัตโนมัติเฉพาะเมื่อ RAM เครื่อง ≥ 75% (ไม่ทำให้ SSD กระตุก)",
+      "สุ่มคลิกจุดว่างปลอดภัย หลบปุ่ม/HUD อัตโนมัติ และปิด Popup [X] แบบเปิด/ปิดได้",
+      "สแกน Log แบบ incremental ประหยัด CPU/Disk กว่าเดิมมาก + ลบ Log เก่าเกิน 36 ชม.",
+    ],
+  },
+  {
+    label: "โหมดตอนนอน & อ่านเพชร Gem OCR",
+    bullets: [
+      "Night Mode (เช่น 23:00–07:00): พักเฉพาะไอดีที่ติด Verify + ลดความถี่ Rejoin + ปิดเสียงคอม",
+      "Blue Gem OCR: อ่านยอดเพชรฟ้าอัตโนมัติ (ขยายจอชั่วคราวเฉพาะตอนสแกนแล้วคืนขนาดเดิม)",
+      "VIP ใช้ได้ทุกฟีเจอร์ (+49฿/เดือน): อ่านเพชรทุก 15 นาที, กราฟ 30 วัน, ตั้งเวลาพักรายไอดี",
     ],
   },
 ];
@@ -263,22 +271,32 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
     {
       num: "5",
       icon: <Cpu className="h-5 w-5 text-purple-400" />,
-      title: "โหมด 100 จอ, คำนวณจอสูงสุด, Pagefile & ล้าง RAM อัตโนมัติ",
+      title: "โหมด 100 จอ, ประหยัด RAM (~217 MB/จอ) & สุ่มคลิกหลบปุ่ม",
       items: [
         "กดปุ่ม 'คำนวณจอสูงสุด' เพื่อวิเคราะห์ RAM, Pagefile, CPU และ GPU VRAM ว่าเครื่องนี้เปิดได้กี่จอ",
-        "กดปุ่ม 'Setup Pagefile (16 / 32 / 64 GB)' เพื่อขยาย Virtual RAM บน SSD (แนะนำ Restart 1 ครั้งหลังปรับเสร็จ)",
-        "กดปุ่ม 'โหมด 100 จอ (Lv1 + 15FPS + ปิดเสียง)' และเปิด 'ล้าง RAM ส่วนเกินอัตโนมัติทุก 60 วิ' เพื่อปล่อยฟาร์มยาวได้นิ่งไม่ค้าง",
+        "กดปุ่ม 'โหมด 100 จอ (Lv1 + 5FPS + 240x180 + ปิดเสียง)' และเปิดล้าง RAM อัตโนมัติ (ระบบจะล้างเฉพาะเมื่อ RAM เครื่องเกิน 75% เพื่อไม่ให้เครื่องหน่วง)",
+        "หากเปิด 'สุ่มคลิกจุดว่างปลอดภัย' ระบบจะเลือกคลิกเฉพาะพื้นที่ว่างของฉากและหลบแถบปุ่ม/HUD ทั้ง 4 ด้านให้อัตโนมัติ",
       ],
     },
     {
       num: "6",
       icon: <ShieldCheck className="h-5 w-5 text-emerald-400" />,
-      title: "เฝ้าระวังหลุด (Watchdog), Anti-AFK & การจัดการหน้า Security",
+      title: "Watchdog, อ่านเพชร Gem OCR, Night Mode & Remote Verify บนมือถือ",
       items: [
-        "กด '🛡 เฝ้าระวังหลุดอัตโนมัติ (Auto-Reconnect)' — ตรวจจับหลุด/แครช/Error 267/273/276/278/529 แยกจากการย้ายแมพ และผูก PID+UserID เดิมให้อัตโนมัติโดยไม่เปิดซ้ำ",
-        "เปิด 'Anti-AFK (ทุก 10–15 นาที)' เพื่อป้องกัน Error 278 (หลุดเพราะไม่ขยับ 20 นาที)",
-        "เมื่อไอดีขึ้นหน้ายืนยันความเป็นมนุษย์ (Human Verification) โปรแกรมจะเปิดหน้าต่างนั้นค้างรอไว้ตลอด (ไม่ปิดและไม่ล็อกอินซ้ำ) พร้อมแจ้งเตือนเข้า Telegram ทันที",
-        "ระบบดูแลอัตโนมัติเบื้องหลังจะช่วยปิดจอค้าง 401 Unauthorized วนลูป และลบไฟล์ Log เก่าของ Roblox เพื่อไม่ให้ไดรฟ์ C เต็ม",
+        "เปิด '💎 อ่าน Gem OCR' เพื่ออ่านยอดเพชรฟ้าอัตโนมัติส่งขึ้นหน้า Farm Monitor และ Telegram (ฟาร์มจอเล็ก 240×180 ได้ตามเดิม ระบบจะขยายชั่วคราวเฉพาะตอนสแกนแล้วคืนขนาดเดิม)",
+        "เปิด '🌙 โหมดตอนนอน (Night Mode)' เพื่อพักเฉพาะไอดีที่ติด Verify, ลดความถี่ Rejoin และปิดเสียงเตือนบนคอมในช่วงนอน (สมาชิก VIP ใช้ได้ทุกฟีเจอร์ สามารถตั้งกลุ่มพักรายไอดีได้)",
+        "เปิด '📲 ส่งปุ่ม Remote Verify ไป Telegram' — เมื่อติด Verify ให้แตะปุ่มใน Telegram เพื่อเปิดหน้าจอกดยืนยันบนมือถือทันที (จับเวลากดค้างจากนิ้วจริง 0.25–12 วิ และลบภาพอัตโนมัติหลังปิด)",
+        "ข้อความ Telegram ทั่วไปและสรุป Gem จะส่งแบบเงียบ (มีเสียงเตือนเฉพาะตอนติด Verify / Error + เสียงติ๊งเตือนบนคอม)",
+      ],
+    },
+    {
+      num: "7",
+      icon: <Sparkles className="h-5 w-5 text-amber-400" />,
+      title: "VIP ใช้ได้ทุกฟีเจอร์ (+49 บาท / เดือน — ต่อแยกจาก Serial Key)",
+      items: [
+        "เปิดเพิ่มได้ทุกเมื่อที่หน้า 'เติมวันใช้งาน' โดยไม่เกี่ยวกับวันใช้งานของ Serial Key หลัก (ใช้สิทธิ์ VIP ได้ครบทุกเครื่องในบัญชีเดียว)",
+        "สลับกดยืนยัน Verify หลายจอต่อเนื่องบนมือถือด้วยปุ่ม 'จอถัดไป', ภาพอัปเดตไวขึ้น และเปิดรอได้นาน 20 นาที",
+        "ดูหน้า Farm Monitor พร้อมกันได้สูงสุด 10 เครื่อง อัปเดตไวทุก 30 วินาที พร้อมกราฟประวัติยอดเพชร 30 วัน, อ่านเพชรทุก 15 นาที และตั้งเวลาพักตอนนอนแยกกลุ่มรายไอดี",
       ],
     },
   ];
@@ -294,7 +312,7 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
           วิธีติดตั้ง ตั้งค่าให้ปลอดภัย และกด Verify จากนอกบ้าน
         </h1>
         <p className="mt-2 text-sm text-slate-400">
-          รวมครบทั้งคลิปสอนพากย์ไทย ตารางจำนวนไอดีที่ปลอดภัย วิธีสร้างบอท Telegram &amp; Channel ID และการใช้ Chrome Remote Desktop
+          รวมครบทั้งคลิปสอนพากย์ไทย ตารางจำนวนไอดีที่ปลอดภัย วิธีตั้งค่า Telegram, Remote Verify กดจากมือถือ, อ่านเพชร Gem OCR, Night Mode และ VIP ใช้ได้ทุกฟีเจอร์
         </p>
 
         {/* Interactive Hover Bullet Chips */}
@@ -534,6 +552,15 @@ export function GuidePage({ navigate, isLoggedIn }: GuidePageProps) {
           </div>
 
           <div className="mt-4 space-y-3 text-xs text-slate-200 sm:text-sm">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+              <div className="font-bold text-amber-300">✨ ใหม่! กด Verify ตรงจากมือถือได้เลย ไม่ต้องสลับแอป</div>
+              <p className="mt-1 text-slate-200">
+                เปิดติ๊ก <strong>📲 ส่งปุ่ม Remote Verify ไป Telegram</strong> ในโปรแกรม เมื่อติด Verify แตะปุ่มใน Telegram จะเปิดหน้า{" "}
+                <strong>/verify</strong> แสดงเฉพาะหน้าต่างไอดีนั้นเต็มจอมือถือ จับเวลากดค้างจากนิ้วจริงและลบภาพทันทีหลังปิด — ส่วน{" "}
+                <strong>Chrome Remote Desktop</strong> ด้านล่างยังคงใช้เป็นทางเลือกสำรองได้เช่นเดิมครับ
+              </p>
+            </div>
+
             <div className="rounded-xl border border-emerald-500/20 bg-[#0d1618] p-3">
               <div className="font-bold text-emerald-300">ทำไมต้องติดตั้งคู่กัน?</div>
               <p className="mt-1 text-slate-300">

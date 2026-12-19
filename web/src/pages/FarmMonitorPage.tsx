@@ -628,11 +628,9 @@ export function FarmMonitorPage({
             {hasVip ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
                 <Crown className="h-3 w-3" />
-                {isAdmin
-                  ? "ADMIN • ทุกฟีเจอร์"
-                  : vipExpiresAt
-                    ? `VIP ถึง ${new Date(vipExpiresAt).toLocaleDateString("th-TH")}`
-                    : "VIP"}
+                {!isAdmin && vipExpiresAt
+                  ? `VIP ใช้ได้ทุกฟีเจอร์ • ถึง ${new Date(vipExpiresAt).toLocaleDateString("th-TH")}`
+                  : "VIP ใช้ได้ทุกฟีเจอร์"}
                 {` • สูงสุด ${maxNodes} เครื่อง`}
               </span>
             ) : (
@@ -641,7 +639,7 @@ export function FarmMonitorPage({
                 className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
               >
                 <Crown className="h-3 w-3" />
-                {lang === "th" ? "อัปเกรด VIP +49฿/เดือน" : "Upgrade VIP (+49฿/mo)"}
+                {lang === "th" ? "เปิด VIP ใช้ได้ทุกฟีเจอร์ (+49฿/เดือน)" : "Unlock VIP (+49฿/mo)"}
               </button>
             )}
           </div>
@@ -686,13 +684,14 @@ export function FarmMonitorPage({
       {!hasVip && nodes.length > maxNodes && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
           <span>
-            บัญชี Standard รองรับการซิงก์เด่นสูงสุด <strong>{maxNodes}</strong> เครื่อง (พบ {nodes.length} เครื่อง) — อัปเกรด VIP (+49฿/เดือน) เพื่อปลดล็อก 10 เครื่อง + กราฟ Gem 30 วัน + รีเฟรช 30 วิ
+            บัญชีปกติแสดงเด่นสูงสุด <strong>{maxNodes}</strong> เครื่อง (พบ {nodes.length} เครื่อง) — เพิ่ม{" "}
+            <strong>VIP ใช้ได้ทุกฟีเจอร์ (+49฿/เดือน)</strong> เพื่อดูได้ถึง 10 เครื่อง อัปเดตไวทุก 30 วิ และดูกราฟเพชรย้อนหลัง 30 วัน
           </span>
           <button
             onClick={() => navigate("topup")}
             className="rounded-lg bg-amber-500 px-3 py-1 font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
           >
-            อัปเกรด VIP 49฿
+            เปิด VIP 49฿
           </button>
         </div>
       )}

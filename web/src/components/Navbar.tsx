@@ -70,10 +70,10 @@ export function Navbar({ route, navigate, userEmail, isAdmin, isVip = false, onL
                 {(isVip || isAdmin) && (
                   <span
                     className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300"
-                    title={isAdmin ? "Admin — ปลดล็อกทุกฟีเจอร์" : "สมาชิก VIP"}
+                    title="VIP ใช้ได้ทุกฟีเจอร์"
                   >
                     <Crown className="h-3 w-3" />
-                    {isAdmin ? "ADMIN" : "VIP"}
+                    VIP
                   </span>
                 )}
                 <span className="max-w-[160px] truncate text-xs text-slate-400">{userEmail}</span>

@@ -410,7 +410,7 @@ export function VerifyPage({
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                 >
                   <Crown className="h-3 w-3" />
-                  +{sessions.length - 1} จอ (อัปเกรด VIP 49฿ เพื่อสลับคิวด่วน)
+                  +{sessions.length - 1} จอที่รออยู่ • เปิด VIP 49฿ เพื่อสลับกดต่อได้ทันที
                 </button>
               )}
             </div>
@@ -439,7 +439,7 @@ export function VerifyPage({
                 </span>
               </div>
               <div className="text-[11px] text-amber-300">
-                {hasVip && <span className="mr-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 font-bold">VIP 0.9s</span>}
+                {hasVip && <span className="mr-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 font-bold">VIP โหมดไว</span>}
                 หมดอายุใน ~{remainingMin} นาที • #{activeSession.frame_seq}
               </div>
             </div>
