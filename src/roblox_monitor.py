@@ -3364,8 +3364,11 @@ class RobloxMonitor:
                     else:
                         rx = max(0.0, min(1.0, float(pt.get("rx", 0.5))))
                         ry = max(0.0, min(1.0, float(pt.get("ry", 0.5))))
-                        jx = random.randint(-4, 4) if human_jitter else 0
-                        jy = random.randint(-4, 4) if human_jitter else 0
+                        # Scale human jitter gently with window size (±1.2%, clamped 4..10 px)
+                        j_lim_x = max(4, min(10, int(round(cw * 0.012))))
+                        j_lim_y = max(4, min(10, int(round(ch * 0.012))))
+                        jx = random.randint(-j_lim_x, j_lim_x) if human_jitter else 0
+                        jy = random.randint(-j_lim_y, j_lim_y) if human_jitter else 0
                         cx = max(1, min(cw - 1, int(rx * cw) + jx))
                         cy = max(1, min(ch - 1, int(ry * ch) + jy))
                         if click_mode == "real_click":

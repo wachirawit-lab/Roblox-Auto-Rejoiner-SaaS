@@ -341,6 +341,14 @@ def click_window_background(hwnd: int, client_x: int, client_y: int) -> bool:
     tl = wintypes.POINT(0, 0)
     if not user32.ClientToScreen(hwnd, ctypes.byref(tl)):
         return False
+    crc = wintypes.RECT()
+    if user32.GetClientRect(hwnd, ctypes.byref(crc)):
+        cw = int(crc.right - crc.left)
+        ch = int(crc.bottom - crc.top)
+        jx = random.randint(-3, 3)
+        jy = random.randint(-3, 3)
+        client_x = max(2, min(cw - 3, int(client_x) + jx))
+        client_y = max(2, min(ch - 3, int(client_y) + jy))
     sx = int(tl.x + client_x)
     sy = int(tl.y + client_y)
 
@@ -1192,15 +1200,22 @@ def send_window_input_norm(
     if not user32.ClientToScreen(hwnd, ctypes.byref(tl)):
         return False, "client_to_screen_failed"
 
-    def _clamp_pt(nx: float, ny: float) -> Tuple[int, int]:
+    def _clamp_pt(nx: float, ny: float, jitter: bool = True) -> Tuple[int, int]:
         cx = max(0.01, min(0.99, float(nx)))
         cy = max(0.01, min(0.99, float(ny)))
-        px = max(2, min(cw - 3, int(round(cx * cw))))
-        py = max(2, min(ch - 3, int(round(cy * ch))))
+        px = int(round(cx * cw))
+        py = int(round(cy * ch))
+        if jitter:
+            # Small natural variance (±3..5 px) so repeated actions across IDs never hit the exact same pixel
+            j_lim = max(3, min(5, int(round(min(cw, ch) * 0.010))))
+            px += random.randint(-j_lim, j_lim)
+            py += random.randint(-j_lim, j_lim)
+        px = max(2, min(cw - 3, px))
+        py = max(2, min(ch - 3, py))
         return int(tl.x + px), int(tl.y + py)
 
-    sx1, sy1 = _clamp_pt(x1, y1)
-    sx2, sy2 = _clamp_pt(x2 if x2 is not None else x1, y2 if y2 is not None else y1)
+    sx1, sy1 = _clamp_pt(x1, y1, jitter=True)
+    sx2, sy2 = _clamp_pt(x2 if x2 is not None else x1, y2 if y2 is not None else y1, jitter=True)
 
     orig_fg = user32.GetForegroundWindow()
     orig_pt = wintypes.POINT()
