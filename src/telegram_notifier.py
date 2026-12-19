@@ -23,6 +23,7 @@ class TelegramNotifier:
         chat_id: str = "",
         mode: str = "all",
         silent_normal: bool = True,
+        on_error: Optional[object] = None,
     ) -> None:
         self._lock = threading.Lock()
         self.enabled = enabled
@@ -30,6 +31,7 @@ class TelegramNotifier:
         self.chat_id = chat_id.strip()
         self.mode = mode if mode in ("all", "error_and_verify", "verify_only") else "all"
         self.silent_normal = bool(silent_normal)
+        self._on_error = on_error
 
         self._queue: "queue.Queue[Optional[Tuple[str, bool, Optional[dict]]]]" = queue.Queue(maxsize=200)
         self._stop = threading.Event()
@@ -221,8 +223,14 @@ class TelegramNotifier:
         line += f"\n<i>เวลา {ts}</i>"
 
         reply_markup: Optional[dict] = None
-        if button_text and button_url and button_url.startswith(("https://", "http://")):
-            reply_markup = {"inline_keyboard": [[{"text": button_text, "url": button_url}]]}
+        clean_url = (button_url or "").strip()
+        if (
+            button_text
+            and clean_url.startswith(("https://", "http://"))
+            and "localhost" not in clean_url.lower()
+            and "127.0.0.1" not in clean_url
+        ):
+            reply_markup = {"inline_keyboard": [[{"text": button_text, "url": clean_url}]]}
 
         item = (line, disable_notif, reply_markup)
         try:
@@ -272,7 +280,7 @@ class TelegramNotifier:
             try:
                 enabled, tok, cid, _mode, _sil = self._get_creds()
                 if enabled and tok and cid:
-                    self._post_message(
+                    ok, detail = self._post_message(
                         tok,
                         cid,
                         msg,
@@ -280,10 +288,29 @@ class TelegramNotifier:
                         disable_notification=disable_notif,
                         reply_markup=reply_markup,
                     )
-            except Exception:
-                pass
-                # Gentle pacing (~3 msg/sec max) to stay well within Telegram group rate limits
-                time.sleep(0.35)
+                    # Guarantee verify/alert delivery: if Telegram rejects inline button URL, retry without button!
+                    if not ok and reply_markup is not None:
+                        ok, detail = self._post_message(
+                            tok,
+                            cid,
+                            msg,
+                            timeout=10.0,
+                            disable_notification=disable_notif,
+                            reply_markup=None,
+                        )
+                    if not ok and callable(self._on_error):
+                        try:
+                            self._on_error(detail)
+                        except Exception:
+                            pass
+            except Exception as exc:
+                if callable(self._on_error):
+                    try:
+                        self._on_error(str(exc))
+                    except Exception:
+                        pass
+            # Gentle pacing (~3 msg/sec max) to stay well within Telegram group rate limits
+            time.sleep(0.35)
 
     def close(self) -> None:
         self._stop.set()

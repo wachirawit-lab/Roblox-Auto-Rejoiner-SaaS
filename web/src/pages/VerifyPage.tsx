@@ -61,6 +61,7 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
   const [mode, setMode] = useState<PointerMode>("click");
   const [holdingMs, setHoldingMs] = useState<number>(0);
   const [lastHoldMs, setLastHoldMs] = useState<number>(0);
+  const [holdAttemptsBySession, setHoldAttemptsBySession] = useState<Record<string, number>>({});
   const [marker, setMarker] = useState<{ x: number; y: number; x2?: number; y2?: number } | null>(null);
 
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -291,6 +292,10 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
     } else if (mode === "hold") {
       const actualMs = Math.max(250, Math.min(12000, Date.now() - start.ts));
       setLastHoldMs(actualMs);
+      setHoldAttemptsBySession((prev) => ({
+        ...prev,
+        [activeSession.id]: (prev[activeSession.id] || 0) + 1,
+      }));
       setMarker({ x: start.x, y: start.y });
       queueCommand("hold", start.x, start.y, undefined, undefined, actualMs);
     } else {
@@ -471,27 +476,40 @@ export function VerifyPage({ navigate }: { navigate: (r: RouteName, search?: str
                 </button>
               </div>
 
-              {mode === "hold" && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-                  {holdingMs > 0 ? (
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>กำลังจับเวลากดค้างจริง… ปล่อยนิ้วเมื่อต้องการ</span>
-                      <span className="font-mono text-sm text-amber-300">{(holdingMs / 1000).toFixed(2)}s</span>
-                    </div>
-                  ) : (
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-amber-200">
-                        แตะค้างจริงบนปุ่มในภาพแล้วปล่อยนิ้ว (จับเวลาจริง 0.25–12.0s ไม่ใช้ค่าคงที่ซ้ำๆ)
+              {mode === "hold" && (() => {
+                const tries = holdAttemptsBySession[activeSession.id] || 0;
+                const hintText =
+                  tries === 0
+                    ? "แนะนำรอบแรก: แตะค้างประมาณ 2.5–4.0 วิ แล้วปล่อย"
+                    : tries === 1
+                      ? "ถ้ารอบแรกยังไม่ผ่าน ลองกดค้างนานขึ้นเป็น ~4.5–6.5 วิ (อย่าซ้ำเวลาเดิม)"
+                      : "ยังไม่ผ่าน: ลองเว้นจังหวะ 5–10 วิ แล้วกดค้างช่วง ~6.0–9.0 วิ หรือเช็กบนหน้าจอ PC";
+                return (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                    {holdingMs > 0 ? (
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>กำลังจับเวลากดค้างจริง… ปล่อยนิ้วเมื่อต้องการ</span>
+                        <span className="font-mono text-sm text-amber-300">{(holdingMs / 1000).toFixed(2)}s</span>
                       </div>
-                      {lastHoldMs > 0 && (
-                        <div className="text-[11px] text-amber-100/80">
-                          รอบล่าสุดส่งกดค้างจริง: <span className="font-mono font-semibold">{(lastHoldMs / 1000).toFixed(2)}s</span> ({lastHoldMs} ms)
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="font-semibold text-amber-200">
+                          {hintText}
                         </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                        <div className="text-[11px] text-amber-100/80">
+                          แตะค้างจริงบนปุ่มในภาพแล้วปล่อยนิ้ว (จับเวลาจริง 0.25–12.0s)
+                          {lastHoldMs > 0 && (
+                            <>
+                              {" • "}รอบที่ {tries} ล่าสุด:{" "}
+                              <span className="font-mono font-semibold">{(lastHoldMs / 1000).toFixed(2)}s</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="flex items-center justify-between gap-2">
                 <button

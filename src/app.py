@@ -231,12 +231,14 @@ class RobloxRejoinerApp:
         self.license_info: Optional[LicenseVerifyResult] = None
         self._account_hub_dlg: Optional[AccountHubDialog] = None
         self._cloud_passphrase_cache: List[str] = [""]
+        self._last_tg_err_log_at: float = 0.0
         self.telegram = TelegramNotifier(
             enabled=self.config.telegram_enabled,
             bot_token=self.config.telegram_bot_token,
             chat_id=self.config.telegram_chat_id,
             mode=self.config.telegram_notify_mode,
             silent_normal=self.config.telegram_silent_normal,
+            on_error=self._on_telegram_send_error,
         )
 
         self.accounts: List[AccountItem] = []
@@ -5411,7 +5413,10 @@ class RobloxRejoinerApp:
             username=label,
             pid=pid,
             title="ขึ้นหน้ายืนยันความเป็นมนุษย์ (Security)",
-            detail=f"PID {pid} — กรุณากดยืนยันด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว",
+            detail=(
+                f"PID {pid} — แตะยืนยันด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว\n"
+                "💡 แนะนำกดค้างรอบแรก ~2.5–4.0 วิ (ถ้าไม่ผ่าน รอบถัดไปลอง ~4.5–6.5 วิ)"
+            ),
         )
 
         popup = tk.Toplevel(self.root)
@@ -10618,7 +10623,15 @@ class RobloxRejoinerApp:
                 )
                 self._play_pc_verify_alert()
                 if pid:
-                    self._start_remote_verify_session_async(u, pid, send_telegram=False)
+                    self._start_remote_verify_session_async(
+                        u,
+                        pid,
+                        send_telegram=True,
+                        tg_detail=(
+                            f"PID {pid} — แตะยืนยันด้วยตัวเอง โปรแกรมหยุดรอให้แล้ว\n"
+                            "💡 แนะนำกดค้างรอบแรก ~2.5–4.0 วิ (ถ้าไม่ผ่าน รอบถัดไปลอง ~4.5–6.5 วิ)"
+                        ),
+                    )
             elif prev_st == "verify" and status == "online":
                 self._stop_remote_verify_session(u, status="resolved")
             self._per_account_last_status[u] = status
@@ -10848,6 +10861,20 @@ class RobloxRejoinerApp:
             pass
         return None
 
+    def _on_telegram_send_error(self, detail: str) -> None:
+        now = time.monotonic()
+        if (now - self._last_tg_err_log_at) < 60.0:
+            return
+        self._last_tg_err_log_at = now
+        msg = str(detail or "unknown")[:160]
+        try:
+            self.root.after(
+                0,
+                lambda m=msg: self.log(f"⚠️ ส่งข้อความ Telegram ไม่สำเร็จ: {m}", "warn"),
+            )
+        except Exception:
+            pass
+
     def _trigger_remote_verify_alert(self, username: str, pid: Optional[int], title: str, detail: str) -> None:
         """Create an ephemeral Remote Verify session (if enabled & logged in) and send a single Telegram alert with button."""
         if not (
@@ -10917,22 +10944,69 @@ class RobloxRejoinerApp:
             existing = self._remote_verify_sessions.get(username)
             if existing and isinstance(existing.get("stop"), threading.Event) and not existing["stop"].is_set():
                 sid_ex = str(existing.get("session_id") or "")
-                if send_telegram and sid_ex:
-                    url = f"{self.account_client.site_url}/verify?session={sid_ex}"
-                    self.telegram.notify(
-                        "🔔",
-                        tg_title,
-                        tg_detail,
-                        username=username,
-                        category="verify",
-                        button_text=f"🔓 เปิดหน้า Verify: {username}",
-                        button_url=url,
-                    )
+                already_sent = bool(existing.get("tg_sent"))
+                if send_telegram and not already_sent:
+                    if sid_ex:
+                        existing["tg_sent"] = True
+                        url = f"{self.account_client.site_url}/verify?session={sid_ex}"
+                        self.telegram.notify(
+                            "🔔",
+                            tg_title,
+                            tg_detail,
+                            username=username,
+                            category="verify",
+                            button_text=f"🔓 เปิดหน้า Verify: {username}",
+                            button_url=url,
+                        )
+                    else:
+                        # Worker is still creating the session: mark pending so it ALWAYS sends once ready (fixes silent drop race!)
+                        existing["tg_pending"] = True
+                        existing["tg_title"] = tg_title
+                        existing["tg_detail"] = tg_detail
                 return
 
         stop_ev = threading.Event()
         with self._remote_verify_lock:
-            self._remote_verify_sessions[username] = {"session_id": "", "stop": stop_ev, "pid": pid}
+            self._remote_verify_sessions[username] = {
+                "session_id": "",
+                "stop": stop_ev,
+                "pid": pid,
+                "tg_sent": False,
+                "tg_pending": bool(send_telegram),
+                "tg_title": tg_title,
+                "tg_detail": tg_detail,
+            }
+
+        def _send_verify_tg_once(btn_url: str = "") -> None:
+            with self._remote_verify_lock:
+                cur = self._remote_verify_sessions.get(username)
+                if cur and cur.get("stop") is stop_ev:
+                    if cur.get("tg_sent"):
+                        return
+                    if not (send_telegram or cur.get("tg_pending")):
+                        return
+                    title_eff = str(cur.get("tg_title") or tg_title)
+                    detail_eff = str(cur.get("tg_detail") or tg_detail)
+                    cur["tg_sent"] = True
+                    cur["tg_pending"] = False
+                else:
+                    if not send_telegram:
+                        return
+                    title_eff = tg_title
+                    detail_eff = tg_detail
+            self.telegram.notify(
+                "🔔",
+                title_eff,
+                detail_eff
+                or (
+                    f"PID {pid} — แตะปุ่มด้านล่างเพื่อกดยืนยันผ่านเว็บมือถือทันที\n"
+                    "💡 แนะนำกดค้างรอบแรก ~2.5–4.0 วิ (ถ้าไม่ผ่าน รอบถัดไปลอง ~4.5–6.5 วิ)"
+                ),
+                username=username,
+                category="verify",
+                button_text=(f"🔓 เปิดหน้า Verify: {username}" if btn_url else ""),
+                button_url=btn_url,
+            )
 
         def _worker() -> None:
             session_id = ""
@@ -10941,8 +11015,7 @@ class RobloxRejoinerApp:
             try:
                 hwnd = self._find_hwnd_for_pid(pid)
                 if not hwnd:
-                    if send_telegram:
-                        self.telegram.notify("🔔", tg_title, tg_detail, username=username, category="verify")
+                    _send_verify_tg_once()
                     return
 
                 b64, fw, fh, cap_err = capture_window_jpeg_b64(hwnd, max_width=560, quality=68)
@@ -10967,8 +11040,7 @@ class RobloxRejoinerApp:
                         ),
                     )
                 if not sid:
-                    if send_telegram:
-                        self.telegram.notify("🔔", tg_title, tg_detail, username=username, category="verify")
+                    _send_verify_tg_once()
                     return
 
                 session_id = sid
@@ -10978,16 +11050,7 @@ class RobloxRejoinerApp:
                         cur["session_id"] = sid
 
                 verify_url = f"{self.account_client.site_url}/verify?session={sid}"
-                if send_telegram:
-                    self.telegram.notify(
-                        "🔔",
-                        tg_title,
-                        tg_detail or f"PID {pid} — แตะปุ่มด้านล่างเพื่อกดยืนยันผ่านเว็บมือถือทันที",
-                        username=username,
-                        category="verify",
-                        button_text=f"🔓 เปิดหน้า Verify: {username}",
-                        button_url=verify_url,
-                    )
+                _send_verify_tg_once(btn_url=verify_url)
                 self.root.after(
                     0,
                     lambda u=username: self.log(
@@ -11076,7 +11139,10 @@ class RobloxRejoinerApp:
                     poll_wait = 0.9 if (time.monotonic() - last_cmd_at) < 25.0 else 2.5
                     stop_ev.wait(timeout=poll_wait)
             except Exception:
-                pass
+                try:
+                    _send_verify_tg_once()
+                except Exception:
+                    pass
             finally:
                 with self._remote_verify_lock:
                     cur = self._remote_verify_sessions.get(username)
