@@ -5662,16 +5662,20 @@ class RobloxRejoinerApp:
                             st.status_detail = f"ออนไลน์ (PID {pid})"
                             self._update_account_badge(uname, "online", st.status_detail)
                     elif is_fail:
+                        self._stop_remote_verify_session(uname, status="expired")
                         self.log(
-                            f"⏳ [{uname}] หน้าต่าง Security ค้างหรือหมดเวลา (PID {pid}) — เปิดหน้าต่างทิ้งไว้ให้แล้ว (ไม่ปิดและไม่ล็อกอินใหม่เพื่อกันชนซ้ำ)",
+                            f"⚠️ [{uname}] Security หมดเวลาหรือเกิด Error (PID {pid}) — เตรียมปิดและ Rejoin ใหม่",
                             "warn",
                         )
                         if st:
-                            st.awaiting_verification = True
-                            st.verification_notified = True
-                            st.status = "verify"
-                            st.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
-                            self._update_account_badge(uname, "verify", st.status_detail)
+                            st.awaiting_verification = False
+                            st.verification_notified = False
+                            st.verify_started_at = None
+                            st.challenge_completed_at = None
+                            st.needs_security_rejoin = True
+                            st.status = "disconnected"
+                            st.status_detail = "Verify หมดเวลา/Error — เตรียม Rejoin"
+                            self._update_account_badge(uname, "disconnected", st.status_detail)
                     elif st:
                         self._stop_remote_verify_session(uname, status="resolved")
                         st.awaiting_verification = False
@@ -8966,17 +8970,21 @@ class RobloxRejoinerApp:
                     )
                     return True
                 if res == "failed":
-                    # Even if Roblox logged challengeInvalidated / leaveUGCGameInternal, keep the window open!
-                    state.awaiting_verification = True
-                    state.status = "verify"
-                    state.status_detail = "รอตรวจสอบ Security (เปิดค้างไว้)"
-                    self._update_account_badge(username, "verify", state.status_detail)
-                    if not warned_stuck:
-                        warned_stuck = True
-                        self.log(
-                            f"🛡 [{username}] หน้าต่าง Security ค้างหรือหมดเวลา — ยังเปิดหน้าต่างทิ้งไว้ให้เหมือนเดิม (ห้ามปิดและไม่ล็อกอินซ้ำเพื่อกันชนกัน)",
-                            "warn",
-                        )
+                    self._close_security_popup_for_pid(state.pid)
+                    self._stop_remote_verify_session(username, status="expired")
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.verify_started_at = None
+                    state.challenge_completed_at = None
+                    state.needs_security_rejoin = True
+                    state.status = "disconnected"
+                    state.status_detail = "Verify หมดเวลา/Error 529 — เตรียม Rejoin"
+                    self._update_account_badge(username, "disconnected", state.status_detail)
+                    self.log(
+                        f"⚠️ [{username}] Security หมดเวลาหรือเกิด Error — ออกจากหน้าจอรอ Verify เพื่อปิดและ Rejoin ใหม่",
+                        "warn",
+                    )
+                    return True
 
                 elapsed = max(0.0, time.monotonic() - wait_start)
                 mins_e, secs_e = divmod(int(elapsed), 60)
@@ -10429,13 +10437,12 @@ class RobloxRejoinerApp:
                     verify_count += 1
                     if not st.verification_notified:
                         st.verification_notified = True
-                        if not self._wait_for_human_verification(username, st, max_wait_seconds=cfg.pid_wait_timeout):
-                            break
-                        if st.needs_security_rejoin:
-                            disconnected = True
-                            reason = st.status_detail or "กด Security ช้า/ติด Error — ปิดเปิดใหม่"
-                    if not disconnected:
-                        continue
+                        self.root.after(0, lambda p=st.pid, u=username: self._show_security_popup(p, u))
+                        self.log(
+                            f"🔔 [{username}] พบหน้าต่างยืนยัน Security (PID {st.pid}) — เปิดค้างไว้รอให้กดยืนยัน และยังเฝ้าระวังไอดีอื่นต่อให้อัตโนมัติ",
+                            "warn",
+                        )
+                    continue
 
                 if disconnected:
                     st.awaiting_verification = False
@@ -11473,7 +11480,7 @@ class RobloxRejoinerApp:
             if existing and isinstance(existing.get("stop"), threading.Event) and not existing["stop"].is_set():
                 sid_ex = str(existing.get("session_id") or "")
                 last_sent_at = float(existing.get("tg_sent_at") or 0.0)
-                already_sent = bool(existing.get("tg_sent")) and (time.monotonic() - last_sent_at) < 45.0
+                already_sent = bool(existing.get("tg_sent")) and (time.monotonic() - last_sent_at) < 300.0
                 if send_telegram and not already_sent:
                     if sid_ex:
                         existing["tg_sent"] = True

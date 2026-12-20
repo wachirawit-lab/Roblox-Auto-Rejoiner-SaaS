@@ -36,6 +36,7 @@ class TelegramNotifier:
         self.silent_normal = bool(silent_normal)
         self.mini_app_name = self._clean_mini_app_name(mini_app_name)
         self._bot_username_cache: dict[str, str] = {}
+        self._recent_notify_at: dict[tuple[str, str, str], float] = {}
         self._on_error = on_error
 
         self._queue: "queue.Queue[Optional[Tuple[str, bool, Optional[dict], Optional[dict]]]]" = queue.Queue(maxsize=200)
@@ -250,6 +251,18 @@ class TelegramNotifier:
             return
         if mode == "error_and_verify" and category not in ("verify", "error"):
             return
+
+        dedup_key = ((username or "").strip().lower(), (category or "").strip().lower(), (title or "").strip())
+        dedup_window = 120.0 if category in ("verify", "error") else 60.0
+        now_m = time.monotonic()
+        with self._lock:
+            last_t = self._recent_notify_at.get(dedup_key, 0.0)
+            if last_t > 0.0 and (now_m - last_t) < dedup_window:
+                return
+            self._recent_notify_at[dedup_key] = now_m
+            if len(self._recent_notify_at) > 200:
+                cutoff = now_m - 180.0
+                self._recent_notify_at = {k: v for k, v in self._recent_notify_at.items() if v >= cutoff}
 
         disable_notif = bool(silent_normal and category not in ("verify", "error"))
 
