@@ -1720,8 +1720,7 @@ class RobloxMonitor:
     def is_log_awaiting_security(log_path: Optional[Path]) -> bool:
         """
         Check whether a Roblox log currently has an unresolved Security / Human Verification prompt.
-        Only clears once the challenge completes or enters a game — NEVER clears on leaveUGCGameInternal
-        or challengeInvalidated so stuck Human Verification windows stay open and are never force-closed.
+        Clears once the challenge completes, fails/invalidates (Error 529), or enters a game.
         """
         text = RobloxMonitor._read_filtered_log_tail(log_path)
         if not text:
@@ -1733,7 +1732,7 @@ class RobloxMonitor:
         )
         if last_challenge < 0:
             return False
-        done_patterns = CONNECTED_PATTERNS + CHALLENGE_COMPLETED_PATTERNS
+        done_patterns = CONNECTED_PATTERNS + CHALLENGE_COMPLETED_PATTERNS + CHALLENGE_FAILED_PATTERNS
         last_done = max(
             (m.start() for pat in done_patterns for m in pat.finditer(text)),
             default=-1,
@@ -2392,8 +2391,8 @@ class RobloxMonitor:
                 fatal_reason = ""
                 continue
 
-            # While waiting for human to complete Security verification, keep the window open!
-            # NEVER close or re-login on leaveUGCGameInternal / challengeInvalidated (prevents duplicate logins).
+            # While waiting for human to complete Security verification, keep the window open,
+            # EXCEPT if the challenge expired/failed (challengeInvalidated -> Error 529) or account is banned.
             if state.awaiting_verification:
                 if any(p.search(line) for p in BANNED_ACCOUNT_PATTERNS):
                     banned_reason = f"ตรวจพบบัญชีโดนแบนใน Log ({line.strip()[-100:]})"
@@ -2401,6 +2400,12 @@ class RobloxMonitor:
                     state.awaiting_verification = False
                     if state.challenge_completed_at is None:
                         state.challenge_completed_at = now
+                elif any(p.search(line) for p in CHALLENGE_FAILED_PATTERNS):
+                    state.awaiting_verification = False
+                    state.verification_notified = False
+                    state.verify_started_at = None
+                    state.challenge_completed_at = None
+                    fatal_reason = f"Verify หมดเวลา/ไม่ผ่าน (Error 529: {line.strip()[-90:]}) — จะปิดและ Rejoin ใหม่"
                 continue
 
             # Ban / termination trace takes highest priority
@@ -2479,13 +2484,14 @@ class RobloxMonitor:
             if self.is_log_connected(state.log_path) or self.has_active_game_udp(state.pid):
                 state.challenge_completed_at = None
                 state.verify_started_at = None
-            elif (now - state.challenge_completed_at) >= 18.0:
-                # Keep window open in verify state rather than force-closing & causing duplicate logins
-                state.awaiting_verification = True
+            elif (now - state.challenge_completed_at) >= 25.0:
+                state.awaiting_verification = False
+                state.verification_notified = False
                 state.challenge_completed_at = None
-                state.status = "verify"
-                state.status_detail = "รอตรวจสอบหน้าต่าง Security (เปิดค้างไว้)"
-                return False, ""
+                state.verify_started_at = None
+                state.status = "disconnected"
+                state.status_detail = "Error 529 หลัง Verify"
+                return True, f"ผ่าน Security แล้วแต่เข้าเกมไม่ได้ (Error 529, PID {state.pid}) — จะปิดและ Rejoin ใหม่"
 
         # Stuck loading > pid_wait_timeout without Connection accepted and without UDP (never got into game)
         if (
